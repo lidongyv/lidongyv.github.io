@@ -300,4 +300,10 @@ DESIGN = [
      "summary": "常用具身方法的 paper-reading 级精读，每个方法独立一页：论文定位、网络流程图、关键公式、张量形状、训练配方、推理栈、带物理意义注释的代码、结果与坑。多项目共用，避免重复讨论。",
      "summary_en": "Paper-reading level notes for common embodied methods, one page each: paper positioning, network flowcharts, key formulas, tensor shapes, training recipes, inference stacks, code with physical-meaning comments, results and pitfalls.",
      "tags": ["具身", "方法精读", "wiki"], "tags_en": ["Embodied", "Methods", "Wiki"]},
+    {"slug": "embodied-teleop-bp", "root": "repo", "src": "embodied-teleop-bp", "bilingual": True,
+     "title": "具身遥操 BP：我们不做替代人的机器人，我们让人远程上岗",
+     "title_en": "Teleop-first embodied AI: we put people to work remotely",
+     "summary": "以遥操作为起点的人机协作基础设施：先让人远程上岗，跑通真实作业与数据闭环，再让机器人逐步自主。投资人 BP v0.1，部分数据按团队要求留空。",
+     "summary_en": "A human-in-the-loop infrastructure starting from teleoperation: put people to work remotely, close the real-work data loop, then move toward autonomy. Investor BP v0.1; some fields intentionally left blank.",
+     "tags": ["具身", "遥操", "投资人BP"], "tags_en": ["Embodied AI", "Teleoperation", "Investor BP"]},
 ]
