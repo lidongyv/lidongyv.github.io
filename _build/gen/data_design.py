@@ -306,4 +306,10 @@ DESIGN = [
      "summary": "以遥操作为起点的人机协作基础设施：先让人远程上岗，跑通真实作业与数据闭环，再让机器人逐步自主。投资人 BP v0.1，部分数据按团队要求留空。",
      "summary_en": "A human-in-the-loop infrastructure starting from teleoperation: put people to work remotely, close the real-work data loop, then move toward autonomy. Investor BP v0.1; some fields intentionally left blank.",
      "tags": ["具身", "遥操", "投资人BP"], "tags_en": ["Embodied AI", "Teleoperation", "Investor BP"]},
+    {"slug": "embodied-methods", "root": "repo", "src": "embodied-methods",
+     "title": "具身控制方法精读：ASTRA / SONIC / GR00T / Helix / PD",
+     "title_en": "Embodied control methods: ASTRA / SONIC / GR00T / Helix / PD",
+     "summary": "把常见具身控制方法放在一张地图上：ASTRA 是外部大脑的极限测试；SONIC / GR00T / Helix 是机器人自己怎么训；PD 是最后怎么动。含训练、推理、规模、数据构成与可抄的代码。",
+     "summary_en": "A method map for embodied control: ASTRA as an external brain; SONIC, GR00T and Helix as robot training recipes; PD as the last mile. Training, inference, scale, data and reusable code.",
+     "tags": ["具身", "方法精读"], "tags_en": ["Embodied AI", "Methods"]},
 ]
