@@ -320,6 +320,7 @@ def main():
         made.append(w(url(lang, "project9.html").lstrip("/"), R.render_foggy(lang)))
         made.append(w(url(lang, "opensource.html").lstrip("/"), R.render_opensource(lang)))
         made.append(w(url(lang, "blog/index.html").lstrip("/"), R.render_blog_index(lang, posts)))
+        made.append(w(url(lang, "blog/private/index.html").lstrip("/"), R.render_private_blog(lang, posts)))
         made.append(w(url(lang, "about.html").lstrip("/"), R.render_about(lang)))
         # Post bodies are written in Chinese only; /en/blog/ links straight to them
         # instead of duplicating the same content under a second URL.

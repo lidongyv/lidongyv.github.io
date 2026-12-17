@@ -454,9 +454,9 @@ def tag_bar(lang, rows, private_rows=None):
              % (esc("全部" if lang == "zh" else "All"), len(rows))]
     if private_rows:
         label = _private_label(lang)
-        hint = "只我可见（需要密码）" if lang == "zh" else "Only me (password required)"
-        chips.append('<button class="chip chip--private" type="button" data-private-tag="%s" aria-pressed="false" aria-haspopup="dialog" aria-label="%s" title="%s">%s<span>%s</span><span class="count" data-private-count hidden></span></button>'
-                     % (esc(label), esc(hint), esc(hint), icon("lock"), esc(label)))
+        hint = "只我可见（私密博客，需要密码）" if lang == "zh" else "Only me (private blog, password required)"
+        chips.append('<a class="chip chip--private" href="%s" aria-label="%s" title="%s">%s<span>%s</span></a>'
+                     % (esc(url(lang, "blog/private/")), esc(hint), esc(hint), icon("lock"), esc(label)))
     for tg, n in ordered:
         chips.append('<button class="chip" type="button" data-tag-filter="%s" aria-pressed="false">%s<span class="count">%d</span></button>'
                      % (esc(tg), esc(tg), n))
@@ -511,46 +511,16 @@ def _blog_item_html(lang, r, filterable=False):
         summary=esc(r["summary"]), meta="".join(meta))
 
 
-def _private_gate_html(lang, private_rows):
-    """Encrypted markup for the password-gated tag.
-
-    The public listing never contains the private entry's title or URL; only
-    this ciphertext is shipped.  Unlocking happens in the browser and injects
-    the server-rendered private items into the list.
-    """
-    items = "".join(_blog_item_html(lang, r, filterable=True) for r in private_rows)
-    payload = json.dumps(private_blog.encrypt_text(items), ensure_ascii=True, separators=(",", ":"))
+def _private_listing_json(lang, private_rows):
+    """Encrypted markup for the dedicated private blog page."""
     label = _private_label(lang)
-    if lang == "zh":
-        title, desc = "输入密码", "输入密码后查看「只我可见」下的条目。"
-        pw_label, cancel, unlock = "密码", "取消", "解锁"
-        wrong = "密码不对，请再试一次。"
-        close_label = "关闭"
-    else:
-        title, desc = "Enter password", "Enter the password to view the entries under “Only me”."
-        pw_label, cancel, unlock = "Password", "Cancel", "Unlock"
-        wrong = "That password is not right. Please try again."
-        close_label = "Close"
-    return """
-<dialog class="private-gate" id="private-gate" aria-labelledby="private-gate-title">
-  <form class="private-gate__card" id="private-gate-form" autocomplete="off">
-    <button type="button" class="private-gate__close" data-private-close aria-label="{close_label}">×</button>
-    <div class="private-gate__eyebrow">{label}</div>
-    <h2 id="private-gate-title">{title}</h2>
-    <p class="private-gate__desc">{desc}</p>
-    <label class="private-gate__label" for="private-gate-input">{pw_label}</label>
-    <input class="private-gate__input" id="private-gate-input" name="password" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-    <p class="private-gate__error" id="private-gate-error" role="alert" hidden data-wrong="{wrong}">{wrong}</p>
-    <div class="private-gate__actions">
-      <button type="button" class="btn btn--ghost" data-private-close>{cancel}</button>
-      <button type="submit" class="btn btn--primary">{unlock}</button>
-    </div>
-  </form>
-</dialog>
-<script type="application/json" id="private-posts-payload">{payload}</script>""".format(
-        close_label=esc(close_label), label=esc(label), title=esc(title), desc=esc(desc),
-        pw_label=esc(pw_label), wrong=esc(wrong), cancel=esc(cancel), unlock=esc(unlock),
-        payload=payload.replace("</", "<\\/"))
+    heading = "私密博客" if lang == "zh" else "Private blog"
+    items = "".join(_blog_item_html(lang, r, filterable=False) for r in private_rows)
+    if not items:
+        items = '<p class="muted">%s</p>' % esc("暂无私密条目。" if lang == "zh" else "No private entries yet.")
+    body = ('<div class="private-page__unlocked-head"><div class="private-gate__eyebrow">%s</div>'
+            '<h2>%s</h2></div><div class="post-list">%s</div>') % (esc(label), esc(heading), items)
+    return json.dumps(private_blog.encrypt_text(body), ensure_ascii=True, separators=(",", ":"))
 
 
 def blog_list_html(lang, posts, limit=None, include_design=True, filterable=False):
@@ -566,8 +536,7 @@ def blog_list_html(lang, posts, limit=None, include_design=True, filterable=Fals
     if filterable:
         empty = ('<p class="muted small" id="blog-empty" hidden>%s</p>'
                  % esc("没有匹配的条目。" if lang == "zh" else "Nothing matches."))
-        gate = _private_gate_html(lang, private_rows) if private_rows else ""
-        return tag_bar(lang, rows, private_rows=private_rows) + html + empty + gate
+        return tag_bar(lang, rows, private_rows=private_rows) + html + empty
     return html
 
 
@@ -983,6 +952,54 @@ def render_blog_index(lang, posts):
     )
     return page(lang, (ui("blog_title", lang) + " · " + t(PROFILE["name"], lang)),
                 t_ui_desc(lang), "blog/index.html", body, active="blog")
+
+
+def render_private_blog(lang, posts):
+    private_rows = [r for r in _blog_rows(lang, posts) if r.get("private")]
+    payload = _private_listing_json(lang, private_rows)
+    label = _private_label(lang)
+    back_href = url(lang, "blog/")
+    if lang == "zh":
+        heading = "私密博客"
+        desc = "输入密码后查看「只我可见」下的条目。"
+        pw_label, unlock_text, wrong = "密码", "解锁", "密码不对，请再试一次。"
+        back_text = "← 返回博客"
+    else:
+        heading = "Private blog"
+        desc = "Enter the password to view the entries under “Only me”."
+        pw_label, unlock_text, wrong = "Password", "Unlock", "That password is not right. Please try again."
+        back_text = "← Back to blog"
+    body = """
+<section class="section">
+  <div class="wrap wrap--narrow">
+    <div class="private-page" id="private-blog">
+      <div class="private-gate__card private-page__card">
+        <div id="private-blog-gate">
+          <div class="private-gate__eyebrow">{label}</div>
+          <h1>{heading}</h1>
+          <p class="private-gate__desc">{desc}</p>
+          <form id="private-blog-form" autocomplete="off">
+            <label class="private-gate__label" for="private-blog-input">{pw_label}</label>
+            <input class="private-gate__input" id="private-blog-input" name="password" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+            <p class="private-gate__error" id="private-blog-error" role="alert" hidden data-wrong="{wrong}">{wrong}</p>
+            <div class="private-gate__actions">
+              <button type="submit" class="btn btn--primary">{unlock_text}</button>
+            </div>
+          </form>
+        </div>
+        <div id="private-blog-list" hidden></div>
+        <p class="private-page__back"><a href="{back_href}">{back_text}</a></p>
+      </div>
+      <script type="application/json" id="private-posts-payload">{payload}</script>
+    </div>
+  </div>
+</section>
+""".format(
+        label=esc(label), heading=esc(heading), desc=esc(desc), pw_label=esc(pw_label),
+        wrong=esc(wrong), unlock_text=esc(unlock_text), back_href=esc(back_href),
+        back_text=esc(back_text), payload=payload.replace("</", "<\\/"))
+    return page(lang, label + " · " + t(PROFILE["name"], lang), desc,
+                "blog/private/index.html", body, active="blog", noindex=True)
 
 
 def t_ui_desc(lang):
