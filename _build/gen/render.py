@@ -2,6 +2,7 @@
 """Page builders."""
 
 import html
+import json
 import os
 import re
 
@@ -9,6 +10,7 @@ from urllib.parse import quote
 
 from . import layout as L_
 from . import releases
+from . import private_blog
 from .blog import parse_front_matter, render_markdown, plain, word_count
 from .data_core import PROFILE, FOCUS_AREAS, EDUCATION
 from .data_career import CAREER
@@ -18,6 +20,10 @@ from .data_design import DESIGN
 from .layout import t, esc, url, icon, icon_solid, ui, page
 
 GITHUB_REPO = "https://github.com/lidongyv/"
+
+
+def _private_label(lang):
+    return "只我可见" if lang == "zh" else "Only me"
 
 
 # --------------------------------------------------------------------------
@@ -415,6 +421,7 @@ def _blog_rows(lang, posts, include_design=True):
             "tags": " / ".join(p["tags"] if lang == "zh" else (p.get("tags_en") or p["tags"])),
             "minutes": p["minutes"] if lang == "zh" else (p.get("minutes_en") or p["minutes"]),
             "badge": badge,
+            "private": bool(p.get("private")),
         })
     if include_design:
         for d in DESIGN:
@@ -426,6 +433,7 @@ def _blog_rows(lang, posts, include_design=True):
                 "tags": " / ".join(d["tags"] if lang == "zh" else (d.get("tags_en") or d["tags"])),
                 "minutes": None,
                 "badge": "站" if lang == "zh" else ("中 / EN" if d.get("bilingual") else "中文"),
+                "private": bool(d.get("private")),
             })
     rows.sort(key=lambda r: r["date"], reverse=True)
     return rows
@@ -435,7 +443,7 @@ def _row_tags(r):
     return [x.strip() for x in r["tags"].split("/") if x.strip()]
 
 
-def tag_bar(lang, rows):
+def tag_bar(lang, rows, private_rows=None):
     """Every tag on the page, with a count, as filter chips."""
     counts = {}
     for r in rows:
@@ -444,6 +452,11 @@ def tag_bar(lang, rows):
     ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
     chips = ['<button class="chip" type="button" data-tag-filter="" aria-pressed="true">%s<span class="count">%d</span></button>'
              % (esc("全部" if lang == "zh" else "All"), len(rows))]
+    if private_rows:
+        label = _private_label(lang)
+        hint = "只我可见（需要密码）" if lang == "zh" else "Only me (password required)"
+        chips.append('<button class="chip chip--private" type="button" data-private-tag="%s" aria-pressed="false" aria-haspopup="dialog" aria-label="%s" title="%s">%s<span>%s</span><span class="count" data-private-count hidden></span></button>'
+                     % (esc(label), esc(hint), esc(hint), icon("lock"), esc(label)))
     for tg, n in ordered:
         chips.append('<button class="chip" type="button" data-tag-filter="%s" aria-pressed="false">%s<span class="count">%d</span></button>'
                      % (esc(tg), esc(tg), n))
@@ -465,33 +478,26 @@ def search_box(lang):
         ph=esc(placeholder), clear=esc("清空" if lang == "zh" else "Clear"))
 
 
-def blog_list_html(lang, posts, limit=None, include_design=True, filterable=False):
-    rows = _blog_rows(lang, posts, include_design=include_design)
-    all_rows = list(rows)
-    if limit:
-        rows = rows[:limit]
-    if not rows:
-        return '<p class="muted">%s</p>' % esc(ui("empty_blog", lang))
-    items = []
-    for r in rows:
-        tags = _row_tags(r)
-        note = '<span class="tag tag--mono">%s</span>' % esc(r["badge"]) if r["badge"] else ""
-        if filterable:
-            tag_html = "".join(
-                '<a class="tag tag--link" href="?tag=%s" data-tag="%s">%s</a>'
-                % (esc(quote(tg)), esc(tg), esc(tg)) for tg in tags)
-        else:
-            tag_html = "<span>%s</span>" % esc(r["tags"])
-        meta = [note, tag_html]
-        if r["minutes"]:
-            meta.append("<span>·</span><span>%d %s</span>" % (r["minutes"], esc(ui("min_read", lang))))
-        if filterable:
-            haystack = " ".join([r["title"], r["summary"]] + tags).lower()
-            attrs = ' data-tags="%s" data-search="%s"' % (
-                esc("|".join(tags)), esc(haystack))
-        else:
-            attrs = ""
-        items.append("""
+def _blog_item_html(lang, r, filterable=False):
+    tags = _row_tags(r)
+    note = '<span class="tag tag--mono">%s</span>' % esc(r["badge"]) if r["badge"] else ""
+    if filterable:
+        tag_html = "".join(
+            '<a class="tag tag--link" href="?tag=%s" data-tag="%s">%s</a>'
+            % (esc(quote(tg)), esc(tg), esc(tg)) for tg in tags)
+    else:
+        tag_html = "<span>%s</span>" % esc(r["tags"])
+    meta = [note, tag_html]
+    if r["minutes"]:
+        meta.append("<span>·</span><span>%d %s</span>" % (r["minutes"], esc(ui("min_read", lang))))
+    if filterable:
+        haystack = " ".join([r["title"], r["summary"]] + tags).lower()
+        attrs = ' data-tags="%s" data-search="%s"%s' % (
+            esc("|".join(tags)), esc(haystack),
+            ' data-private="1"' if r.get("private") else "")
+    else:
+        attrs = ""
+    return """
       <article class="post-item"{attrs}>
         <time datetime="{date}">{date}</time>
         <div>
@@ -500,14 +506,68 @@ def blog_list_html(lang, posts, limit=None, include_design=True, filterable=Fals
           <div class="post-item__meta">{meta}</div>
         </div>
       </article>""".format(
-            attrs=attrs,
-            date=esc(r["date"]), href=esc(r["href"]), title=esc(r["title"]),
-            summary=esc(r["summary"]), meta="".join(meta)))
+        attrs=attrs,
+        date=esc(r["date"]), href=esc(r["href"]), title=esc(r["title"]),
+        summary=esc(r["summary"]), meta="".join(meta))
+
+
+def _private_gate_html(lang, private_rows):
+    """Encrypted markup for the password-gated tag.
+
+    The public listing never contains the private entry's title or URL; only
+    this ciphertext is shipped.  Unlocking happens in the browser and injects
+    the server-rendered private items into the list.
+    """
+    items = "".join(_blog_item_html(lang, r, filterable=True) for r in private_rows)
+    payload = json.dumps(private_blog.encrypt_text(items), ensure_ascii=True, separators=(",", ":"))
+    label = _private_label(lang)
+    if lang == "zh":
+        title, desc = "输入密码", "输入密码后查看「只我可见」下的条目。"
+        pw_label, cancel, unlock = "密码", "取消", "解锁"
+        wrong = "密码不对，请再试一次。"
+        close_label = "关闭"
+    else:
+        title, desc = "Enter password", "Enter the password to view the entries under “Only me”."
+        pw_label, cancel, unlock = "Password", "Cancel", "Unlock"
+        wrong = "That password is not right. Please try again."
+        close_label = "Close"
+    return """
+<dialog class="private-gate" id="private-gate" aria-labelledby="private-gate-title">
+  <form class="private-gate__card" id="private-gate-form" autocomplete="off">
+    <button type="button" class="private-gate__close" data-private-close aria-label="{close_label}">×</button>
+    <div class="private-gate__eyebrow">{label}</div>
+    <h2 id="private-gate-title">{title}</h2>
+    <p class="private-gate__desc">{desc}</p>
+    <label class="private-gate__label" for="private-gate-input">{pw_label}</label>
+    <input class="private-gate__input" id="private-gate-input" name="password" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <p class="private-gate__error" id="private-gate-error" role="alert" hidden data-wrong="{wrong}">{wrong}</p>
+    <div class="private-gate__actions">
+      <button type="button" class="btn btn--ghost" data-private-close>{cancel}</button>
+      <button type="submit" class="btn btn--primary">{unlock}</button>
+    </div>
+  </form>
+</dialog>
+<script type="application/json" id="private-posts-payload">{payload}</script>""".format(
+        close_label=esc(close_label), label=esc(label), title=esc(title), desc=esc(desc),
+        pw_label=esc(pw_label), wrong=esc(wrong), cancel=esc(cancel), unlock=esc(unlock),
+        payload=payload.replace("</", "<\\/"))
+
+
+def blog_list_html(lang, posts, limit=None, include_design=True, filterable=False):
+    all_rows = _blog_rows(lang, posts, include_design=include_design)
+    rows = [r for r in all_rows if not r.get("private")]
+    private_rows = [r for r in all_rows if r.get("private")] if filterable else []
+    if limit:
+        rows = rows[:limit]
+    if not rows and not private_rows:
+        return '<p class="muted">%s</p>' % esc(ui("empty_blog", lang))
+    items = [_blog_item_html(lang, r, filterable=filterable) for r in rows]
     html = '<div class="post-list">%s</div>' % "".join(items)
     if filterable:
         empty = ('<p class="muted small" id="blog-empty" hidden>%s</p>'
                  % esc("没有匹配的条目。" if lang == "zh" else "Nothing matches."))
-        return tag_bar(lang, all_rows) + html + empty
+        gate = _private_gate_html(lang, private_rows) if private_rows else ""
+        return tag_bar(lang, rows, private_rows=private_rows) + html + empty + gate
     return html
 
 

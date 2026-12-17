@@ -169,8 +169,13 @@
   var emptyEl = doc.getElementById('blog-empty');
   var tagChips = Array.prototype.slice.call(doc.querySelectorAll('[data-tag-filter]'));
   var postItems = Array.prototype.slice.call(doc.querySelectorAll('.post-item[data-search]'));
+  var privateChip = doc.querySelector('[data-private-tag]');
+  var privateLabel = privateChip ? (privateChip.getAttribute('data-private-tag') || '') : '';
+  var privateGate = doc.getElementById('private-gate');
+  var privatePayloadEl = doc.getElementById('private-posts-payload');
+  var privateUnlocked = false;
 
-  if (postItems.length) {
+  if (postItems.length || privateChip) {
     var total = postItems.length;
     var state = { q: '', tag: '' };
 
@@ -205,6 +210,9 @@
       tagChips.forEach(function (c) {
         c.setAttribute('aria-pressed', (c.getAttribute('data-tag-filter') || '') === state.tag ? 'true' : 'false');
       });
+      if (privateChip) {
+        privateChip.setAttribute('aria-pressed', (privateUnlocked && state.tag === privateLabel) ? 'true' : 'false');
+      }
       if (searchInput && searchInput.value !== state.q) { searchInput.value = state.q; }
       if (searchClear) { searchClear.hidden = !state.q; }
       if (countEl) {
@@ -223,9 +231,6 @@
       countEl.setAttribute('data-tpl',
         doc.documentElement.lang === 'en' ? '%s of %s entries' : '显示 %s / %s 条');
     }
-    readUrl();
-    apply(false);
-
     if (searchInput) {
       var t = null;
       searchInput.addEventListener('input', function () {
@@ -254,14 +259,168 @@
         writeUrl();
       });
     });
-    doc.querySelectorAll('.tag--link').forEach(function (a) {
+    function bindTagLink(a) {
       a.addEventListener('click', function (e) {
         e.preventDefault();
         state.tag = a.getAttribute('data-tag') || '';
         apply(true);
         writeUrl();
       });
-    });
+    }
+    doc.querySelectorAll('.tag--link').forEach(bindTagLink);
+
+    function setGateError(message) {
+      var err = doc.getElementById('private-gate-error');
+      if (!err) return;
+      err.textContent = message || '';
+      err.hidden = !message;
+    }
+    function closeGate() {
+      if (!privateGate) return;
+      if (typeof privateGate.close === 'function' && privateGate.open) {
+        try { privateGate.close(); } catch (e) { privateGate.removeAttribute('open'); }
+      } else {
+        privateGate.removeAttribute('open');
+      }
+    }
+    function openGate() {
+      if (!privateGate) return;
+      setGateError('');
+      var input = doc.getElementById('private-gate-input');
+      if (input) input.value = '';
+      if (privateGate.open) return;
+      if (typeof privateGate.showModal === 'function') {
+        try { privateGate.showModal(); } catch (e) { privateGate.setAttribute('open', ''); }
+      } else {
+        privateGate.setAttribute('open', '');
+      }
+      if (input) window.setTimeout(function () { input.focus(); }, 30);
+    }
+    function bytesFromBase64(value) {
+      var binary = window.atob(value);
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    }
+    function decryptPrivate(password, payload) {
+      if (!window.crypto || !window.crypto.subtle || !window.TextDecoder) {
+        return Promise.reject(new Error('unsupported'));
+      }
+      var encoder = new TextEncoder();
+      return window.crypto.subtle.importKey(
+        'raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey']
+      ).then(function (keyMaterial) {
+        return window.crypto.subtle.deriveKey(
+          { name: 'PBKDF2', salt: bytesFromBase64(payload.salt), iterations: payload.iter, hash: 'SHA-256' },
+          keyMaterial,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['decrypt']
+        );
+      }).then(function (key) {
+        return window.crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: bytesFromBase64(payload.iv) },
+          key,
+          bytesFromBase64(payload.ct)
+        );
+      }).then(function (plain) {
+        return new TextDecoder().decode(plain);
+      });
+    }
+    function bumpPrivateCounts(added) {
+      if (!added.length) return;
+      var increments = {};
+      added.forEach(function (item) {
+        (item.getAttribute('data-tags') || '').split('|').forEach(function (t) {
+          if (t) increments[t] = (increments[t] || 0) + 1;
+        });
+      });
+      tagChips.forEach(function (chip) {
+        var v = chip.getAttribute('data-tag-filter') || '';
+        var count = chip.querySelector('.count');
+        if (!count) return;
+        var n = v === '' ? added.length : (increments[v] || 0);
+        if (n) count.textContent = String((parseInt(count.textContent, 10) || 0) + n);
+      });
+      if (privateChip) {
+        var privateCount = privateChip.querySelector('[data-private-count]');
+        if (privateCount) {
+          privateCount.textContent = String(added.length);
+          privateCount.hidden = false;
+        }
+      }
+    }
+    function injectPrivate(payload) {
+      var list = doc.querySelector('.post-list');
+      if (!payload || !list) return;
+      list.insertAdjacentHTML('beforeend', payload);
+      var added = Array.prototype.slice.call(list.querySelectorAll('.post-item[data-private="1"]'));
+      bumpPrivateCounts(added);
+      added.forEach(function (item) {
+        item.querySelectorAll('.tag--link').forEach(bindTagLink);
+      });
+      postItems = Array.prototype.slice.call(doc.querySelectorAll('.post-item[data-search]'));
+      total = postItems.length;
+    }
+    if (privateChip) {
+      privateChip.addEventListener('click', function () {
+        if (!privateUnlocked) { openGate(); return; }
+        state.tag = state.tag === privateLabel ? '' : privateLabel;
+        apply(true);
+        writeUrl();
+      });
+    }
+    if (privateGate) {
+      privateGate.addEventListener('click', function (e) {
+        if (e.target === privateGate) closeGate();
+      });
+      doc.querySelectorAll('[data-private-close]').forEach(function (btn) {
+        btn.addEventListener('click', closeGate);
+      });
+      var gateForm = doc.getElementById('private-gate-form');
+      if (gateForm) {
+        gateForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          var input = doc.getElementById('private-gate-input');
+          var password = input ? input.value : '';
+          var submitBtn = gateForm.querySelector('button[type="submit"]');
+          if (!password) {
+            var errEl = doc.getElementById('private-gate-error');
+            setGateError(errEl ? (errEl.getAttribute('data-wrong') || '') : '');
+            if (input) input.focus();
+            return;
+          }
+          if (submitBtn) submitBtn.disabled = true;
+          setGateError('');
+          var payload;
+          try {
+            payload = JSON.parse(privatePayloadEl ? privatePayloadEl.textContent : '');
+          } catch (err) {
+            setGateError('Private payload is unavailable.');
+            if (submitBtn) submitBtn.disabled = false;
+            return;
+          }
+          decryptPrivate(password, payload).then(function (html) {
+            privateUnlocked = true;
+            injectPrivate(html);
+            state.tag = privateLabel;
+            closeGate();
+            apply(false);
+            writeUrl();
+          }).catch(function () {
+            var err = doc.getElementById('private-gate-error');
+            setGateError((err && err.getAttribute('data-wrong')) || 'Incorrect password.');
+            if (input) { input.select(); input.focus(); }
+          }).then(function () {
+            if (submitBtn) submitBtn.disabled = false;
+          });
+        });
+      }
+    }
+
+    readUrl();
+    apply(false);
+    if (privateChip && state.tag === privateLabel) openGate();
   }
 
   /* ---------- Year ---------- */

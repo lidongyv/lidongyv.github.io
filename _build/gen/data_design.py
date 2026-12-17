@@ -6,7 +6,9 @@ written here — the build derives each entry from its source files' earliest ti
 
 Keys: slug, src, title, title_en, summary, summary_en, tags, tags_en
 Optional: root ("design"|"demos"), images ("webp"), skip, exclude, unlock,
-          href + src_file (for a page inside an already published project)
+          href + src_file (for a page inside an already published project),
+          private (keep out of the public listing/sitemap; reveal under the
+          password-gated "只我可见"/"Only me" tag; the page URL itself stays public)
 """
 
 DESIGN = [
@@ -300,12 +302,12 @@ DESIGN = [
      "summary": "常用具身方法的 paper-reading 级精读，每个方法独立一页：论文定位、网络流程图、关键公式、张量形状、训练配方、推理栈、带物理意义注释的代码、结果与坑。多项目共用，避免重复讨论。",
      "summary_en": "Paper-reading level notes for common embodied methods, one page each: paper positioning, network flowcharts, key formulas, tensor shapes, training recipes, inference stacks, code with physical-meaning comments, results and pitfalls.",
      "tags": ["具身", "方法精读", "wiki"], "tags_en": ["Embodied", "Methods", "Wiki"]},
-    {"slug": "embodied-teleop-bp", "root": "repo", "src": "embodied-teleop-bp", "bilingual": True,
+    {"slug": "embodied-teleop-bp", "root": "repo", "src": "embodied-teleop-bp", "bilingual": True, "private": True,
      "title": "具身遥操 BP：我们不做替代人的机器人，我们让人远程上岗",
      "title_en": "Teleop-first embodied AI: we put people to work remotely",
      "summary": "以遥操作为起点的人机协作基础设施：先让人远程上岗，跑通真实作业与数据闭环，再让机器人逐步自主。BP 讨论稿 v0.2，部分数据按要求留空。",
      "summary_en": "A human-in-the-loop infrastructure starting from teleoperation: put people to work remotely, close the real-work data loop, then move toward autonomy. BP discussion draft v0.2; some fields intentionally left blank.",
-     "tags": ["具身", "遥操", "投资人BP"], "tags_en": ["Embodied AI", "Teleoperation", "Investor BP"]},
+     "tags": ["具身", "遥操", "投资人BP", "只我可见"], "tags_en": ["Embodied AI", "Teleoperation", "Investor BP", "Only me"]},
     {"slug": "embodied-methods", "root": "repo", "src": "embodied-methods",
      "title": "具身控制方法精读：ASTRA / SONIC / GR00T / Helix / PD",
      "title_en": "Embodied control methods: ASTRA / SONIC / GR00T / Helix / PD",

@@ -351,7 +351,7 @@ def main():
             for p in posts:
                 pages.append((lang, "blog/%s.html" % p["slug"], "0.6"))
     for d in R.DESIGN:
-        if d.get("href"):
+        if d.get("href") or d.get("private"):
             continue
         pages.append(("zh", "blog/%s/index.html" % d["slug"], "0.5"))
     for p in posts:

@@ -330,6 +330,15 @@ def _inject_backbar(html, rel=""):
     return html[:m.end()] + "\n" + _backbar_html(is_en) + html[m.end():]
 
 
+def _noindex(html):
+    """Keep private-tagged subsite pages out of search-engine discovery."""
+    if re.search(r'<meta[^>]+name=["\']robots', html, re.I):
+        return html
+    return re.sub(r"(<head[^>]*>)",
+                  r'\1\n<meta name="robots" content="noindex,nofollow">',
+                  html, count=1, flags=re.I)
+
+
 def build(report=False):
     made, skipped = [], []
     if os.path.isdir(OUT_ROOT):
@@ -378,6 +387,7 @@ def build(report=False):
         dst_root = os.path.join(OUT_ROOT, entry["slug"])
         webp = entry.get("images") == "webp"
         unlock = bool(entry.get("unlock"))
+        private = bool(entry.get("private"))
         total, names, converted, scrubs = 0, [], 0, 0
 
         for abs_p, rel in files:
@@ -410,6 +420,8 @@ def build(report=False):
                                   r"\1.webp", text, flags=re.I)
                 if ext in (".html", ".htm"):
                     text = _inject_backbar(text, rel)
+                    if private:
+                        text = _noindex(text)
                 raw = text.encode("utf-8", "surrogateescape")
                 with io.open(dst, "wb") as fh:
                     fh.write(raw)
