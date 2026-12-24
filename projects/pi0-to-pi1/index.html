@@ -1,0 +1,1270 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="π0 到 π1 的纯技术对比：训练框架、任务范式、输入输出 formulation、实现细节与证据边界。">
+  <title>π0 → π1 技术对比｜动作原生多模态预训练</title>
+  <style>
+    :root {
+      --paper: #f6f3ec;
+      --paper-2: #fbfaf7;
+      --ink: #172433;
+      --muted: #5d6b78;
+      --line: #d9d5ca;
+      --navy: #173f5f;
+      --navy-2: #245a7a;
+      --amber: #b76616;
+      --amber-soft: #fff2df;
+      --teal: #0e766e;
+      --teal-soft: #e9f6f2;
+      --code-bg: #13202c;
+      --code-ink: #e9eff4;
+      --mono: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      --sans: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+      --serif: Georgia, "Noto Serif SC", "Songti SC", SimSun, serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--paper);
+      color: var(--ink);
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      font-size: 16.5px;
+      line-height: 1.84;
+      background:
+        radial-gradient(circle at 8% 3%, rgba(255, 255, 255, .94) 0, rgba(255, 255, 255, 0) 28rem),
+        linear-gradient(180deg, #f4f0e7 0, var(--paper) 32rem);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--navy-2);
+      text-decoration-thickness: 1px;
+      text-underline-offset: 3px;
+      overflow-wrap: anywhere;
+    }
+    a:hover { color: var(--amber); }
+
+    .hero {
+      max-width: 1460px;
+      margin: 0 auto;
+      padding: 62px 40px 32px;
+    }
+    .hero-inner {
+      position: relative;
+      overflow: hidden;
+      border: 1px solid #cfd9df;
+      border-radius: 24px;
+      padding: 48px 52px 40px;
+      color: #f3f7fa;
+      background:
+        linear-gradient(120deg, rgba(23, 63, 95, .98), rgba(19, 49, 70, .96) 56%, rgba(35, 88, 104, .96));
+      box-shadow: 0 22px 55px rgba(23, 43, 60, .16);
+    }
+    .hero-inner::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(255,255,255,.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,.06) 1px, transparent 1px);
+      background-size: 38px 38px;
+      mask-image: linear-gradient(90deg, transparent 30%, rgba(0,0,0,.8));
+      pointer-events: none;
+    }
+    .hero-copy { position: relative; z-index: 1; max-width: 940px; }
+    .eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0 0 16px;
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: .11em;
+      text-transform: uppercase;
+      color: #bcd7e7;
+    }
+    .eyebrow::before {
+      content: "";
+      width: 28px;
+      height: 1px;
+      background: #e7ad66;
+    }
+    h1.hero-title {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: clamp(31px, 4vw, 52px);
+      line-height: 1.24;
+      letter-spacing: -.015em;
+      font-weight: 650;
+      text-wrap: balance;
+    }
+    .hero-title .arrow { color: #efb260; padding: 0 .12em; }
+    .hero-dek {
+      margin: 20px 0 0;
+      max-width: 820px;
+      font-size: 17px;
+      line-height: 1.78;
+      color: #d9e7ef;
+    }
+    .metrics {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 30px;
+    }
+    .metric {
+      border: 1px solid rgba(255,255,255,.17);
+      background: rgba(11, 31, 47, .28);
+      border-radius: 15px;
+      padding: 15px 17px 13px;
+      backdrop-filter: blur(6px);
+    }
+    .metric .k {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: .09em;
+      text-transform: uppercase;
+      color: #b8cede;
+    }
+    .metric .v {
+      margin-top: 4px;
+      font-size: 17px;
+      line-height: 1.5;
+      color: #fff;
+      font-weight: 610;
+    }
+    .metric .s {
+      margin-top: 3px;
+      font-size: 12px;
+      line-height: 1.55;
+      color: #b8cede;
+    }
+
+    .layout {
+      max-width: 1460px;
+      margin: 0 auto;
+      padding: 0 40px 72px;
+      display: grid;
+      grid-template-columns: 265px minmax(0, 1fr);
+      gap: 38px;
+      align-items: start;
+    }
+
+    aside {
+      position: sticky;
+      top: 20px;
+      max-height: calc(100vh - 40px);
+      overflow: auto;
+      margin-top: 26px;
+      padding: 18px 16px 16px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: rgba(251, 250, 247, .82);
+      box-shadow: 0 6px 22px rgba(32, 42, 52, .05);
+      scrollbar-width: thin;
+    }
+    .toc-label {
+      margin: 0 0 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--line);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: .11em;
+      text-transform: uppercase;
+    }
+    .toc ul {
+      list-style: none;
+      padding-left: 0;
+      margin: 0;
+    }
+    .toc > ul > li { margin: 7px 0; }
+    .toc > ul > li > a {
+      display: block;
+      color: var(--ink);
+      font-weight: 620;
+      text-decoration: none;
+      font-size: 13.2px;
+      line-height: 1.48;
+    }
+    .toc ul ul {
+      margin: 5px 0 9px 3px !important;
+      padding-left: 11px !important;
+      border-left: 1px solid #d8d6cd;
+    }
+    .toc ul ul li { margin: 3px 0; }
+    .toc ul ul a {
+      display: block;
+      color: #566676;
+      font-size: 12.1px;
+      line-height: 1.5;
+      text-decoration: none;
+    }
+    .toc a:hover { color: var(--amber) !important; }
+
+    article {
+      min-width: 0;
+      margin-top: 26px;
+      padding: 44px clamp(26px, 4.2vw, 64px) 58px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--paper-2);
+      box-shadow: 0 12px 40px rgba(32, 42, 52, .07);
+    }
+
+    article > h2 {
+      scroll-margin-top: 20px;
+      margin: 62px 0 18px;
+      padding-top: 26px;
+      border-top: 1px solid var(--line);
+      font-family: var(--serif);
+      font-size: 28px;
+      font-weight: 650;
+      line-height: 1.38;
+      letter-spacing: -.01em;
+      color: #13334d;
+    }
+    article > h2:first-of-type {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: 0;
+    }
+    article h3 {
+      scroll-margin-top: 20px;
+      margin: 32px 0 12px;
+      font-size: 18.5px;
+      line-height: 1.5;
+      color: #173f5f;
+      letter-spacing: .003em;
+    }
+    article p { margin: 12px 0 15px; }
+    article strong { color: #122e47; font-weight: 700; }
+    article ul, article ol { padding-left: 1.45em; margin: 12px 0 17px; }
+    article li { margin: 6px 0; }
+    article li::marker { color: var(--amber); }
+
+    hr {
+      border: 0;
+      height: 1px;
+      background: linear-gradient(90deg, var(--line), transparent);
+      margin: 38px 0;
+    }
+
+    blockquote {
+      position: relative;
+      margin: 21px 0 24px;
+      padding: 19px 23px 18px 25px;
+      border: 1px solid #ead7bb;
+      border-left: 4px solid #c78232;
+      border-radius: 0 12px 12px 0;
+      background: linear-gradient(90deg, #fff7ea, #fdfaf4);
+      color: #3d352c;
+    }
+    blockquote p { margin: 0; }
+    blockquote p + p { margin-top: 10px; }
+    blockquote strong { color: #8b4a08; }
+
+    code {
+      font-family: var(--mono);
+      font-size: .88em;
+      color: #164b67;
+      background: #eaf1f4;
+      border: 1px solid #dde8ed;
+      border-radius: 5px;
+      padding: 1px 5px;
+      overflow-wrap: anywhere;
+    }
+    pre {
+      margin: 18px 0 23px;
+      padding: 20px 22px;
+      overflow-x: auto;
+      border: 1px solid #243c50;
+      border-radius: 12px;
+      background:
+        linear-gradient(180deg, rgba(255,255,255,.035), transparent 70px),
+        var(--code-bg);
+      color: var(--code-ink);
+      box-shadow: 0 10px 26px rgba(16, 33, 48, .16);
+      font-size: 13.2px;
+      line-height: 1.66;
+      tab-size: 4;
+      scrollbar-width: thin;
+    }
+    pre code {
+      border: 0;
+      padding: 0;
+      background: transparent;
+      color: inherit;
+      font-size: inherit;
+      overflow-wrap: normal;
+      white-space: pre;
+    }
+
+    .table-wrap {
+      margin: 19px 0 24px;
+      overflow-x: auto;
+      border: 1px solid #d8dce0;
+      border-radius: 12px;
+      background: #fff;
+      scrollbar-width: thin;
+    }
+    table {
+      width: 100%;
+      min-width: 760px;
+      border-collapse: collapse;
+      font-size: 13.6px;
+      line-height: 1.66;
+    }
+    thead th {
+      padding: 11px 13px;
+      text-align: left;
+      font-size: 12.6px;
+      letter-spacing: .015em;
+      color: #f4f8fb;
+      background: #1c435e;
+      border-right: 1px solid rgba(255,255,255,.13);
+      font-weight: 620;
+    }
+    thead th:last-child { border-right: 0; }
+    tbody td {
+      padding: 11px 13px;
+      vertical-align: top;
+      border-bottom: 1px solid #e3e6e8;
+      border-right: 1px solid #edf0f1;
+    }
+    tbody td:last-child { border-right: 0; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:nth-child(even) td { background: #f7f9fa; }
+    tbody td strong { color: #0e3b58; }
+    tbody code { font-size: 12px; }
+
+    .diagram-card {
+      margin: 21px 0 25px;
+      padding: 22px 18px 18px;
+      overflow-x: auto;
+      border: 1px solid #d2dde4;
+      border-radius: 14px;
+      background:
+        radial-gradient(circle at 12% 4%, rgba(228, 240, 247, .78), transparent 32%),
+        #ffffff;
+      box-shadow: 0 7px 22px rgba(35, 54, 70, .055);
+      scrollbar-width: thin;
+    }
+    .diagram-card .mermaid {
+      display: flex;
+      justify-content: center;
+      min-width: 780px;
+    }
+    .diagram-card svg { max-width: none !important; height: auto; }
+
+    .sources-and-notes { font-size: 14px; }
+    article a { word-break: break-word; }
+
+    footer {
+      max-width: 1460px;
+      margin: 0 auto;
+      padding: 0 40px 42px;
+      color: #78838c;
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1.5;
+    }
+    footer p { margin: 0; }
+
+    .error {
+      margin: 16px 0;
+      padding: 12px 14px;
+      border: 1px solid #d28a8a;
+      border-radius: 8px;
+      color: #7e1f1f;
+      background: #fff2f2;
+      font-family: var(--mono);
+      font-size: 12px;
+      white-space: pre-wrap;
+    }
+
+    @media (max-width: 1120px) {
+      .layout { grid-template-columns: 220px minmax(0, 1fr); gap: 24px; padding-inline: 26px; }
+      .hero { padding-inline: 26px; }
+      .hero-inner { padding: 38px 34px 32px; }
+      article { padding-inline: 32px; }
+    }
+    @media (max-width: 860px) {
+      .hero { padding: 28px 15px 18px; }
+      .hero-inner { padding: 32px 25px 24px; border-radius: 18px; }
+      .metrics { grid-template-columns: 1fr; gap: 9px; }
+      .metric { display: grid; grid-template-columns: 90px 1fr; gap: 3px 12px; align-items: baseline; }
+      .metric .k { grid-row: 1 / 3; }
+      .metric .v { margin: 0; }
+      .layout { display: block; padding: 0 15px 48px; }
+      aside { display: none; }
+      article { margin-top: 14px; padding: 28px 21px 38px; border-radius: 14px; }
+      article > h2 { font-size: 24px; margin-top: 49px; }
+      h1.hero-title { font-size: 32px; }
+      .hero-dek { font-size: 15.5px; }
+      footer { padding: 0 20px 30px; }
+    }
+
+    @media print {
+      @page { size: A4; margin: 15mm 13mm; }
+      body { background: #fff; font-size: 10pt; line-height: 1.62; }
+      .hero { padding: 0 0 10mm; }
+      .hero-inner { border-radius: 0; box-shadow: none; padding: 10mm; }
+      .layout { display: block; padding: 0; }
+      aside, .error { display: none !important; }
+      article { border: 0; border-radius: 0; box-shadow: none; padding: 0; margin: 0; max-width: none; }
+      article > h2 { break-after: avoid; }
+      h2, h3 { break-after: avoid; }
+      pre, .diagram-card, blockquote, table { break-inside: avoid; }
+      .diagram-card .mermaid { min-width: 0; }
+      .diagram-card svg { max-width: 100% !important; }
+      .table-wrap { overflow: visible; }
+      table { min-width: 0; font-size: 8pt; }
+      a { color: #174a6a; text-decoration: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="hero-copy">
+        <p class="eyebrow">Technical Research Note &nbsp;·&nbsp; 2026-12-24</p>
+        <h1 class="hero-title">π0 <span class="arrow">→</span> π1 技术对比<br>从“VLM + 动作专家”到“动作原生多模态预训练”</h1>
+        <p class="hero-dek">训练框架、任务范式、输入输出 formulation 与实现细节。结论：π1 不是“用 LLM 替换了 VLA”，而是从纯文本 LLM 出发，让视觉、动作、未来视频和价值一起原生地长出来；部署仍然使用连续动作的流匹配专家。<br><a href="https://lidongyv.github.io/blog/method-wiki/pi0.html" style="color:#efca98;text-decoration-thickness:1px;text-underline-offset:4px">基础方法精读：π0 / π0.5 Wiki →</a></p>
+      </div>
+      <div class="metrics" aria-label="核心对比摘要">
+        <div class="metric">
+          <div class="k">Backbone</div>
+          <div class="v">3B VLM → Qwen3-8B（text-only）</div>
+          <div class="s">π1 另有独立 generation / value experts；系统总参数未披露</div>
+        </div>
+        <div class="metric">
+          <div class="k">Training</div>
+          <div class="v">VLM 适配 → 动作原生联合预训练</div>
+          <div class="s">从零训练 ViT；动作/视频 FM；分布式 V/Q + 连续 advantage 分位</div>
+        </div>
+        <div class="metric">
+          <div class="k">Task horizon</div>
+          <div class="v">π0.7 39s → π1 6m53s</div>
+          <div class="s">50% 任务进度阈值下的拟合时域，不是连续自主运行时长</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside aria-label="目录">
+      <div class="toc-label">Contents</div>
+      <div class="toc">
+<ul>
+<li><a href="#1-l1-l2-formulation">1. 先定层级：L1 的任务变了，L2 的 formulation 才会变</a></li>
+<li><a href="#2-1">2. 时间线：π1 是多条技术线的合流</a></li>
+<li><a href="#3-0">3. π0：一个很强的“动作头”，但动作之外的目标基本没有进入它</a><ul>
+<li><a href="#31-formulation">3.1 输入、输出与概率 formulation</a></li>
+<li><a href="#32">3.2 架构与信息流</a></li>
+<li><a href="#33-0-1">3.3 训练伪代码（按 π0 论文；π1 的对照基线）</a></li>
+<li><a href="#34-vlm">3.4 训练框架：本质是“先在 VLM 上后装动作，再做任务专精”</a></li>
+</ul>
+</li>
+<li><a href="#4-1">4. π1：把“动作”变成多模态预训练的一等公民</a><ul>
+<li><a href="#41-formulation">4.1 接口 formulation：一个模型，多种输出</a></li>
+<li><a href="#42">4.2 架构与信息流</a></li>
+<li><a href="#43-3">4.3 训练伪代码（依据报告 §3 重建，非官方实现）</a></li>
+<li><a href="#44">4.4 训练目标里的新细节</a></li>
+<li><a href="#45">4.5 部署时的多级推理</a></li>
+</ul>
+</li>
+<li><a href="#5-diff">5. 逐项 diff</a><ul>
+<li><a href="#51">5.1 训练框架</a></li>
+<li><a href="#52">5.2 任务范式</a></li>
+<li><a href="#53-formulation">5.3 输入输出 formulation：最容易混的地方</a></li>
+<li><a href="#54-diff">5.4 实现细节级别的小 diff</a></li>
+</ul>
+</li>
+<li><a href="#6-0-vla1-llm">6. 为什么大家说“π0 是 VLA，π1 变成 LLM 了”？</a><ul>
+<li><a href="#61">6.1 这个说法抓到了四个真实变化</a></li>
+<li><a href="#62">6.2 但这个说法至少漏掉了三件半事</a></li>
+<li><a href="#63">6.3 最精确的一句话</a></li>
+</ul>
+</li>
+<li><a href="#7">7. 证据能支撑什么，不能支撑什么</a><ul>
+<li><a href="#71-llm">7.1 消融：每个部件确实有贡献，但不是“LLM 单项决定论”</a></li>
+<li><a href="#72">7.2 任务时域数字的正确读法</a></li>
+<li><a href="#73-diff">7.3 目前不能从公开材料确认的“实现 diff”</a></li>
+</ul>
+</li>
+<li><a href="#8">8. 五句话记住这次变化</a></li>
+<li><a href="#_1">参考与证据位置</a></li>
+</ul>
+</div>
+
+    </aside>
+    <article>
+      <blockquote>
+<p><strong>先给结论。</strong> π1 不是“把 VLA 换成了 LLM”。更准确地说，它把起点从<strong>已经完成图文对齐的 VLM</strong> 换成了<strong>纯文本 LLM</strong>，再让视觉、语言、机器人动作、未来视频和 value 在同一次预训练里共同长出来。真正的连续控制接口并没有被 LLM 化：部署时仍是独立的<strong>流匹配生成专家</strong>输出连续动作块，离散动作 token 是训练期的辅助监督，未来视频只在训练时预测。</p>
+<p>另一个必须先纠正的点：<strong>π1 不是 π0 的直接下一代。</strong> 两者之间经历了 π0.5、Knowledge Insulation、π<em>0.6、π0.7。π1 的新意不是凭空发明了推理、网页数据或 advantage，而是把这些路线</em><em>合流</em>*：纯文本 LLM 初始化 + 自训视觉编码器 + 动作/视频联合生成 + 分布式 V/Q 专家 + 任务/运动两级推理。</p>
+</blockquote>
+<p>本文的范围：<strong>π0 = 2024-10 原始 π0 论文与 checkpoint；π1 = 2026-12 的 33 页技术报告。</strong> π0.5/π*0.6/π0.7 作为谱系交代。OpenPI 只用于核对 π0 的公开实现，不当作 π1 的实现——截至本文写作，官方没有发布 π1 的代码、权重或训练配置。</p>
+<hr />
+<h2 id="1-l1-l2-formulation">1. 先定层级：L1 的任务变了，L2 的 formulation 才会变</h2>
+<p>用 Marr 三层看，这次变化的因果顺序很清楚。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>层级</th>
+<th>π0</th>
+<th>π1</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>L1 计算目标</strong></td>
+<td>给定当前观测和一条较短的语言指令，产出一段短时程动作，把某个技能执行好；复杂任务的高层拆解可以交给外部 VLM 或人</td>
+<td>给定一条长而详细的指令，模型自己维持进度与物体状态、决定下一步做什么以及接下来几秒怎么动，在长时程中检查、纠错、恢复；同时保留一个通用 VLM 的能力</td>
+</tr>
+<tr>
+<td><strong>L2 表征/算法</strong></td>
+<td>直接映射：<code>观测 + 指令 → 连续动作块</code>；单一流匹配目标</td>
+<td>显式任务级语言推理、运动级语言推理、文本 plan/object memory、滚动视觉记忆；连续动作 + 视频 latent 的流匹配；离散动作辅助监督；V/Q 分布与 advantage 分位条件</td>
+</tr>
+<tr>
+<td><strong>L3 实现/参数化</strong></td>
+<td>PaliGemma 3B VLM 初始化 + 300M 随机初始化 action expert；FM 梯度进入主干</td>
+<td>Qwen3-8B 纯文本初始化 + 从零训练的 ViT-g/16 + 独立的 generation/value experts；知识隔离；解耦噪声日程；mRoPE；异步服务</td>
+</tr>
+</tbody>
+</table></div>
+<p>所以“为什么 π0 到 π1 像 LLM 了”不能只在 L3 看“底座从 PaliGemma 换成 Qwen”。<strong>L1 上，模型从短指令的动作执行器变成了长时程任务代理；L2 上，语言从条件输入变成了推理、记忆和动作条件本身。</strong> 底座更换是结果的一部分，不是全部原因。</p>
+<hr />
+<h2 id="2-1">2. 时间线：π1 是多条技术线的合流</h2>
+<div class="diagram-card"><div class="mermaid">flowchart LR
+  P0["π0 · 2024-10&lt;br/&gt;PaliGemma VLM 初始化&lt;br/&gt;300M FM action expert&lt;br/&gt;只输出连续动作块"]
+  P05["π0.5 · 2025-04&lt;br/&gt;异构机器人/Web/子任务共训&lt;br/&gt;先离散 FAST 预训练&lt;br/&gt;再加 FM action expert 后训练"]
+  KI["Knowledge Insulation · 2025-05&lt;br/&gt;方法里程碑，不是独立型号&lt;br/&gt;stop-grad + 离散动作表示学习&lt;br/&gt;同时保留 VLM 能力"]
+  P06["π*0.6 / RECAP · 2025-11&lt;br/&gt;Gemma3-4B + 860M expert&lt;br/&gt;二值 advantage 条件&lt;br/&gt;独立的较小 VLM value function"]
+  P07["π0.7 · 2026-04&lt;br/&gt;4B VLM + 860M expert + MEM 历史编码器&lt;br/&gt;质量/速度/错误 metadata&lt;br/&gt;独立 BAGEL world model 生成子目标图"]
+  P1["π1 · 2026-12&lt;br/&gt;Qwen3-8B(text-only) + 自训 ViT&lt;br/&gt;动作/视频/语言/价值联合预训练&lt;br/&gt;任务+运动推理 + 异步动作生成"]
+
+  P0 --&gt; P05 --&gt; KI --&gt; P06 --&gt; P07 --&gt; P1</div></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>相对于前一步新增了什么</th>
+<th>在 π1 里留下了什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>π0</strong></td>
+<td>VLM 初始化；连续动作块流匹配；动作专家；机器人预训练→任务后训练</td>
+<td>连续 FM 动作接口；H=50 的动作块；π0 的 β 噪声日程</td>
+</tr>
+<tr>
+<td><strong>π0.5</strong></td>
+<td>异构数据共训（别的机器人、web VQA/caption、子任务预测、语言指令）；两阶段：先离散 FAST token，再 FM 后训练；推理时先出子任务再出动作</td>
+<td>“动作生成前先有语言中间量”；网页/异构数据共训；高/低层都来自同一模型</td>
+</tr>
+<tr>
+<td><strong>KI</strong></td>
+<td>指出 π0 式端到端 FM 会损伤 VLM 的语言能力；让主干用离散动作 + VLM 数据学习表示，FM expert 只读主干、梯度不回主干</td>
+<td>π1 明确沿用 KI：generation expert 读 backbone KV，但不把连续生成梯度灌回主干</td>
+</tr>
+<tr>
+<td><strong>π*0.6 / RECAP</strong></td>
+<td>把 offline RL 放进预训练：value function 估 advantage，policy 以二值 advantage indicator 条件化；价值函数是一个独立、较小的 VLM</td>
+<td>π1 把二值 indicator 改成连续分位 <code>q∈[0,1]</code>；把价值学习改成同 backbone 的 V/Q 专家、与 policy 同时训练</td>
+</tr>
+<tr>
+<td><strong>π0.7</strong></td>
+<td>MEM 视频历史编码器；质量/速度/错误 metadata；子目标图像；独立 BAGEL world model；多样化/低质量数据</td>
+<td>滚动视觉记忆、metadata、文本对象记忆；但 π1 的视频预测是<strong>同一生成专家里的训练目标</strong>，不是 π0.7 那种独立 world model，也不要求部署时生成视频</td>
+</tr>
+<tr>
+<td><strong>π1</strong></td>
+<td><strong>纯文本 LLM 起点 + 从零训练 ViT + 动作数据进入多模态预训练本身</strong>；动作/未来视频同一生成专家；V/Q 同时学的 advantage 分位；任务/运动两级异步推理</td>
+<td>当前的“action-native multimodal foundation model”</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>旁注：同一时期还有 <strong>π0-FAST</strong> 这条“把动作离散成 FAST token、由自回归主干直接预测”的支线。KI 借用 FAST 作为主干侧的离散动作监督，π1 也保留了离散动作 token 的训练信号；但 π1 的<strong>部署动作接口</strong>仍是连续流匹配，不是纯自回归 token 解码。</p>
+<p>也请注意：<strong>π0.5、π*0.6、π0.7 仍是从已有的图文预训练 VLM 出发</strong>（PaliGemma 或 Gemma3）。它们把共训数据、梯度隔离、advantage 条件、记忆/metadata 越做越复杂，但没有改变“先有 VLM，再接机器人能力”的起点。π1 的关键断点是把这个起点换成纯文本 LLM，并把视觉编码器改成从零训练。</p>
+</blockquote>
+<hr />
+<h2 id="3-0">3. π0：一个很强的“动作头”，但动作之外的目标基本没有进入它</h2>
+<h3 id="31-formulation">3.1 输入、输出与概率 formulation</h3>
+<p>π0 把机器人的一次观测写成：</p>
+<pre><code class="language-text">o_t = [ I_t^1, …, I_t^n,  ℓ_t,  s_t ]
+      \___RGB 图像___/   \语言/   \本体状态/
+
+A_t = [ a_t, a_{t+1}, …, a_{t+H−1} ] ∈ R^{H×d},   H = 50
+</code></pre>
+<p>在论文里，<code>I</code> 是每台机器人 2–3 路 RGB；<code>ℓ</code> 是任务名或子轨迹片段（通常约 2 秒）的语言标签；<code>s</code> 是关节角/本体状态。模型学的是：</p>
+<pre><code class="language-text">π0:  pθ( A_t | o_t )
+</code></pre>
+<p><strong>它没有显式的</strong>：PLAN、memory、task-level reasoning、value、future video、discrete action token。复杂任务里的“下一句做什么”由外部 high-level VLM 给出，π0 自己只执行这个较短的语言命令。</p>
+<h3 id="32">3.2 架构与信息流</h3>
+<div class="diagram-card"><div class="mermaid">flowchart LR
+  IMG["2–3 路 RGB 图像"] --&gt; SIG["预训练 SigLIP 视觉塔"]
+  TXT["语言指令 / 子任务标签"] --&gt; VLM["PaliGemma VLM 专家&lt;br/&gt;Gemma-2B 语言模型&lt;br/&gt;约 3B，已做图文预训练"]
+  SIG --&gt; VLM
+  STATE["本体状态 s_t"] --&gt; AE["动作专家&lt;br/&gt;约 300M，随机初始化"]
+  NOISE["带噪动作块 A_t^τ&lt;br/&gt;H=50 个动作 token"] --&gt; AE
+  VLM &lt;--&gt;|"同一 Transformer 的自注意力&lt;br/&gt;块内双向、块间因果"| AE
+  AE --&gt; VFIELD["vθ(A_t^τ, o_t)"]
+  VFIELD --&gt; INT["10 步 Euler 积分"] --&gt; ACT["连续动作块 A_t"]
+  LOSS["L_FM = 均方误差&lt;br/&gt;更新 VLM 主干与动作专家"] -.-&gt; AE</div></div>
+<p>关键实现点：</p>
+<ul>
+<li><strong>不是独立的小 action head，而是同一 Transformer 的两套权重</strong>：图像与文本 token 路由到较大的 VLM expert；状态 <code>s_t</code> 与带噪动作 token 路由到较小的 Gemma 结构 action expert。两套权重只在自注意力层交互。</li>
+<li><strong>blockwise causal mask</strong>：三个块 <code>[图像; 语言] → [状态] → [带噪动作]</code>；块内双向注意力，块间只能看前面的块。前缀不能看状态和动作，状态不能看动作，动作能看前缀、状态和彼此。</li>
+<li><strong>状态/动作是连续 token</strong>：状态线性投影成一个 token；每个未来动作是一个 <code>d</code> 维向量 token，经 MLP 与流匹配时间 <code>τ</code> 一起嵌入。</li>
+<li><strong>连续流匹配</strong>，不是生成文本动作 token。</li>
+</ul>
+<h3 id="33-0-1">3.3 训练伪代码（按 π0 论文；π1 的对照基线）</h3>
+<pre><code class="language-python"># π0: schematic of the original paper, NOT a runnable implementation
+def train_step_pi0(batch):
+    I, prompt, s = batch.images, batch.prompt, batch.state   # current observation only
+    A = batch.action_chunk                                   # [B, H=50, d]
+
+    eps = randn_like(A)
+    tau = sample_shifted_beta()                              # emphasizes noisy low-tau
+    A_tau = tau * A + (1 - tau) * eps
+    u = A - eps
+
+    # image+language -&gt; PaliGemma/VLM expert; state + noisy actions -&gt; FM expert
+    tokens = [siglip_tokens(I), embed_text(prompt),
+              state_token(s), action_tokens(A_tau, tau)]
+    mask = block_causal(block=[images+text], block=[state], block=[actions])
+    v = two_expert_transformer(tokens, mask).action_projection
+
+    loss = mean((v - u) ** 2)
+    update(VLM_backbone, action_expert)      # no stop-gradient in π0
+    # no value loss, no video loss, no reasoning-text CE, no RL loss here
+
+
+def act_pi0(obs, num_steps=10):
+    # cache image/language/state KV once; only action suffix is recomputed
+    kv = encode_prefix_and_state(obs.images, obs.prompt, obs.state)
+    x = randn(B, 50, d)                      # paper convention: tau=0 is noise
+    for k in range(num_steps):
+        v = action_expert(x, tau=k / num_steps, kv=kv)
+        x = x + v / num_steps
+    return x                                 # a continuous action chunk
+</code></pre>
+<blockquote>
+<p><strong>实现细节易踩坑：</strong> OpenPI 的代码把时间方向反过来写：<code>t=1</code> 是噪声、<code>t=0</code> 是数据，积分从 1 到 0；这与论文的 <code>τ=0→1</code> 是同一个概率路径的不同参数化。不要据此认为两者公式不同。</p>
+</blockquote>
+<h3 id="34-vlm">3.4 训练框架：本质是“先在 VLM 上后装动作，再做任务专精”</h3>
+<ol>
+<li><strong>起点</strong>：PaliGemma 3B 是已经做完互联网图文预训练的 VLM；视觉塔和语言模型都已有视觉-语义对齐。π0 的“预训练”不是在互联网数据上从零训练 VLM。</li>
+<li><strong>机器人预训练</strong>：在 10,000+ 小时机器人数据 + 约 9.1% 的公开机器人数据（OXE、Bridge v2、DROID 等）上训练；自有数据约 903M 个时间步，覆盖 7 种机器人构型、68 个较宽泛的任务。任务-机器人组合按 <code>n^0.43</code> 降权。状态/动作补零到统一维度；缺相机则 mask。</li>
+<li><strong>语言监督很“薄”</strong>：预训练语言标签主要是任务名和细粒度子轨迹标注，没有显式的任务级/运动级思维链。高层拆解可以外接另一个 VLM，而不是 π0 生成。</li>
+<li><strong>目标很“纯”</strong>：机器人训练阶段的核心目标就是流匹配动作损失；公开 OpenPI 实现中也是如此。主干收到动作梯度，但没有视频、value、离散动作、RL 的额外分支。</li>
+<li><strong>后训练</strong>：用少量到上百小时的清洁、任务特定数据做同样的 FM 微调，教出速度、稳定性、任务策略。预训练的数据广而杂，后训练的数据窄而精；这是 π0 论文的核心训练观。</li>
+</ol>
+<hr />
+<h2 id="4-1">4. π1：把“动作”变成多模态预训练的一等公民</h2>
+<h3 id="41-formulation">4.1 接口 formulation：一个模型，多种输出</h3>
+<p>报告 Eq. (1) 给出的统一接口是：</p>
+<pre><code class="language-text">( l′, a′, I′ ) = π1( (l, s, I)_{1:N} )
+
+l′  : 中间推理语言（task-level / motion-level / plan / memory）
+a′  : 连续动作块 a′ ∈ R^{T×d}
+I′  : 未来视频（训练时在冻结 VAE 的 latent 空间预测）
+</code></pre>
+<p>展开到实际训练与部署，输入还包括：</p>
+<pre><code class="language-text">当前多视角图像 + 过去 5 个 1 Hz 的历史观测
+任务 prompt；可选 metadata（quality / speed 等）
+连续 advantage 分位 q_adv ∈ [0,1]
+上一轮推理产生的 plan 与 textual object memory（文本对象记忆）
+机器人本体状态 s
+</code></pre>
+<p>输出不止 <code>(l′,a′,I′)</code>：<strong>backbone 还预测离散动作 token；value expert 还输出 V′/Q′；l′ 包含 plan、object memory、task/motion reasoning。</strong> 报告没有给出一个统一的总概率分解或完整总损失式；这是下面重建时不能伪造的部分。</p>
+<h3 id="42">4.2 架构与信息流</h3>
+<div class="diagram-card"><div class="mermaid">flowchart TB
+  WEB["互联网图文"] --&gt; VIT["ViT-g/16 视觉编码器&lt;br/&gt;从头训练；NaViT 变分辨率"]
+  EGO["第一视角人类视频"] --&gt; VIT
+  ROB["机器人轨迹 + 推理标注"] --&gt; VIT
+  VIT --&gt; BB["action-native multimodal VLM 主干&lt;br/&gt;Qwen3-8B 纯文本初始化"]
+  PROMPT["语言 prompt / metadata / advantage q&lt;br/&gt;/ previous plan+memory"] --&gt; BB
+  BB --&gt; REASON["任务推理 + 运动推理 + plan/memory 文本&lt;br/&gt;（部署时作为 l′ 输出）"]
+  BB --&gt; DISC["离散动作 token（训练期辅助输出）"]
+  BB --&gt;|"KV cache，无生成梯度回传"| GEN["动作 &amp; 视频生成专家&lt;br/&gt;独立权重，从头训练"]
+  BB --&gt;|"KV cache"| VAL["价值专家&lt;br/&gt;独立权重；V/Q 分布"]
+  FUT["未来视频 → 冻结 VAE → latent + 噪声"] --&gt; GEN
+  NOISE["动作块 + 流匹配噪声"] --&gt; GEN
+  GEN --&gt; ACT["连续动作块 a′（部署）"]
+  GEN -.-&gt; VID["未来视频 latent（仅训练）"]
+  VAL --&gt; VQ["V/Q → advantage 分位 q"]
+  VQ -.-&gt;|"训练条件"| BB</div></div>
+<p>不是“一个大 Transformer 一键出所有东西”，而是<strong>一个共享主干 + 独立专家</strong>：</p>
+<ul>
+<li><strong>主干</strong>：Qwen3-8B（纯文本版，不是 Qwen3-VL）+ 自训 ViT-g/16。主干承担 VLM 理解、任务/运动推理、离散动作 token 预测。视觉编码器从零训练，而不是沿用已有 VLM 的视觉塔。</li>
+<li><strong>generation expert</strong>：独立权重、从头训练；读主干 KV cache。用条件流匹配在<strong>同一次前向、同一条序列</strong>里预测连续动作块和未来视频 latent。</li>
+<li><strong>value expert</strong>：独立权重；读同一主干 KV；同时学 <code>V^πref</code> 与 <code>Q^πref</code> 的分布，用 distributional TD loss 训练，用来算 advantage 分位。</li>
+<li><strong>训练梯度</strong>：生成专家对主干<strong>stop-gradient</strong>（KI）；主干由自己的语言/推理/离散动作/VLM 目标塑形。报告称 value、action、video 的训练 recipe 都遵循 KI，但没有逐模块公开反向图。</li>
+</ul>
+<h3 id="43-3">4.3 训练伪代码（依据报告 §3 重建，非官方实现）</h3>
+<pre><code class="language-python"># π1: a faithful *schematic* reconstruction from the report; not official code
+def train_step_pi1(batch):
+    # ---------- 1. backbone: language, reasoning, discrete action tokens ----------
+    obs_hist = batch.current_multiview + batch.five_prev_views_at_1hz
+    H, text_logits, disc_action_logits = backbone(
+        images=obs_hist,
+        state=batch.proprio,
+        prompt=batch.prompt,
+        metadata=batch.metadata,              # quality / speed / ...
+        q_adv=batch.advantage_quantile,       # q in [0, 1]
+        prev_plan_memory=batch.prev_memory,
+    )
+    H_det = stop_gradient(H)                  # KI: experts read KV, do not update backbone
+
+    # 语言/推理/离散动作都是 backbone 侧监督；具体 tokenizer 与权重未披露
+    L_lm_reason = cross_entropy(text_logits, batch.reason_and_text_targets)
+    L_disc = cross_entropy(disc_action_logits,
+                           tokenize_discrete(batch.action_chunk))  # tokenizer unknown
+
+    # ---------- 2. one generation expert, one forward, two flow targets ----------
+    z_future = frozen_vae.encode(batch.future_video).detach()       # latent, no grad
+    t_a = sample_beta_like_pi0()              # action noise schedule
+    t_v = sample_heavily_noise_skewed()       # video: learn dynamics, not refine clean frames
+    a_noisy = flow_interpolate(batch.action_chunk, t_a)
+    v_noisy = flow_interpolate(z_future, t_v)
+
+    v_pred_a, v_pred_v = generation_expert(
+        kv=H_det,
+        noisy_actions=a_noisy, t_action=t_a,
+        noisy_video=v_noisy, t_video=t_v,
+        mask=ACTION_CANNOT_ATTEND_TO_FUTURE_VIDEO,
+    )
+    L_fm_a = flow_matching_loss(v_pred_a, batch.action_chunk, t_a)
+    L_fm_v = flow_matching_loss(v_pred_v, z_future, t_v)
+    L_self_flow = video_self_flow_aux(v_pred_v)   # auxiliary semantic-preservation loss
+
+    # ---------- 3. value expert: distributional TD, V and Q jointly ----------
+    V, Q = value_expert(H_det, batch.proprio, batch.action_chunk)
+    L_td = distributional_td_loss(V, Q, batch.reward, batch.next_state)
+    # q 由 advantage 的连续分位得到；具体估计器/归一化/更新顺序报告未公开
+    q_adv = advantage_to_quantile(reward=batch.reward, V=V, Q=Q)
+
+    # total loss weights are NOT disclosed; do not invent one scalar formula
+    update(backbone, using=[L_lm_reason, L_disc, *vlm_co_training_losses])
+    update(generation_expert, using=[L_fm_a, L_fm_v, L_self_flow])
+    update(value_expert, using=[L_td])
+</code></pre>
+<p>这段伪代码里，真正关键的不是某个损失权重，而是<strong>三条学习信号的分工</strong>：</p>
+<ol>
+<li><strong>主干学“看懂、想清、离散化动作”</strong>：VLM 数据、任务/运动推理文本、离散动作 token、语言任务。</li>
+<li><strong>生成专家学“怎么连续地动、未来会发生什么”</strong>：动作 FM + 视频 latent FM；视频只是训练信号。</li>
+<li><strong>价值专家学“这个动作在当前状态下有多好”</strong>：分布式的 V 与 Q；连续 advantage 分位 <code>q</code> 再反馈为策略条件。</li>
+</ol>
+<h3 id="44">4.4 训练目标里的新细节</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>报告披露的做法</th>
+<th>为什么重要</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>视觉编码器</strong></td>
+<td>ViT-g/16；NaViT-style packing 处理可变分辨率；对比学习 + captioning；再加 <code>ℓ1</code> 动作预测、动作对比目标；把框/关键点做成 caption 预测目标；深度/法线/分割的 dense heads</td>
+<td>视觉特征不再只为“看图说话”服务，而是从预训练起就接受动作、接触、几何监督。报告冻结探针：动作 <code>ℓ1</code> 误差 0.109，低于 SigLIPv2 的 0.121 与 Qwen3-VL 的 0.117</td>
+</tr>
+<tr>
+<td><strong>动作与视频联合生成</strong></td>
+<td>同一 generation expert、同一次前向、同一条序列；动作直接生成在 action space，视频生成在冻结视频 VAE 的 latent space；两个目标各自高噪声到各自干净</td>
+<td>视频预测是 dense supervision，覆盖接触、物体动力学、任务进展；动作 token 不必先“想象出未来帧”才能生成</td>
+</tr>
+<tr>
+<td><strong>非对称 mask</strong></td>
+<td>带噪视频 token 可以 attend 动作 embedding；动作 token <strong>不能</strong> attend 未来视频 token</td>
+<td>部署时可完全跳过视频采样，不增加推理视频分支；保证动作不偷看未来信息</td>
+</tr>
+<tr>
+<td><strong>解耦噪声日程</strong></td>
+<td>动作用 π0 的 β 分布；视频用严重偏向高噪声的分布，使专家更多学习“由当前观测和动作推演动力学”，而不是精修几乎干净的帧</td>
+<td>两个目标的最优噪声区间不同，共用一个时间条件会互相干扰</td>
+</tr>
+<tr>
+<td><strong>时间条件</strong></td>
+<td>一个共享的时间投影，作用到每个 RMSNorm；每层再学零初始化的偏移</td>
+<td>避免 π0 那种逐 token/逐层的时间 MLP 开销，同时让不同层有时间敏感性</td>
+</tr>
+<tr>
+<td><strong>位置编码</strong></td>
+<td>多视角 mRoPE，所有视角共享时间原点，加可学习的 per-view embedding</td>
+<td>掉一路相机、改动作块长度时，不改变其他 token 的绝对位置关系</td>
+</tr>
+<tr>
+<td><strong>辅助视频目标</strong></td>
+<td>video self-flow loss</td>
+<td>让带噪视频 latent 保留更丰富的语义结构，改善共训信号</td>
+</tr>
+<tr>
+<td><strong>连续 advantage</strong></td>
+<td><code>q∈[0,1]</code> 连续分位，而不是二值“好/坏”；<code>q=0</code> 对应标准行为克隆，<code>q→1</code> 偏好近最优动作</td>
+<td>保留优势的粗细程度；从演示、次优数据和自主 rollout 中提取更强或更保守的行为</td>
+</tr>
+<tr>
+<td><strong>V/Q 与 backbone 同时学</strong></td>
+<td>分布式 TD 同时训练 <code>V^πref</code>、<code>Q^πref</code>；value expert 共享主干 KV，而不是先单训一个独立 critic 再冻结</td>
+<td>省去重复 backbone 计算；critic 与 policy 共享同一上下文和数据分布；Q 才能直接支撑“这个动作的优势”</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="45">4.5 部署时的多级推理</h3>
+<div class="diagram-card"><div class="mermaid">flowchart LR
+  OBS["当前多视角 + 过去 5 帧 @ 1 Hz&lt;br/&gt;+ 本体状态 + 任务 prompt + metadata + q"] --&gt; TASK
+  PREV["上一轮 plan / textual object memory"] --&gt; TASK
+  TASK["任务级推理（约每 1–2 秒）&lt;br/&gt;1. 描述物体位置/状态、夹爪持物&lt;br/&gt;2. 用视觉证据核对上一子任务/计划&lt;br/&gt;3. 纠正 memory 与 plan 的矛盾&lt;br/&gt;4. 检查可达性/夹爪空闲等前置条件&lt;br/&gt;5. 选下一子任务"] --&gt; SUB["&amp;lt;subtask&amp;gt; 下一步做什么 &amp;lt;/subtask&amp;gt;&lt;br/&gt;+ 更新后的 plan / memory"]
+  SUB --&gt; MOTION["运动级推理（约每 ~250 ms）&lt;br/&gt;描述接触与空间关系、未来几秒的状态变化&lt;br/&gt;以及手/底盘/躯干怎么动"]
+  MOTION --&gt; GEN["generation expert&lt;br/&gt;流匹配生成连续动作块"]
+  GEN --&gt; ROBOT["机器人执行"]
+  ROBOT --&gt; OBS
+  EFF["reasoning-effort token&lt;br/&gt;快/低推理 ↔ 慢/高推理"] -.-&gt; TASK
+  EFF -.-&gt; MOTION
+  DFLASH["DFlash 草稿头 + 投机解码"] -.-&gt; MOTION</div></div>
+<p>这是 π1 与 π0 最大的<strong>系统层</strong>差异之一：π0 只有“一条指令 + 当前观测 → 动作”；π1 在动作之前显式产生两层语言推理，并把推理结果、plan、object memory 以文本形式带进下一轮。任务级推理更新慢，运动级推理更新快，动作生成再更快；三者在服务端异步运行。报告举的节拍是“任务级约 1–2 秒、运动级约 250 ms”，<strong>这不是电机控制频率，也不是固定硬编码值</strong>。</p>
+<p>推理时还有两个工程手段：</p>
+<ul>
+<li><strong>reasoning-effort token</strong>：模型预测“这一步需要多少思考”，在 fast/low-reasoning 与 slow/high-reasoning 间切换；</li>
+<li><strong>DFlash 草稿头 + 投机解码</strong>：并行服务任务推理、运动推理和动作流，降低语言推理的串行延迟。</li>
+</ul>
+<pre><code class="language-python"># π1 deployment: logical view of report §3.5 / §5; real serving is asynchronous
+def serve_pi1(prompt, metadata, q_adv, robot):
+    visual_window = deque(maxlen=6)   # current + five previous observations at 1 Hz
+    plan, object_memory = &quot;&quot;, &quot;&quot;
+    subtask, motion_text = &quot;&quot;, &quot;&quot;
+
+    while episode_running:
+        obs, state = robot.observe()
+        visual_window.append((obs, state))
+        effort = decide_reasoning_effort(visual_window, prompt)  # token, not hard-coded
+
+        if task_clock.due() or event_or_subtask_change:           # ~1–2 s, illustrative
+            task_text = backbone.reason_task(
+                prompt, metadata, q_adv, visual_window, plan, object_memory, effort)
+            plan, object_memory, subtask = parse(task_text)
+
+        if motion_clock.due() or subtask_changed:                 # ~250 ms, illustrative
+            motion_text = backbone.reason_motion(
+                visual_window, subtask, plan, object_memory, effort)
+
+        if action_needed:                                         # higher-rate, asynchronous
+            a_chunk = flow_sample(
+                generation_expert,
+                kv=backbone.encode(visual_window, prompt, metadata, q_adv,
+                                   plan, object_memory, subtask, motion_text),
+                noise=randn(...))
+            robot.execute_async(a_chunk)                          # continuous chunk
+            # NO future-video sampling and NO video VAE decode at inference
+</code></pre>
+<hr />
+<h2 id="5-diff">5. 逐项 diff</h2>
+<h3 id="51">5.1 训练框架</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>π0</th>
+<th>π1</th>
+<th>变化本质</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>初始化</strong></td>
+<td>PaliGemma 3B 已对齐 VLM；action expert 约 300M 随机初始化</td>
+<td>Qwen3-8B <strong>纯文本</strong> LLM；ViT-g/16 <strong>从零训练</strong>；generation expert 从零；value expert 独立</td>
+<td>从“复用现成 VLM + 外挂动作模块”变成“从纯文本 LLM 长出视觉、动作、价值能力”</td>
+</tr>
+<tr>
+<td><strong>视觉能力来源</strong></td>
+<td>PaliGemma/SigLIP 已在大规模图文上预训练</td>
+<td>自训 ViT，从图文对比/caption、动作监督、定位、几何 dense prediction 一起学</td>
+<td>视觉表征不再只为语义服务，也从第一天就为动作和接触服务</td>
+</tr>
+<tr>
+<td><strong>优化目标</strong></td>
+<td>主要/公开实现只有动作 FM loss</td>
+<td>语言/推理 CE + 离散动作 CE + 动作 FM + 视频 latent FM + video self-flow + distributional TD 等多目标；总权重未公开</td>
+<td>从单目标策略学习变成多模态基础模型预训练</td>
+</tr>
+<tr>
+<td><strong>训练阶段</strong></td>
+<td>外部 VLM 预训练 → 机器人数据预训练 → 任务特定后训练</td>
+<td>以纯文本 LLM 为起点，<strong>一次联合多模态预训练</strong> → 任务家族/任务特定微调（报告 §5.2 明确用了微调）</td>
+<td>不是简单的“数据更多”，而是训练顺序反过来了：动作不再被 graft 到最后</td>
+</tr>
+<tr>
+<td><strong>机器人数据规模/配比</strong></td>
+<td>披露较细：10k+ 小时、903M 自有时间步、9.1% 公开数据、7 构型/68 任务</td>
+<td>只披露类别：互联网图文、第一人称人类视频、机器人轨迹、推理轨迹；<strong>无小时数、样本数、配比、计算量</strong></td>
+<td>π1 的“规模化配方”不可复现，不能把推断当事实</td>
+</tr>
+<tr>
+<td><strong>梯度流</strong></td>
+<td>FM 动作梯度沿共享注意力进入 VLM 主干；公开 <code>Pi0.compute_loss</code> 只有一项 flow MSE，无 stop-grad</td>
+<td>KI：generation/value experts 只读主干 KV，不把连续生成/价值的梯度回传主干；主干由语言、推理、离散动作、VLM 数据塑形</td>
+<td>这是 π1 能同时做强 VLM 与强动作专家的关键工程差异；KI 论文直接指出 naive π0 式训练会损害语言跟随</td>
+</tr>
+<tr>
+<td><strong>RL / 价值</strong></td>
+<td>无；纯模仿学习 + 任务微调</td>
+<td>value expert 同时学 V/Q、连续 advantage 分位 <code>q</code>；报告称 RL 直接集成进预训练，学习次优数据和自主经验</td>
+<td>从“只模仿”变成“模仿 + 优势加权/条件化的策略提取”；报告没有描述在线 PPO 式策略梯度，也没有给在线迭代回路或 reward 定义</td>
+</tr>
+<tr>
+<td><strong>参数的“8B”</strong></td>
+<td>约 3.3B 总参数：3B VLM + 300M action expert</td>
+<td>报告称 backbone/模型 8B；它另外还有 generation expert 与 value expert，且 Qwen3-8B 单独就接近 8B。<strong>专家大小与系统总参数未披露</strong></td>
+<td>不能把“8B”理解为总参数只有 8B，也不能直接和 3.3B 做严格等参比较</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="52">5.2 任务范式</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>π0</th>
+<th>π1</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>一个任务的时间尺度</strong></td>
+<td>一个短指令/技能；长任务靠外部高层语言命令串联或任务微调</td>
+<td>长而详细的 prompt，模型自己分解子任务、维持进度，在分钟级任务上持续选择与纠错</td>
+</tr>
+<tr>
+<td><strong>谁决定“下一句做什么”</strong></td>
+<td>π0 不产生高层规划；可用另一个高层 VLM 根据当前评测任务给子任务</td>
+<td>任务级推理由 π1 自己产生：<code>&lt;think&gt;</code>、<code>&lt;subtask&gt;</code>、更新 <code>&lt;plan&gt;</code> / <code>&lt;memory&gt;</code></td>
+</tr>
+<tr>
+<td><strong>谁决定“接下来几秒怎么动”</strong></td>
+<td>π0 的动作策略隐式决定；没有显式的运动级语言</td>
+<td>运动级推理显式描述接触、几何、手/底盘/躯干运动，再条件化 action expert</td>
+</tr>
+<tr>
+<td><strong>语言的角色</strong></td>
+<td>条件标签：任务名、子轨迹名、外部子任务指令</td>
+<td>①通用 VLM 的语义理解目标；②任务/运动推理的生成目标；③plan、object memory 的载体；④动作的条件</td>
+</tr>
+<tr>
+<td><strong>记忆</strong></td>
+<td>原版只看当前观测，无显式文本 memory/对象档案</td>
+<td>当前+过去 5 帧@1Hz 的滚动视觉记忆；跨过视觉窗口的信息保存在 plan + textual object memory 文本里</td>
+</tr>
+<tr>
+<td><strong>错误恢复</strong></td>
+<td>靠预训练混合质量数据学到的隐式纠错；无显式“核验→改计划”步骤</td>
+<td>任务级显式检查“上一子任务是否完成”，对齐 memory/plan/观测，发现失败重规划；再按运动级推理重新生成动作</td>
+</tr>
+<tr>
+<td><strong>通用性目标</strong></td>
+<td>主要是跨机器人构型、跨任务的动作泛化</td>
+<td>同时作为通用 VLM 被评测（56 个基准）；同时是机器人策略；目标从“策略”扩展为“多模态基础模型”</td>
+</tr>
+<tr>
+<td><strong>推理时计算</strong></td>
+<td>基本固定：10 步 FM，前缀 KV cache</td>
+<td>可变：reasoning-effort token、快/慢两级、异步、投机解码；计算量随任务状态变化</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="53-formulation">5.3 输入输出 formulation：最容易混的地方</h3>
+<pre><code class="language-text">π0:
+  输入  o_t = [ I_t^{1:n}, ℓ_t, s_t ]           # only current observation
+  输出  A_t ∈ R^{H×d}                          # continuous action chunk only
+  学到  pθ(A_t | o_t)
+
+π1:
+  输入  (l, s, I)_{1:N}                       # interleaved language / state / image-video
+        + quality/speed metadata
+        + advantage quantile q_adv
+        + previous plan &amp; object memory
+        + rolling current + 5×1Hz observations
+  输出  l′（任务/运动推理、plan、memory）
+        a′ ∈ R^{T×d}                          # continuous action chunk for deployment
+        I′                                    # future video latent, TRAIN-ONLY
+        discrete action tokens                # backbone learning signal, not deployment interface
+        V′ / Q′                               # value expert, used to estimate advantage
+</code></pre>
+<p><strong>三条必须说清楚的“不等于”：</strong></p>
+<ol>
+<li><strong>输出里多了语言推理，不等于动作变成文本。</strong> 连续动作仍由流匹配 generation expert 输出；离散动作 token 只是训练期给 backbone 的辅助监督（报告未点名 tokenizer，不能仅凭 KI 就断定是 FAST）。</li>
+<li><strong>训练时预测未来视频，不等于部署先生成视频。</strong> 非对称 mask 让动作 token 不读取未来视频 token；报告明确说视频生成在 inference 时不需要。</li>
+<li><strong>π1 从 LLM 初始化，不等于 π1 是标准自回归 LLM。</strong> 它有一个专门的连续生成专家和一个专门的 value 专家，连续控制不走文本解码；但“主干是从纯文本 LLM 长出来的通用 VLM”这个说法是成立的。</li>
+</ol>
+<h3 id="54-diff">5.4 实现细节级别的小 diff</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>细节</th>
+<th>π0</th>
+<th>π1</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>注意力掩码</strong></td>
+<td><code>[图像+语言] → [状态] → [带噪动作]</code> 三块，块内双向、块间因果；状态/动作与主干共享自注意力</td>
+<td>主干+专家通过 KV 读取交互；动作/视频生成序列使用非对称掩码：未来视频 token 可以 attend 动作，动作不能 attend 未来视频；其余逐 token 掩码未完整公开</td>
+</tr>
+<tr>
+<td><strong>流匹配时间条件</strong></td>
+<td>每个带噪动作 embedding 与正弦 <code>τ</code> 拼接，经 3 层 MLP；动作块每个 token 独立带时间信息</td>
+<td>一个共享时间投影 + 每层 RMSNorm 的零初始化 per-layer offset；动作和视频有各自噪声水平</td>
+</tr>
+<tr>
+<td><strong>噪声日程</strong></td>
+<td>β 分布，偏向高噪声（低 τ）区间，强调从噪声估计动作均值；论文设 cutoff <code>s=0.999</code></td>
+<td>动作沿用 π0 的 β 日程；视频用严重偏噪声端的另一日程，二者解耦</td>
+</tr>
+<tr>
+<td><strong>位置编码</strong></td>
+<td>沿用 PaliGemma 的位置处理</td>
+<td>多视角 mRoPE，所有视角共享时间原点，加 learned per-view embeddings；去除相机或改变 chunk 长度不会平移其他 token</td>
+</tr>
+<tr>
+<td><strong>视觉塔</strong></td>
+<td>PaliGemma 自带 SigLIP；OpenPI 以 <code>train=False</code> 调视觉塔，224×224，3 个相机槽位</td>
+<td>ViT-g/16 从零训练；NaViT 变分辨率；动作 <code>ℓ1</code>/对比、框、关键点、深度、法线、分割等多目标联合</td>
+</tr>
+<tr>
+<td><strong>状态输入</strong></td>
+<td>一个连续状态 token，线性投影后走 action expert；论文把状态/动作补零到 18 维，OpenPI 配置为 32 维</td>
+<td>本体状态是 interleaved 输入模态；具体状态下 token 化/编码方式报告未披露，不能把 π0.5 的离散状态输入直接当成 π1</td>
+</tr>
+<tr>
+<td><strong>动作维度/长度</strong></td>
+<td>论文 H=50；状态/动作 padding 到 18；OpenPI <code>action_dim=32, action_horizon=50</code></td>
+<td>写作 <code>a′∈R^{T×d}</code>；T、d、各专家宽度、总参数均未公开；不要套用 50/32</td>
+</tr>
+<tr>
+<td><strong>推理迭代</strong></td>
+<td>10 步 Euler；前缀/状态 KV 缓存；动作块开环执行，未用 temporal ensembling</td>
+<td>报告继承 π0.5 的 action flow 形式，但<strong>未给 π1 的 FM 步数/块长</strong>；多级语言推理异步服务，DFlash 投机解码；部署不生成视频</td>
+</tr>
+<tr>
+<td><strong>视觉记忆</strong></td>
+<td>无显式历史（只看当前观测）</td>
+<td>滑动窗口：当前多视角 + 过去 5 帧@1Hz；prompt/metadata/advantage 全程可见；新观测 append、最旧帧 evict，步级计算不随历史长度增长</td>
+</tr>
+<tr>
+<td><strong>动作频率</strong></td>
+<td>论文控制可达 50 Hz，H=50 的块对应 1 秒；不同机器人控制频率不同（OpenPI 例子 20 Hz）</td>
+<td>报告只给“动作生成频率高于运动推理”；没有给 π1 的部署控制 Hz 或 chunk 时长。250 ms 是运动推理节拍，不是电机频率</td>
+</tr>
+<tr>
+<td><strong>代码</strong></td>
+<td>OpenPI 有 π0/π0-FAST/π0.5 实现与 checkpoint</td>
+<td>官方仓库快照（2026-08-24，<code>215abfb</code>）完全不含 π1；只有报告与演示</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="6-0-vla1-llm">6. 为什么大家说“π0 是 VLA，π1 变成 LLM 了”？</h2>
+<p>先把<strong>准确的版本</strong>说出来：</p>
+<blockquote>
+<p><strong>π1 不是“LLM 取代 VLA”，而是“VLM-initialized VLA”变成“LLM-initialized, action-native multimodal foundation model”。</strong></p>
+<p>“LLM”在这里是<strong>初始化来源 + 通用语言/多模态能力 + 推理接口</strong>的简写，不是“整个模型是一个自回归语言模型”。</p>
+</blockquote>
+<h3 id="61">6.1 这个说法抓到了四个真实变化</h3>
+<p><strong>① 初始化权重的来源变了：从“会看图的 LLM”变成“只会语言的 LLM”。</strong>
+π0 的底座 PaliGemma 已经做完图文对齐；动作只是后来接上去的专家。π1 的文本主干明确是 Qwen3-8B “no multi-modal”，视觉编码器从零训练。也就是说，π0 是“沿用别人的多模态大脑再教动作”；π1 是“借一个语言大脑，自己长视觉和动作”。这正是“从 VLA 回到 LLM”的感受来源。</p>
+<p><strong>② 模型的目标函数变了：从只学动作，变成要作为一个通用 VLM 被评测。</strong>
+π1 在 56 个 VLM 基准上做评测：总均值 76.0、18 个内部基准 81.5、38 个公开基准 71.2（图 14；按每基准非加权均值）。它落后于 Gemini 4 Carbon 等前沿 API 模型，但明显强于参数量大得多的 Qwen3.6-27B（64.0）等基线。π0 不会被当作通用多模态模型来评价。π1 的“通用视觉-语言能力”是目标的正式组成部分，不是副产品。</p>
+<p><strong>③ 语言从“条件”变成了“行为本身”。</strong>
+π0 也接收语言，但语言是“做什么”的标签/子任务条件；模型本身不产生高层计划。π1 产生 task-level memory/plan、运动级描述，并用这些文本反过来条件化动作。它具备了“先想再做、边做边记、失败后改计划”的 LLM/agent 式推理接口。</p>
+<p><strong>④ 训练机制上，π1 终于能同时保住 VLM 和动作专家。</strong>
+KI 的直接结论是：naive 地把随机初始化的连续 action expert 和 VLM 端到端训练，会伤害 VLM 的语言跟随；π1 让主干学离散动作/VLM/推理，让连续生成专家 stop-gradient。这样“主干继续像 LLM/VLM 一样强”不再和“动作专家很专业”互斥。这是把 π1 叫“LLM-based”而非“policy head”的工程底气。</p>
+<h3 id="62">6.2 但这个说法至少漏掉了三件半事</h3>
+<ol>
+<li><strong>连续控制接口没有 LLM 化。</strong> π1 的 deployment action 仍是独立生成专家的连续流匹配输出；离散动作 token 只是训练期给主干的表示学习目标，不是推理时逐 token 生成关节角。</li>
+<li><strong>未来视频和 value 不是 LLM 的常规零件。</strong> 一个动作/视频联合生成专家、一个分布式 V/Q 专家，说明 π1 也像 world-action model + offline RL critic，而不是纯语言模型。</li>
+<li><strong>它不是单一 vanilla Transformer。</strong> 8B 主干之外还有独立权重的 generation expert、value expert；系统总参数不等于 8B。π0 的 VLM 里本来也有 LLM（Gemma-2B），所以变化不是“第一次引入语言模型”，而是“LLM 的起点、目标与训练顺序”都变了。</li>
+<li><strong>半边证据：规模与数据也一起变了。</strong> π0 3.3B 总参数、10k+ 小时机器人数据；π1 主干 Qwen3-8B 更大，还加入网页/第一视角视频/推理/视频/RL 目标。10.6× 的任务时域提升不能归因于“换成 Qwen”这一项，报告自己的消融也没有这样归因。</li>
+</ol>
+<h3 id="63">6.3 最精确的一句话</h3>
+<blockquote>
+<p><strong>π0 的配方是“先有 VLM，再给策略装动作专家”；π1 的配方是“从纯文本 LLM 出发，把动作当成一等模态，连视觉、视频和价值一起原生长出来”。</strong></p>
+<p>因此社区说“π1 变 LLM 了”，方向是对的：<strong>语言模型从动作模块之前的“初始化底座”变成了整个多模态系统的生长起点和推理核心。</strong> 但把 π1 直接等同于 LLM 会错：它最终仍是一个带连续生成专家、世界动力学训练和价值专家的 VLA。</p>
+</blockquote>
+<hr />
+<h2 id="7">7. 证据能支撑什么，不能支撑什么</h2>
+<h3 id="71-llm">7.1 消融：每个部件确实有贡献，但不是“LLM 单项决定论”</h3>
+<p>报告 §5.5 在匹配机器人训练样本数的前提下取消部件（短时程/长时程）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>变体</th>
+<th style="text-align: right;">短时程：成功/小时</th>
+<th style="text-align: right;">短时程：进度</th>
+<th style="text-align: right;">长时程：成功/小时</th>
+<th style="text-align: right;">长时程：进度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>π1</strong></td>
+<td style="text-align: right;"><strong>49.9</strong></td>
+<td style="text-align: right;"><strong>83%</strong></td>
+<td style="text-align: right;"><strong>9.8</strong></td>
+<td style="text-align: right;"><strong>79%</strong></td>
+</tr>
+<tr>
+<td>no advantage（推理时设 q=0）</td>
+<td style="text-align: right;">44.8</td>
+<td style="text-align: right;">79%</td>
+<td style="text-align: right;">未报告</td>
+<td style="text-align: right;">未报告</td>
+</tr>
+<tr>
+<td>no video co-training</td>
+<td style="text-align: right;">44.0</td>
+<td style="text-align: right;">76%</td>
+<td style="text-align: right;">未报告</td>
+<td style="text-align: right;">未报告</td>
+</tr>
+<tr>
+<td>no reasoning</td>
+<td style="text-align: right;">41.7</td>
+<td style="text-align: right;">78%</td>
+<td style="text-align: right;">6.5</td>
+<td style="text-align: right;">71%</td>
+</tr>
+<tr>
+<td>Qwen3-VL base（换成现成 Qwen3-VL，其余 π1 组件保留）</td>
+<td style="text-align: right;">36.4</td>
+<td style="text-align: right;">73%</td>
+<td style="text-align: right;">3.4</td>
+<td style="text-align: right;">59%</td>
+</tr>
+</tbody>
+</table></div>
+<p>能读出：</p>
+<ul>
+<li><strong>动作原生预训练路线</strong>（Qwen3-VL base → full π1，其余组件保持）在长时程上带来明显提升：3.4→9.8 成功/小时、59%→79% 进度。注意这比较的是整套“action-native 预训练”package，不是单独把 Qwen3 换成 Qwen3-VL 的纯净因果效应。</li>
+<li><strong>多级推理</strong>在长时程贡献大：6.5→9.8、71%→79%。</li>
+<li><strong>视频共训</strong>与 <strong>advantage 条件</strong>在短时程上有提升；报告没有给这两项的长时程数字。</li>
+<li><strong>no advantage 只是推理时把 q 固定为 0</strong>，不是把所有 critic 训练删掉重训；它更接近测试时条件选择的消融，而不是 RL 贡献的完整测量。</li>
+</ul>
+<h3 id="72">7.2 任务时域数字的正确读法</h3>
+<ul>
+<li>π1 的 <strong>6 分 53 秒</strong>是“物理任务时域（physical task horizon）”：以人类遥操完成任务所需时间作为难度尺度，拟合到“模型有 50% 概率完成任务进度的 50% 以上”的时长。它<strong>不是</strong>“连续自主运行 6 分 53 秒”，也<strong>不是</strong>“整任务成功率 50%”。</li>
+<li>报告文本给出的直接对比是 <strong>π0.7 的 39 秒、π0.5 的 8 秒</strong>；10.6× 是相对 <strong>π0.7</strong>，不是相对原始 π0。吞吐 30.6 次成功/小时 vs π0.7 的 9.9。别把“π0→π1 提升 10.6×”写成论文结论——中间隔着 π0.5/0.6/0.7。</li>
+<li>评测含 8 个未见环境、300+ 任务、跨所有模型 10,000+ 回合/600 小时；个别高难任务（做菜、洗衣、线束等）还用了任务家族/任务特定微调。它们是“长时程泛化+专门化微调”的证据组合，不能都说成 base model 零样本。</li>
+</ul>
+<h3 id="73-diff">7.3 目前不能从公开材料确认的“实现 diff”</h3>
+<p>官方只发布了 π1 技术报告和演示，<strong>没有训练代码、权重、配置或完整数据配方</strong>。因此下面这些“源码级 diff”目前无法诚实给出：</p>
+<ul>
+<li>预训练数据的类别百分比、小时数、任务/本体分布、合成数据/真实数据比例；</li>
+<li>训练硬件、总 token/step 数、优化器、学习率、batch size、EMA、精度、并行方式；</li>
+<li>动作维度 <code>d</code>、块长 <code>T</code>、生成/value 专家的层数、宽度、参数量、总参数量；</li>
+<li>离散动作 token 的 tokenizer/词表（不能仅因 KI 就断定是 FAST）；</li>
+<li>总损失各项权重、是否有 loss balancing、value expert 的梯度是否全部 stop、q 的计算与在线选择方式；</li>
+<li>动作 FM 的推理步数、调度线程、DFlash 草稿头大小与接受率；</li>
+<li>是否对所有主评测都做了额外微调、微调数据规模和配方。</li>
+</ul>
+<p>能做的严谨对比边界是：<strong>报告披露的架构、目标、训练顺序、输入输出、推理流程与消融结果</strong>。超过这个边界就是猜测，不是“实现细节”。</p>
+<hr />
+<h2 id="8">8. 五句话记住这次变化</h2>
+<ol>
+<li><strong>L1 目标变了</strong>：π0 是短指令的高质量动作执行器；π1 是带任务级记忆/规划/纠错的长时程机器人基础模型，同时还是通用 VLM。</li>
+<li><strong>初始化反过来了</strong>：π0 从已对齐的 PaliGemma VLM 出发外挂 300M 动作专家；π1 从只懂语言的 Qwen3-8B 出发，从头训 ViT，并用动作、视频、价值目标共同塑形。</li>
+<li><strong>动作生成没有变成 LLM 文本解码</strong>：π1 部署仍走连续流匹配生成专家；离散动作 token 和未来视频都是训练期辅助/监督，视频不需要部署生成。</li>
+<li><strong>真正的核心配方是分工 + 隔离</strong>：主干学语言/推理/离散动作，生成专家学连续动作+未来视频，value 专家学 V/Q；KI 的 stop-gradient 让它们可以同时存在而不互相破坏。</li>
+<li><strong>这不是 π0 的一夜换代</strong>：π0.5 带来异构数据与子任务语言，KI 带来 stop-grad 配方，π*0.6 带来 advantage 条件与价值学习，π0.7 带来记忆/metadata，π1 把这些加上 LLM 初始化、动作原生视觉和动作/视频联合预训练合成一个系统。</li>
+</ol>
+<hr />
+<h2 id="_1">参考与证据位置</h2>
+<ol>
+<li><strong>π0</strong>: Black et al., <em>π0: A Vision-Language-Action Flow Model for General Robot Control</em>, arXiv:2410.24164 (2024-10). 方法 §IV pp.4–5；数据/配方 §V pp.5–7；架构细节 App. B pp.15–16. <a href="https://arxiv.org/abs/2410.24164">https://arxiv.org/abs/2410.24164</a></li>
+<li><strong>π1</strong>: Physical Intelligence, <em>π1: Action-native pre-training for long-horizon reasoning and dexterous control</em>, 33-page technical report (2026-12). 架构 §3 pp.4–7；推理 §3.5 pp.6–7；评测 §4–5 pp.8–18；消融 §5.5 pp.17–18. 官方 PDF <a href="https://www.pi.website/download/pi1.pdf">https://www.pi.website/download/pi1.pdf</a>；官方页面 <a href="https://www.pi.website/blog/pi1">https://www.pi.website/blog/pi1</a>；可下载镜像 <a href="https://www.alphaxiv.org/abs/2612.action-native-robot-reasoning-control">https://www.alphaxiv.org/abs/2612.action-native-robot-reasoning-control</a></li>
+<li><strong>π0.5</strong>: <em>π0.5: a Vision-Language-Action Model with Open-World Generalization</em>, arXiv:2504.16054 (2025-04). 异构共训 §I、§V；两阶段训练与 FAST→FM 切换 §V；高层子任务推理 §II/§V. <a href="https://arxiv.org/abs/2504.16054">https://arxiv.org/abs/2504.16054</a></li>
+<li><strong>Knowledge Insulation</strong>: Driess et al., <em>Knowledge Insulating Vision-Language-Action Models: Train Fast, Run Fast, Generalize Better</em>, arXiv:2505.23705 (2025-05). 图 1、§5.1–5.2：离散动作表示学习 + 连续 expert stop-gradient. <a href="https://arxiv.org/abs/2505.23705">https://arxiv.org/abs/2505.23705</a></li>
+<li><strong>π*0.6 / RECAP</strong>: <em>π</em>0.6: a VLA That Learns From Experience*, arXiv:2511.14759 (2025-11). 模型 §V-A；二值 advantage 条件 §V-B；value function §V-C；RECAP 算法 1. <a href="https://arxiv.org/abs/2511.14759">https://arxiv.org/abs/2511.14759</a></li>
+<li><strong>π0.7</strong>: <em>π0.7: a Steerable Generalist Robotic Foundation Model with Emergent Capabilities</em>, arXiv:2604.15483 (2026-04). 摘要/§I；架构图 2；METADATA §V-D；MEM 视频历史 §V-B. <a href="https://arxiv.org/abs/2604.15483">https://arxiv.org/abs/2604.15483</a></li>
+<li><strong>OpenPI 实现核对</strong>：Physical-Intelligence/openpi，commit <code>215abfb217dbac7d5f1273282331b9b1866c0479</code>（2026-08-24）。<code>src/openpi/models/pi0.py::compute_loss</code>（单一 flow MSE）、<code>embed_prefix/embed_suffix</code>（三块掩码、状态/动作 expert）、<code>pi0_config.py</code>（<code>action_dim=32, action_horizon=50</code>）。仓库不含 π1 实现。 <a href="https://github.com/Physical-Intelligence/openpi">https://github.com/Physical-Intelligence/openpi</a></li>
+</ol>
+    </article>
+  </div>
+
+  <footer>
+    <p>Sources: π0 (arXiv:2410.24164) · π1 Technical Report (2026-12) · π0.5 · Knowledge Insulation · π*0.6 · π0.7 · OpenPI. See the reference section for section / page / commit pointers.</p>
+  </footer>
+
+  <script src="mermaid.min.js"></script>
+  <script>
+    (function () {
+      function showError(message) {
+        var article = document.querySelector("article");
+        var box = document.createElement("pre");
+        box.className = "error";
+        box.textContent = "Diagram rendering note: " + message;
+        article.insertBefore(box, article.firstChild);
+      }
+      try {
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "loose",
+          theme: "base",
+          fontFamily: '"Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif',
+          themeVariables: {
+            fontSize: "15px",
+            primaryColor: "#eef5fa",
+            primaryTextColor: "#152c3d",
+            primaryBorderColor: "#446c86",
+            lineColor: "#62798a",
+            secondaryColor: "#fff2de",
+            tertiaryColor: "#e8f5f0",
+            clusterBkg: "#f7fafc",
+            edgeLabelBackground: "#ffffff",
+            actorBkg: "#eef5fa",
+            actorBorder: "#446c86",
+            actorTextColor: "#152c3d",
+            signalColor: "#4e6576",
+            labelBoxBkgColor: "#fff7e9",
+            labelBoxBorderColor: "#c2843c"
+          },
+          flowchart: {
+            htmlLabels: true,
+            curve: "basis",
+            useMaxWidth: false,
+            nodeSpacing: 32,
+            rankSpacing: 42,
+            padding: 12
+          }
+        });
+        window.addEventListener("DOMContentLoaded", function () {
+          mermaid.run({ querySelector: ".mermaid" }).catch(function (err) {
+            console.error(err);
+            showError(String(err && err.message ? err.message : err));
+          });
+        });
+      } catch (err) {
+        console.error(err);
+        showError(String(err && err.message ? err.message : err));
+      }
+    })();
+  </script>
+</body>
+</html>

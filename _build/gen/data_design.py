@@ -314,4 +314,10 @@ DESIGN = [
      "summary": "把常见具身控制方法放在一张地图上：ASTRA 是外部大脑的极限测试；SONIC / GR00T / Helix 是机器人自己怎么训；PD 是最后怎么动。含训练、推理、规模、数据构成与可抄的代码。",
      "summary_en": "A method map for embodied control: ASTRA as an external brain; SONIC, GR00T and Helix as robot training recipes; PD as the last mile. Training, inference, scale, data and reusable code.",
      "tags": ["具身", "方法精读"], "tags_en": ["Embodied AI", "Methods"]},
+    {"slug": "pi0-to-pi1", "root": "repo", "src": "pi0-to-pi1",
+     "title": "π0 → π1：从 VLM + 动作专家到动作原生多模态预训练",
+     "title_en": "π0 → π1: from VLM + action expert to action-native multimodal pretraining",
+     "summary": "纯技术向完整对比：训练框架、任务范式、输入输出 formulation、梯度与实现细节。含 4 张流程图、π0/π1 训练与推理伪代码、逐项 diff、消融和证据边界；重点解释为什么大家说 π1 从 VLA 变成了 LLM。",
+     "summary_en": "A technical comparison of training framework, task paradigm, input-output formulation, gradient flow and implementation details, with four flowcharts, π0/π1 train and inference pseudocode, ablations, and an evidence-boundary checklist.",
+     "tags": ["具身", "VLA", "π1", "技术对比"], "tags_en": ["Embodied AI", "VLA", "π1", "Technical comparison"]},
 ]
