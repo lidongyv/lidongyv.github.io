@@ -317,7 +317,7 @@ DESIGN = [
     {"slug": "pi0-to-pi1", "root": "repo", "src": "pi0-to-pi1",
      "title": "π 系列技术演进（持续更新）：π0 → π1 与 π0.5 / π*0.6 / π0.7 深挖",
      "title_en": "The π series, continuously updated: π0 → π1 with deep dives into π0.5, π*0.6 and π0.7",
-     "summary": "持续维护的 π 系列技术记录：π0→π1 训练框架、任务范式、输入输出 formulation 与实现 diff；并逐一拆解 π0、π0.5、Knowledge Insulation、π*0.6 / RECAP、π0.7、π1 的架构、数据、推理、实验与局限。每个方法含流程图、可执行结构伪代码、变量/张量形状表与公式映射。",
-     "summary_en": "A living technical review of the π series: training framework, task paradigm and implementation diffs from π0 to π1, plus per-method implementation analyses with flowcharts, executable-structure pseudocode, variable/shape tables and formula-to-code mappings.",
+     "summary": "持续维护的 π 系列技术记录：π0→π1 训练框架、任务范式、输入输出 formulation 与实现 diff；逐一拆解 π0、π0.5、KI、π*0.6 / RECAP、π0.7、π1 的架构、数据、推理、实验与局限；新增全代际横向对比，抽出五条不变点与四次真正跳变。每个方法含自适应流程图、伪代码、变量/形状表与公式映射。",
+     "summary_en": "A living technical review of the π series: per-method implementation analyses with responsive flowcharts, pseudocode and variable tables, plus a cross-generation comparison of five invariants and four real transitions.",
      "tags": ["具身", "VLA", "π系列", "技术对比"], "tags_en": ["Embodied AI", "VLA", "π series", "Technical comparison"]},
 ]
