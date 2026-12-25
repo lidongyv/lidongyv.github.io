@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="持续更新的 π 系列技术演进：π0 到 π1 的纯技术对比，以及 π0.5、Knowledge Insulation、π*0.6、π0.7 的详细调研。">
-  <title>π0 → π1 技术对比（持续更新）｜动作原生多模态预训练</title>
+  <meta name="description" content="持续更新的 π 系列技术演进：π0 到 π1 的纯技术对比，以及 π0.5、Knowledge Insulation、π*0.6、π0.7 的详细调研；每个方法含实现解析、流程图、伪代码、变量表与代码映射。">
+  <title>π0 → π1 技术对比（持续更新，v3.0）｜动作原生多模态预训练</title>
   <style>
     :root {
       --paper: #f6f3ec;
@@ -438,9 +438,9 @@
   <header class="hero">
     <div class="hero-inner">
       <div class="hero-copy">
-        <p class="eyebrow">Technical Research Note &nbsp;·&nbsp; Living Review v2.0 &nbsp;·&nbsp; 2026-12-25</p>
+        <p class="eyebrow">Technical Research Note &nbsp;·&nbsp; Living Review v3.0 &nbsp;·&nbsp; 2026-12-25</p>
         <h1 class="hero-title">π0 <span class="arrow">→</span> π1 技术对比（持续更新）<br>从“VLM + 动作专家”<br>到“动作原生多模态预训练”</h1>
-        <p class="hero-dek">训练框架、任务范式、输入输出 formulation 与实现细节。结论：π1 不是“用 LLM 替换了 VLA”，而是从纯文本 LLM 出发，让视觉、动作、未来视频和价值一起原生地长出来；部署仍然使用连续动作的流匹配专家。v2.0 补入 π0.5、Knowledge Insulation、π*0.6 / RECAP、π0.7 的详细调研。<br><a href="https://lidongyv.github.io/blog/method-wiki/pi0.html" style="color:#efca98;text-decoration-thickness:1px;text-underline-offset:4px">基础方法精读：π0 / π0.5 Wiki →</a></p>
+        <p class="hero-dek">训练框架、任务范式、输入输出 formulation 与实现细节。结论：π1 不是“用 LLM 替换了 VLA”，而是从纯文本 LLM 出发，让视觉、动作、未来视频和价值一起原生地长出来；部署仍然使用连续动作的流匹配专家。v3.0 为 π0、π0.5、KI、π*0.6 / RECAP、π0.7、π1 逐一补齐实现级伪代码、变量表与公式映射。<br><a href="https://lidongyv.github.io/blog/method-wiki/pi0.html" style="color:#efca98;text-decoration-thickness:1px;text-underline-offset:4px">基础方法精读：π0 / π0.5 Wiki →</a></p>
       </div>
       <div class="metrics" aria-label="核心对比摘要">
         <div class="metric">
@@ -479,14 +479,14 @@
 <li><a href="#4-0">4. π0：一个很强的“动作头”，但动作之外的目标基本没有进入它</a><ul>
 <li><a href="#41-formulation">4.1 输入、输出与概率 formulation</a></li>
 <li><a href="#42">4.2 架构与信息流</a></li>
-<li><a href="#43-0-1">4.3 训练伪代码（按 π0 论文；π1 的对照基线）</a></li>
+<li><a href="#43">4.3 实现解析：训练、推理伪代码与变量表</a></li>
 <li><a href="#44-vlm">4.4 训练框架：本质是“先在 VLM 上后装动作，再做任务专精”</a></li>
 </ul>
 </li>
 <li><a href="#5-1">5. π1：把“动作”变成多模态预训练的一等公民</a><ul>
 <li><a href="#51-formulation">5.1 接口 formulation：一个模型，多种输出</a></li>
 <li><a href="#52">5.2 架构与信息流</a></li>
-<li><a href="#53-3">5.3 训练伪代码（依据报告 §3 重建，非官方实现）</a></li>
+<li><a href="#53">5.3 实现解析：训练伪代码、变量表与梯度分工</a></li>
 <li><a href="#54">5.4 训练目标里的新细节</a></li>
 <li><a href="#55">5.5 部署时的多级推理</a></li>
 </ul>
@@ -520,7 +520,7 @@
     </aside>
     <article>
       <blockquote>
-<p><strong>版本 v2.0 · 2026-12-25。</strong> 本版在初版 π0→π1 全量对比之上，补入 <strong>π0.5、Knowledge Insulation、π*0.6 / RECAP、π0.7</strong> 四个中间里程碑的详细调研：各自的 formulation、架构、训练数据与阶段、推理流程、实测证据和明确局限，并写清它们与 π1 的继承/分歧。文末有持续更新的版本记录。</p>
+<p><strong>版本 v3.0 · 2026-12-25（持续更新）。</strong> v2.0 补入了 <strong>π0.5、Knowledge Insulation、π*0.6 / RECAP、π0.7</strong> 四个中间里程碑的详细调研；本版再为 <strong>π0、π0.5、KI、π*0.6 / RECAP、π0.7、π1</strong> 每个方法补齐可执行结构的伪代码、输入/输出与变量表，并把每段代码与论文公式/章节逐行对应。文末有持续更新的版本记录。</p>
 <p><strong>先给结论。</strong> π1 不是“把 VLA 换成了 LLM”。更准确地说，它把起点从<strong>已经完成图文对齐的 VLM</strong> 换成了<strong>纯文本 LLM</strong>，再让视觉、语言、机器人动作、未来视频和 value 在同一次预训练里共同长出来。真正的连续控制接口并没有被 LLM 化：部署时仍是独立的<strong>流匹配生成专家</strong>输出连续动作块，离散动作 token 是训练期的辅助监督，未来视频只在训练时预测。</p>
 <p>另一个必须先纠正的点：<strong>π1 不是 π0 的直接下一代。</strong> 两者之间经历了 π0.5、Knowledge Insulation、π<em>0.6、π0.7。π1 的新意不是凭空发明了推理、网页数据或 advantage，而是把这些路线</em><em>合流</em>*：纯文本 LLM 初始化 + 自训视觉编码器 + 动作/视频联合生成 + 分布式 V/Q 专家 + 任务/运动两级推理。</p>
 </blockquote>
@@ -643,6 +643,201 @@
 </ul>
 <p><strong>运行时：先写字，再动手。</strong> 高层推理读取全部四路相机（前、后、双腕）和高级 prompt，自回归解码出子任务文本；低层只读取双腕 + 前向相机和该子任务文本，10 步去噪生成动作块。高层的更新频率“低于低层”，但论文没有给具体 Hz、每多少步重算子任务或动作块执行/重规划策略，不能把 π1 的 1–2 s / 250 ms 节拍倒推给 π0.5。</p>
 <p><strong>贡献与边界。</strong> π0.5 证明了“异构数据共训 + 高层语义子任务”可以在陌生家庭实现跨场景泛化；但它仍是 VLM 初始化、没有显式长时记忆、prompt 相对简单、高层推理在真实长任务中会分心（作者明确举例：收纳时反复开关同一个抽屉），部分可观测时会被机械臂自身遮挡。数据小时数、batch size、优化器、学习率、图像分辨率、动作维度 <code>d</code>、ME/CE/VI 小时数等均未披露，主结果也主要以图表呈现，不能从柱状图猜数值。</p>
+<p><strong>实现解析：两阶段训练 + 分层推理。</strong></p>
+<p><strong>代码解读</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>物理意义</strong></td>
+<td>先用“别的机器人 + 网页 + 人类语言示范”把语义和动作先验装进一个序列模型，再让同一个模型先说出“下一步拿什么/擦哪里”，才生成连续的动作块。</td>
+</tr>
+<tr>
+<td><strong>为什么这么做</strong></td>
+<td>陌生家庭里语义组合和物体类别无法只靠机器人轨迹覆盖，因此共训 WD/HL/ME/CE；纯 FAST 自回归的动作推理慢，故后训练加 flow expert；保留语言/FAST 的 CE 又让模型具备高层规划并稳住语言跟随。</td>
+</tr>
+<tr>
+<td><strong>方法出处</strong></td>
+<td>π0.5 论文 §IV-A–D（分解式与 Eq.1）、App. E；两阶段步数 α=0/280k 与 α=10/80k 见 §IV-D p.7；无官方开源实现，本段依论文重建。</td>
+</tr>
+<tr>
+<td><strong>优势与代价</strong></td>
+<td>优势：同一权重同时能当 high-level policy 和 low-level policy；网页数据/子任务标注/异构机器人均可转成 token 信号；FAST 训练快，flow 推理快。代价：训练分两阶段，action expert 到后训练才加入；需人工子任务/框标注与 VI；高层推理可能分心，且论文未披露独立高层频率/动作块重规划策略。</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>输入 / 输出</strong>：训练输入 <code>batch</code>（多视角图像、语言、离散状态、离散目标 tokens、连续动作块）和阶段 <code>stage</code>；输出 scalar CE（Stage 1）或 <code>L_ce + 10·L_fm</code>（Stage 2）。推理输入 <code>obs</code>（四路相机的高层观测、腕部+前向相机的低层观测、状态）与 <code>task_prompt</code>；输出高层子任务字符串 <code>subtask</code> 和连续动作块 <code>x</code>（实测还下发给 PD）。</p>
+<pre><code class="language-python"># 证据：π0.5 论文 §IV-A–D / App. E（论文重建，非官方源码）
+def train_step_pi05(batch, stage):
+    # ① 本体状态离散成文本；四路图像+task prompt 构成高层 prefix
+    state_text = discretize_state(batch.state)                     # [B,S]
+    high_prefix = tokenize_vision_language(batch.images, batch.prompt, state_text)
+    logits = paligemma(high_prefix)                               # [B,T,V]
+    L_ce = cross_entropy(logits, batch.target_tokens, mask=batch.loss_mask)
+
+    # ② Stage 1：文本 + object boxes + FAST 动作全是离散 token，只有 CE
+    if stage == 1:
+        return L_ce                                               # α=0，无 action expert
+
+    # ③ Stage 2：低层以子任务为条件；连续动作另走随机初始化的 300M action expert
+    low_prefix = tokenize_vision_language(batch.images, batch.subtask, state_text)
+    A = batch.actions                                            # [B,H,d]
+    B,H,d = A.shape
+    eps = randn_like(A)                                         # [B,H,d]
+    tau = sample_shifted_beta(B)                                # [B]
+    A_tau = tau[:,None,None]*A + (1-tau[:,None,None])*eps       # [B,H,d]
+    u = A - eps                                                 # [B,H,d]，统一为“噪声→动作”速度
+    v = action_expert(A_tau, tau, prefix=low_prefix)             # [B,H,d]
+    L_fm = mean((v - u)**2)                                     # 标量
+    return L_ce + 10.0 * L_fm                                   # Eq. (1), α=10.0
+
+def serve_pi05(obs, task_prompt, num_steps=10):
+    # ④ 高层：四路相机 + 任务 prompt，自回归解码子任务文本
+    subtask = decode_text(paligemma(obs.four_views, task_prompt))  # 字符串
+
+    # ⑤ 低层：腕部+前向相机 + 子任务 + 状态；连续 expert 不读 FAST 分支
+    low_prefix = tokenize_vision_language(obs.wrist_front, subtask,
+                                           discretize_state(obs.state))
+    x = randn(obs.batch_size, obs.horizon, obs.action_dim)        # [B,H,d]
+    for step in range(num_steps):
+        tau = step / num_steps
+        v = action_expert(x, tau, prefix=low_prefix)              # [B,H,d]
+        x = x + v / num_steps
+    return subtask, x                                            # 文本 + 连续动作块
+</code></pre>
+<p><strong>变量表</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>变量</th>
+<th>形状</th>
+<th>物理意义 / 来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>batch</code></td>
+<td>dict-like</td>
+<td>一条异构图训练样本</td>
+</tr>
+<tr>
+<td><code>batch.state</code></td>
+<td><code>[B,d_s]</code></td>
+<td>关节/夹爪/lift/底座速度，共 18 或 19 维（平台而异）</td>
+</tr>
+<tr>
+<td><code>batch.images</code></td>
+<td><code>[B,C,3,R,R]</code></td>
+<td>训练时图像；推理高层 4 路，低层只用双腕+前向</td>
+</tr>
+<tr>
+<td><code>batch.prompt</code></td>
+<td><code>[B,L]</code> 文本 token</td>
+<td>总体任务 prompt 或高层条件</td>
+</tr>
+<tr>
+<td><code>batch.target_tokens</code></td>
+<td><code>[B,T]</code> token id</td>
+<td>文本、bounding boxes、FAST 动作等离散目标</td>
+</tr>
+<tr>
+<td><code>batch.loss_mask</code></td>
+<td><code>[B,T]</code> bool</td>
+<td>只对有效目标位置计算 CE；H+M≤N（论文符号）</td>
+</tr>
+<tr>
+<td><code>batch.subtask</code></td>
+<td><code>[B,L_s]</code> token id</td>
+<td>该片段的人工子任务标注（低层条件）</td>
+</tr>
+<tr>
+<td><code>batch.actions</code> / <code>A</code></td>
+<td><code>[B,H,d]</code></td>
+<td>连续专家动作；H≈50，d 为 18/19 或补零后的最大维</td>
+</tr>
+<tr>
+<td><code>B,H,d</code></td>
+<td>标量</td>
+<td>batch、时域、动作维度</td>
+</tr>
+<tr>
+<td><code>state_text</code></td>
+<td><code>[B,S]</code> token id</td>
+<td>状态离散化后的文本 token</td>
+</tr>
+<tr>
+<td><code>high_prefix</code> / <code>low_prefix</code></td>
+<td><code>[B,Np,D]</code></td>
+<td>高层/低层图像+语言+状态序列；Np 依相机与分辨率</td>
+</tr>
+<tr>
+<td><code>logits</code></td>
+<td><code>[B,T,V]</code></td>
+<td>VLM 的文本/框/FAST 动作 logits</td>
+</tr>
+<tr>
+<td><code>L_ce</code></td>
+<td>标量</td>
+<td>自回归 CE；包括高层子任务与 FAST 动作等</td>
+</tr>
+<tr>
+<td><code>stage</code></td>
+<td>1 或 2</td>
+<td>两阶段开关</td>
+</tr>
+<tr>
+<td><code>eps</code>, <code>tau</code>, <code>A_tau</code>, <code>u</code></td>
+<td><code>[B,H,d]</code>, <code>[B]</code>, <code>[B,H,d]</code>, <code>[B,H,d]</code></td>
+<td>高斯噪声、流时间、带噪动作、速度目标</td>
+</tr>
+<tr>
+<td><code>v</code></td>
+<td><code>[B,H,d]</code></td>
+<td>action expert 预测的连续速度场（推理中为 10 步迭代的量）</td>
+</tr>
+<tr>
+<td><code>L_fm</code></td>
+<td>标量</td>
+<td>连续动作 flow MSE</td>
+</tr>
+<tr>
+<td><code>obs</code></td>
+<td>dict-like</td>
+<td>部署观测</td>
+</tr>
+<tr>
+<td><code>obs.four_views</code></td>
+<td><code>[B,4,3,R,R]</code></td>
+<td>前、后、双腕，供高层 subtask 推理</td>
+</tr>
+<tr>
+<td><code>obs.wrist_front</code></td>
+<td>视觉张量</td>
+<td>低层只使用双腕 + 前向相机</td>
+</tr>
+<tr>
+<td><code>obs.state</code>, <code>obs.batch_size</code>, <code>obs.horizon</code>, <code>obs.action_dim</code></td>
+<td>状态/标量</td>
+<td>本体状态与批量、H、d 元数据</td>
+</tr>
+<tr>
+<td><code>task_prompt</code>, <code>subtask</code></td>
+<td>字符串/token</td>
+<td>总体目标与高层预测的子任务</td>
+</tr>
+<tr>
+<td><code>num_steps</code>, <code>step</code>, <code>x</code></td>
+<td>标量, 标量, <code>[B,H,d]</code></td>
+<td>10 步去噪的循环计数与当前动作估计</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>公式 ↔ 代码映射</strong>：分解式 <code>π(a,l̂|o,l)=π(a|o,l̂)π(l̂|o,l)</code> 对应 <code>high_prefix → subtask</code> 与 <code>low_prefix(subtask) → x</code>；Eq.1 的文本交叉熵对应 <code>L_ce</code>，连续 flow 项对应 <code>L_fm</code>，Stage 1 <code>α=0</code>、Stage 2 <code>α=10.0</code> 对应 <code>return L_ce</code> 与 <code>L_ce + 10.0*L_fm</code>。论文 Eq.1 把连续项写成 <code>ω−a−fθ</code>（噪声预测方向）；这里统一用 <code>u=A−ε</code>，只是整体符号约定。</p>
 <p><strong>对 π1 的意义。</strong> π1 保留了 π0.5 的三个大方向：<strong>多源异构数据、语言中间量先于动作、高层与低层共享同一个模型</strong>。但 π1 把高层从“一个子任务”做成任务级与运动级两层，把记忆从无到有，把 advantage 条件从无到有，并且用纯文本 LLM + 自训 ViT 取代 PaliGemma；动作 expert、连续 flow 和 50 Hz 级 chunked control 的思想则延续了下来。</p>
 <h3 id="32-knowledge-insulation-vlm">3.2 Knowledge Insulation：不是模型版本，而是让 VLM 不被连续动作梯度“带坏”的方法</h3>
 <p><strong>问题。</strong> π0 式端到端训练把随机初始化的连续 action expert 接到预训练 VLM 上，只靠 flow-matching loss 更新全部共享注意力。KI 论文显示这会伤害 VLM 的语言跟随与训练速度：动作损失的梯度会进入主干，改变原本的图文表示；简单冻结主干又不行，因为冻结的 VLM 表示不足以支撑高精度操作（论文报告冻结基线图 8 为 0% 性能）。而纯自回归 FAST 动作又不适合实时控制：推理要顺序解码，慢且分辨率有限。</p>
@@ -652,18 +847,150 @@
 <li><strong>独立 action expert 的连续生成</strong>：约 300M 的 Gemma 结构 expert 用 flow matching 预测连续动作块；它读取主干的激活/KV，但不接收 FAST action token 作为输入，避免两种动作表示互相泄漏。</li>
 <li><strong>知识隔离 stop-gradient</strong>：expert 的注意力仍可读取主干，但梯度在 expert→backbone 的路径上被切断；主干只接收自己的语言/FAST/共训任务的梯度。用论文式 (5) 的块结构表示，主干 queries 只 attend 主干；expert queries attend 主干和 expert 自身，且其读取的主干 K/V 都被 stop-gradient 包住，动作损失不能沿这条路径回到主干。</li>
 </ol>
-<pre><code class="language-text">┌────────────────── VLM backbone（更新）──────────────────┐
-│ 文本 / 图像 / 图文任务  →  CE                          │
-│ 文本 + FAST 动作 token → 自回归 CE（提供动作表示学习）   │
-└───────────────┬────────────────────────────────────────┘
-                │ 主干激活/KV（可读）
-                │ 梯度在此 stop（不可反传）
-        ┌───────▼──────────────┐
-        │ action expert（更新） │
-        │ flow matching MSE    │
-        └──────────────────────┘
-</code></pre>
+<div class="diagram-card"><div class="mermaid">flowchart TB
+  IN["图像 / 语言 / 机器人数据"] --&gt; BB["VLM backbone（更新）"]
+  BB --&gt; CE["文本 + FAST 动作 + VQA / 框 token 的 CE"]
+  CE --&gt; UPD1["CE 梯度：更新主干与离散动作头"]
+  BB --&gt;|"前向可读激活 / K/V"| EXP["300M action expert（更新）"]
+  EXP --&gt; FM["连续动作 flow matching MSE"]
+  FM --&gt; UPD2["FM 梯度：只更新 expert"]
+  EXP -.-&gt;|"反向 stop-gradient：动作梯度不更新主干"| BB</div></div>
 <p>KI 论文的联合目标是“主干离散 CE + expert 连续 FM MSE”的加权和；由于 expert 和主干权重隔离，FM 项不再需要与 CE 抢梯度，文中直接设 <code>α=1</code>。关键细节是：<strong>stop-gradient 不等于冻结主干，也不是完全切断信息流</strong>；它是“前向可读、反向不回传”。论文也观察到：如果共训了足够 VLM 数据，不做 stop-gradient 的 joint-training 也可以保持不错的语言跟随；但 KI 的完整配方（离散动作 + VLM 共训 + stop-gradient）在任务性能、语言跟随和收敛速度上最好。作者报告在 table bussing 上，纯 flow 的 π0 需要约 <strong>7.5× 训练步数</strong>才达到相近性能。</p>
+<p><strong>实现解析：一条主干、两套动作表示、反向路径断开。</strong></p>
+<p><strong>代码解读</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>物理意义</strong></td>
+<td>同一条视觉-语言隐状态既输出“下一步动作 token”（让 VLM 的语义表示继续学动作），又通过一个可读该隐状态的小 expert 输出连续速度场；连续控制的梯度不负责重塑 VLM。</td>
+</tr>
+<tr>
+<td><strong>为什么这么做</strong></td>
+<td>随机初始化的 flow expert 在训练早期误差大，其梯度会破坏预训练 VLM 的图文知识；只冻结主干则动作表示不足。用 FAST/文本 CE 给主干一个可学动作的稳定梯度，再用 stop-grad 隔离 FM expert，兼顾语言保持与连续控制。</td>
+</tr>
+<tr>
+<td><strong>方法出处</strong></td>
+<td>KI 论文 Fig.1、§5.1 Eq.4（CE+FM 联合目标）、§5.2 Eq.5–6（注意力/stop-grad）、App. B（PaliGemma 3B + 300M expert，H=50，adaRMSNorm）；本文代码为论文重建，非官方源码。</td>
+</tr>
+<tr>
+<td><strong>优势与代价</strong></td>
+<td>优势：训练收敛快（文中报告可到 π0-FAST 的速度）、连续推理快、语言跟随更好、可自由共训 VLM 数据。代价：增加 FAST/动作 token 头与两套前向；stop-grad 限制了连续动作目标对主干表示的塑造；公式/实现中的 stop-grad 位置（K/V）必须与 mask 配合，写错会信息泄漏或仍破坏主干。</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>输入 / 输出</strong>：输入 <code>batch</code>（图像、prompt 或含离散状态/机器人文本、离散目标 tokens、动作块）；输出 <code>L_ce + L_fm</code> 标量，但实际参数更新是分离的：CE 的梯度更新主干，FM 的梯度只更新 action expert。</p>
+<pre><code class="language-python"># 证据：KI 论文 §5.1–5.2、App. B（论文重建，非官方源码）
+def train_step_ki(batch):
+    # ① 主干：图像/语言前缀 → 文本、FAST 动作、VQA/框等离散 token 的 CE
+    prefix = vlm_embed(batch.images, batch.prompt)               # [B,Np,D]
+    logits, backbone_kv = vlm_backbone(prefix)                  # logits [B,T,V]
+    L_ce = cross_entropy(logits, batch.target_tokens, mask=batch.loss_mask)
+
+    # ② flow expert 的流路径与回归目标
+    A = batch.actions                                           # [B,H,d]
+    B,H,d = A.shape
+    eps = randn_like(A)
+    tau = sample_shifted_beta(B)
+    A_tau = tau[:,None,None]*A + (1-tau[:,None,None])*eps
+    u = A - eps
+
+    # ③ 专家读取主干的 K/V，但 stop-gradient 让动作损失不更新主干
+    kv_b = stop_gradient(backbone_kv)
+    v = action_expert(A_tau, tau, kv=kv_b)                       # [B,H,d]
+    L_fm = mean((v - u)**2)
+
+    # ④ 文中 α=1；主干只吃 CE 梯度，expert 吃 FM 梯度
+    return L_ce + L_fm
+</code></pre>
+<p><strong>变量表</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>变量</th>
+<th>形状</th>
+<th>物理意义 / 来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>batch</code></td>
+<td>dict-like</td>
+<td>一条多模态混合样本（可能有动作或只有 VLM 标注）</td>
+</tr>
+<tr>
+<td><code>batch.images</code></td>
+<td><code>[B,C,3,R,R]</code></td>
+<td>图像/多视角；可为机器人图像或网页图像</td>
+</tr>
+<tr>
+<td><code>batch.prompt</code></td>
+<td><code>[B,L]</code> token id</td>
+<td>语言指令、状态文本或机器人 planning 文本</td>
+</tr>
+<tr>
+<td><code>batch.target_tokens</code></td>
+<td><code>[B,T]</code> token id</td>
+<td>文本、FAST 动作 token、框、VQA 答案等离散监督</td>
+</tr>
+<tr>
+<td><code>batch.loss_mask</code></td>
+<td><code>[B,T]</code> bool</td>
+<td>只在有效监督位置向主干传 CE</td>
+</tr>
+<tr>
+<td><code>batch.actions</code> / <code>A</code></td>
+<td><code>[B,H,d]</code></td>
+<td>连续动作块</td>
+</tr>
+<tr>
+<td><code>prefix</code></td>
+<td><code>[B,Np,D]</code></td>
+<td>主干图像/语言前缀隐表示；D 为 VLM 宽度</td>
+</tr>
+<tr>
+<td><code>backbone_kv</code></td>
+<td>每层 K/V 张量</td>
+<td>主干的键值，供 action expert 读取</td>
+</tr>
+<tr>
+<td><code>logits</code></td>
+<td><code>[B,T,V]</code></td>
+<td>主干词表 logits；V 为 tokenizer 词表大小</td>
+</tr>
+<tr>
+<td><code>L_ce</code></td>
+<td>标量</td>
+<td>离散/token 交叉熵</td>
+</tr>
+<tr>
+<td><code>B,H,d</code></td>
+<td>标量</td>
+<td>batch、动作长度、动作维度</td>
+</tr>
+<tr>
+<td><code>eps</code>, <code>tau</code>, <code>A_tau</code>, <code>u</code>, <code>v</code></td>
+<td><code>[B,H,d]</code> / <code>[B]</code> / <code>[B,H,d]</code> / <code>[B,H,d]</code> / <code>[B,H,d]</code></td>
+<td>噪声、流时间、带噪动作、目标速度、预测速度</td>
+</tr>
+<tr>
+<td><code>kv_b</code></td>
+<td>与 <code>backbone_kv</code> 同形状</td>
+<td>被 stop-grad 包住的主干 K/V，只允许前向读取</td>
+</tr>
+<tr>
+<td><code>L_fm</code></td>
+<td>标量</td>
+<td>连续动作流匹配 MSE</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>公式 ↔ 代码映射</strong>：KI Eq.4 的第一项是 <code>−log pθ(预测 token)</code>，对应 <code>L_ce</code>；第二项是 flow MSE，对应 <code>L_fm</code>。Eq.5–6 中 <code>sg(K_b)</code>、<code>sg(V_b)</code> 对应 <code>stop_gradient(backbone_kv)</code>。注意 KI 论文使用 PaliGemma 3B + 300M expert、H=50 与 adaRMSNorm；π1 沿用“stop-gradient + 离散动作表示学习”的机制，但主干/专家结构、时间注入和视频/value 目标另有变化。</p>
 <p><strong>对 π1 的意义。</strong> π1 明确把 value、action、video 生成都接入同一 VLM 主干，并沿用 KI：连续动作/视频 expert 的梯度不更新主干；主干通过离散动作 token、语言推理和 VLM 数据学习。KI 可以看作“为什么 π1 能把通用 VLM 和精细连续控制器同时保留下来”的方法论桥梁。</p>
 <h3 id="33-06-recap">3.3 π*0.6 / RECAP：从“会用异构数据”到“从自主经验与人类纠正中改进”</h3>
 <p><strong>π0.6 → π*0.6 的改动。</strong> π<em>0.6 基于 π0.6。RECAP 论文列出 π0.6 相对 π0.5 的三项变化：① 预训练加入更多机器人平台数据；② 基础 VLM 换成 </em><em>Gemma 3 4B</em><em>；③ action expert 扩大为 </em><em>860M</em><em>。π0.6 同时采用 KI（离散动作 + VLM 共训 + stop-gradient）与网页视觉语言数据；对“更丰富的条件”只概括为额外语言元数据 <code>s</code> 能调节任务执行方式，</em><em>没有在 RECAP 论文中逐项列出 quality/speed/mistake 字段</em><em>——这些是 π0.7 的明确贡献，不能倒推给 π0.6。π</em>0.6 自身只新增一件事：策略额外条件于<strong>二值 advantage indicator <code>I_t</code></strong>，由单独训练的价值函数给出。</p>
@@ -737,6 +1064,219 @@ I_t 以文本 &quot;Advantage: positive/negative&quot; 拼进策略输入
 </tr>
 </tbody>
 </table></div>
+<p><strong>实现解析：价值函数、二值优势条件与部署迭代。</strong></p>
+<p><strong>代码解读</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>物理意义</strong></td>
+<td>先让 critic 估计“当前状态离完成任务还有多少步/多少 return”，再比较某个动作实际走势与基线 value 的差（advantage）；如果动作比该状态下的平均行为更好，就给它标“positive”。策略看到这个标签后，可以从中提出更优的行为。</td>
+</tr>
+<tr>
+<td><strong>为什么这么做</strong></td>
+<td>纯行为克隆只会平均示教；在线 policy-gradient RL 在真实机器人上不稳定且昂贵。RECAP 用稀疏任务成功/失败 + 人类纠正构造离线 advantage 标签，复用次优/失败数据做批式策略改进。</td>
+</tr>
+<tr>
+<td><strong>方法出处</strong></td>
+<td>RECAP 论文 §IV-A Eq.1（201-bin 分布式价值）、§V-C Eq.5（奖励）、N-step advantage 的附录定义、§V-B Eq.3–4（条件/无条件 policy likelihood）、Algorithm 1、App. F（30% dropout、阈值/CFG 细节）；本段依论文重建，无官方源码。</td>
+</tr>
+<tr>
+<td><strong>优势与代价</strong></td>
+<td>优势：可利用 demo、自主 rollout 与纠正；不需要可微 reward 或在线探索；β 可在推理时调节“多激进地选高优势动作”。代价：依赖人类成功标签/纠正；critic 误差会直接错标动作；批式重训与部署收集慢；二值 <code>I_t</code> 丢掉优势强弱信息，后续 π1 才改成连续分位 q。</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>输入 / 输出</strong>：输入一条任务批次 <code>batch</code>（观测、动作、语言、奖励/终止、子任务文本、人类纠正 mask）以及现有 <code>V</code> / <code>π</code>；输出 critic 的 201-bin CE、advantage-conditioned policy 的负 log-likelihood / flow loss，或一轮更新后的 <code>(π, V)</code>。训练时策略网络输出连续动作 + FAST 离散动作 + 子任务文本；<code>I_t</code> 只插入动作条件，不训练高层。</p>
+<pre><code class="language-python"># 证据：RECAP §IV-A、§V-B/C、Algorithm 1、App. F（论文重建，非官方源码）
+def train_value_step(V, batch):
+    # ① Monte Carlo return-to-go；按任务最大长度归一化到 (−1,0)
+    G = return_to_go(batch.rewards, batch.dones)              # [B,T], 含成功/失败终步
+    G_norm = normalize_by_task_length(G, batch.task_length)   # [B,T]
+    bins = quantize(G_norm, V.bin_values)                     # [B,T]，整数 0..200
+
+    # ② 价值分布：201 个 bin 的 CE；预期 value 是 softmax 对 bin 的加权和
+    logits = V(batch.obs, batch.lang)                         # [B,T,201]
+    L_V = cross_entropy(logits, bins)
+    return L_V
+
+def expected_value(V, data):
+    # ③ 供阈值估计/advantage bootstrap 使用：V(o,l) 的期望标量
+    logits = V(data.obs, data.lang)                           # [B,T,201]
+    return (softmax(logits) * V.bin_values).sum(dim=-1)        # [B,T]
+
+def train_policy_step(pi, batch, V, eps_task):
+    # ④ n-step advantage；预训练 N=T，任务微调通常 N=50
+    A = n_step_advantage(batch.rewards, batch.dones, batch.n, V,
+                         batch.obs, batch.next_obs, batch.lang)  # [B,T]
+    I = logical_or(A &gt; eps_task, batch.is_correction)           # [B,T] bool
+    # ⑤ I 变成 &quot;Advantage: positive/negative&quot; 文本，放在 subtask 后、动作前
+    logp_cond = pi.log_prob(batch.actions, batch.obs, batch.lang, batch.subtask, I)
+    logp_uncond = pi.log_prob(batch.actions, batch.obs, batch.lang, batch.subtask, False)
+    # ⑥ 30% dropout：训练 batch 中部分样本不带 I，得到可做 CFG 的两套条件
+    keep = rand(batch.actions.shape[0]) &gt; 0.30
+    return -mean(keep*logp_cond + (1-keep)*logp_uncond)
+
+def recap_round(pi_pre, V_pre, D_task, task_data):
+    # ⑦ 每轮都从各自预训练权重开始，而不是从上轮 checkpoint 续训
+    V = copy_weights(V_pre)
+    for batch in D_task:
+        V = update(V, train_value_step(V, batch))
+    # ⑧ 主文取当前任务预测 V 的第 30 百分位作为 ε_task
+    eps_task = percentile(expected_value(V, task_data), 30)
+    pi = copy_weights(pi_pre)
+    for batch in D_task:
+        pi = update(pi, train_policy_step(pi, batch, V, eps_task))
+    return pi, V                                              # 部署收集新数据后再来一轮
+</code></pre>
+<p><strong>变量表</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>变量</th>
+<th>形状</th>
+<th>物理意义 / 来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>V</code>, <code>pi</code></td>
+<td>价值网络 / VLA 策略</td>
+<td>分别是 201-bin 分布式 critic 与 π*0.6（Gemma3 4B + 860M expert + KI）</td>
+</tr>
+<tr>
+<td><code>batch</code></td>
+<td>dict-like</td>
+<td>一条轨迹/时间步数据</td>
+</tr>
+<tr>
+<td><code>batch.rewards</code></td>
+<td><code>[B,T]</code></td>
+<td>稀疏任务奖励：中间步 −1、终步成功 0、失败 −C_fail</td>
+</tr>
+<tr>
+<td><code>batch.dones</code></td>
+<td><code>[B,T]</code> bool</td>
+<td>episode 是否在 t 终止</td>
+</tr>
+<tr>
+<td><code>batch.actions</code></td>
+<td><code>[B,T,H,d]</code></td>
+<td>连续动作块（policy 生成的是关节位置 + 夹爪，50 Hz）</td>
+</tr>
+<tr>
+<td><code>batch.obs</code></td>
+<td><code>[B,T,C,3,R,R]</code> 视觉 + state</td>
+<td>多相机观测 + 机器人构型</td>
+</tr>
+<tr>
+<td><code>batch.next_obs</code></td>
+<td>同 <code>batch.obs</code></td>
+<td>advantage bootstrap 的下一时刻观测</td>
+</tr>
+<tr>
+<td><code>batch.lang</code></td>
+<td>token 序列</td>
+<td>总任务 prompt + 额外语言/元数据</td>
+</tr>
+<tr>
+<td><code>batch.subtask</code></td>
+<td>token 序列</td>
+<td>预测的文本子任务 <code>l_hat</code></td>
+</tr>
+<tr>
+<td><code>batch.is_correction</code></td>
+<td><code>[B,T]</code> bool</td>
+<td>该动作是否来自人工纠正；若真则强制正优势</td>
+</tr>
+<tr>
+<td><code>batch.n</code></td>
+<td>标量</td>
+<td>advantage 的 N 步，预训练 T、微调用 50</td>
+</tr>
+<tr>
+<td><code>batch.task_length</code></td>
+<td>标量</td>
+<td>该任务最大回合长度，用于归一化 return</td>
+</tr>
+<tr>
+<td><code>G</code>, <code>G_norm</code></td>
+<td><code>[B,T]</code></td>
+<td>Monte Carlo return-to-go、按任务归一化后的值</td>
+</tr>
+<tr>
+<td><code>bins</code></td>
+<td><code>[B,T]</code> int</td>
+<td>每个时间步的 return bin 标签（0…200）</td>
+</tr>
+<tr>
+<td><code>V.bin_values</code></td>
+<td><code>[201]</code></td>
+<td>critic 的 bin 支撑点（回报值）</td>
+</tr>
+<tr>
+<td><code>logits</code></td>
+<td><code>[B,T,201]</code></td>
+<td>分布在 201 个 return bin 上的 logits</td>
+</tr>
+<tr>
+<td><code>L_V</code></td>
+<td>标量</td>
+<td>分布式价值 CE 损失（Eq.1）</td>
+</tr>
+<tr>
+<td><code>data</code>, <code>task_data</code></td>
+<td>批量观测/语言</td>
+<td>估计任务阈值或 bootstrap 用的数据（无动作时也可取值）</td>
+</tr>
+<tr>
+<td><code>eps_task</code></td>
+<td>标量</td>
+<td>该任务的 advantage 阈值，主文为 V 的第 30 百分位</td>
+</tr>
+<tr>
+<td><code>A</code></td>
+<td><code>[B,T]</code></td>
+<td>n-step advantage：实得 n 步奖励 + 下个状态 V − 当前 V</td>
+</tr>
+<tr>
+<td><code>I</code></td>
+<td><code>[B,T]</code> bool→文本</td>
+<td>二值 improvement indicator，映射为 positive/negative</td>
+</tr>
+<tr>
+<td><code>logp_cond</code>, <code>logp_uncond</code></td>
+<td><code>[B,T]</code></td>
+<td>带/不带 I 的动作对数似然（连续项用 flow 下界近似）</td>
+</tr>
+<tr>
+<td><code>keep</code></td>
+<td><code>[B]</code> bool</td>
+<td>I 的 30% dropout 掩码；训练出 conditional/unconditional policy</td>
+</tr>
+<tr>
+<td><code>pi_pre</code>, <code>V_pre</code></td>
+<td>网络权重</td>
+<td>预训练 checkpoint；每轮 recap 从头复制</td>
+</tr>
+<tr>
+<td><code>D_task</code></td>
+<td>轨迹集合</td>
+<td>任务示范 + 自主 rollout + 人类干预，轮次内累积</td>
+</tr>
+<tr>
+<td><code>pi</code>, <code>V</code></td>
+<td>更新后网络</td>
+<td>返回用于下一轮部署/收集</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>公式 ↔ 代码映射</strong>：Eq.1 <code>H(R_t^B, pφ(V|o_t,l))</code> ↔ <code>cross_entropy(logits,bins)</code>；Eq.5 奖励 ↔ <code>return_to_go</code>；<code>A_t = r_{t:t+N−1} + V(o_{t+N}) − V(o_t)</code> ↔ <code>n_step_advantage</code>；<code>I_t=1[A_t&gt;ε_l]</code> ↔ <code>A&gt;eps_task</code> 并与纠正 mask 取 OR；201-bin 的 <code>V.bin_values</code> 加权和 ↔ <code>expected_value</code>；Eq.3 的条件/无条件 log-likelihood 组合 ↔ <code>keep*logp_cond + (1-keep)*logp_uncond</code>。CFG 推理未在训练伪代码里展开：正条件输出按 β∈{约 1.5–2.5} 放大。</p>
 <p><strong>对 π1 的意义。</strong> π1 继承了“用 value 评估动作好坏、把 advantage 作为策略条件、从非最优数据学习”的思想，但把 π<em>0.6 的外挂 670M critic、二值标签、分阶段 RECAP 部署循环，换成</em><em>同主干、同时训练、分布式 V/Q、连续分位条件</em><em>。这是 π1 说的“RL 放进预训练”的具体技术差异，而不是简单把 π</em>0.6 放大。</p>
 <h3 id="34-07">3.4 π0.7：用“详细语言 + 元数据 + 子目标图像”把异构数据变成可操控的策略</h3>
 <p><strong>问题与主张。</strong> π0.6/π0.5 已经能共训多机器人、网页和多种质量的数据；但同一个任务可能有不同策略、速度、失败、成功和纠正数据。若只用任务名去监督，模型会把多种行为模式平均掉，低质量数据甚至会降低性能。π0.7 的核心是<strong>steerable context</strong>：在 prompt 里加入“怎么做”的额外条件——更细的任务/子任务语言、episode metadata、以及可选的未来子目标图像；这样模型可以从含失败、次优、自主 rollout 与人类视频的混合数据里学习，同时能在推理时被明确“指向”高质量、高速度或某种策略。</p>
@@ -769,6 +1309,273 @@ I_t 以文本 &quot;Advantage: positive/negative&quot; 拼进策略输入
 <p><strong>数据与训练。</strong> π0.7 的数据规模远超单一机器人示教：多机器人平台、静态/移动、单/双臂的 demonstrations；大量 policy evaluation 的自主 rollout；rollout 中的人类干预；低质量示教、带失败的轨迹；旧的 π<em>0.6 RL specialist 数据；第一人称人类视频；网页视觉语言/视频理解数据；以及 world-model 生成的子目标图像。具体小时数、各来源配比、优化器、学习率、batch size、总 step 数、VLM 主干的阶段划分都没有披露；生成子目标的混合比例只写 “large number”。训练时还使用 </em><em>training-time RTC</em>*：在 50 Hz 机器人上模拟最多 12 个控制步（约 240 ms）的推理延迟，训练 action expert 在“动作已经旧了”的情况下仍能平滑续写；推理时用 5 步 flow 去噪，生成 50-step chunk，但只执行前 <code>\hat H∈{15,25}</code> 步。<code>metadata</code> 还允许 classifier-free guidance，β 取 {1.3,1.7,2.2}；附录说过大 β 会过度偏向 metadata。</p>
 <p><strong>实验与局限。</strong> 论文最有说服力的一项：在一个<strong>从未采过任何叠衣数据</strong>的 UR5e 上（单臂、不同形态），π0.7 使用生成的子目标图像达到 <strong>85.6% 任务进度 / 80% 成功率</strong>，与 10 位 top-2% 人类遥操专家（30 次试验，平均约 375 小时经验）的 <strong>90.9% / 80.6%</strong> 接近。作者也报告在已见任务上通常 &gt;90% 成功，但在未见任务或未见任务-机器人组合上回落到 <strong>60–80%</strong>。元数据与自主评测数据的消融显示：去掉 metadata 在所有任务类别都更差（吞吐下降最明显）；无 metadata 时，加入更多低质量数据会降低性能，而带 metadata 时性能随数据增多持续提升；去除多样性最高的 20% 数据比随机去除 20% 差很多；生成子目标（GC）对未见任务/跨本体/复杂指令尤其有用。</p>
 <p>作者明确的局限：<strong>zero-shot 仍显著低于 in-distribution</strong>，很多能力可能是已有技能的 “remixing” 而非真正新能力；数据规模太大，无法保证评测任务与训练数据语义完全无关；world model 推理要 1.25 s、依赖云/多卡，需要异步和 prompt 更新策略；策略本身仍是 VLM 初始化、运行时多模块系统，RL 只作为数据来源而非端到端训练目标；对长时记忆/持续学习仍未解决。</p>
+<p><strong>实现解析：训练期 context dropout 与推理时的条件/world-model 调度。</strong></p>
+<p><strong>代码解读</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>物理意义</strong></td>
+<td>同一个机器人动作，在“快/慢、好/差、犯错/未犯错、带不带未来目标图”的上下文中可以被解释成不同策略；训练时随机遮住这些条件，迫使策略既学会指定条件时执行，也学会只靠观测与语言动作。推理时则主动填入高质量 metadata，并按语义意图/时间刷新未来子目标图。</td>
+</tr>
+<tr>
+<td><strong>为什么这么做</strong></td>
+<td>混合质量数据会冲突，metadata 让“怎么做”的条件显式化；子目标图把未来形态的空间信息传入动作生成，而不是只靠一句文本。 dropout 让推理时可省掉部分条件、并支持 classifier-free guidance；world model 异步生成是为了不让 1.25 s 的单次生成阻塞 50 Hz 动作控制。</td>
+</tr>
+<tr>
+<td><strong>方法出处</strong></td>
+<td>π0.7 §V-C–E（prompt 结构、metadata 定义、dropout 概率与推理默认值）、§VI-B（5 步 flow、执行 15/25 步、training-time RTC）、§VII/App.C（BAGEL world model、4 s/意图变化刷新、14B/4×H100/1.25 s）；本段依论文重建，非官方源码。</td>
+</tr>
+<tr>
+<td><strong>优势与代价</strong></td>
+<td>优势：异构质量数据可直接进训练，不靠离线筛成单一策略；metadata/子目标使 zero-shot 跨本体、复杂指令显著提升；模块可异步。代价：训练分布依赖额外标注；推理要额外生成子目标、维护 prompt 缓存；多个模块（4B VLM、MEM encoder、860M expert、14B world model、高层 policy）版本和延迟要协同。</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>输入 / 输出</strong>：训练输入 <code>model</code>、<code>batch</code>（观测历史、任务/子任务、metadata、动作、真实/生成的未来子目标图）、随机源 <code>rng</code>；输出 flow loss（同时训练 4B VLM + MEM history encoder + 860M action expert，世界模型另行训练）。推理输入 <code>robot</code>、<code>task</code>、各模块与运行状态 <code>state</code>；输出执行用连续动作前缀 <code>x[:, :state.execute_horizon]</code>（15 或 25 步）。</p>
+<pre><code class="language-python"># 证据：π0.7 §V-C–E、§VI-B、§VII、App.C（论文重建，非官方源码）
+def sample_pi07_context(batch, rng):
+    # ① 训练上下文 dropout：25% 有子目标；有子目标时 30% 丢子任务文本
+    has_subgoal = rng.rand() &lt; 0.25
+    has_subtask = not (has_subgoal and rng.rand() &lt; 0.30)
+    # ② metadata 整体 15% 丢弃；speed/quality/mistake 各自再 5% 丢弃
+    has_metadata = rng.rand() &gt;= 0.15
+    field_on = {}
+    for name in [&quot;speed&quot;, &quot;quality&quot;, &quot;mistake&quot;]:
+        field_on[name] = has_metadata and (rng.rand() &gt;= 0.05)
+    ctx = build_text_context(
+        task=batch.task,
+        subtask=batch.subtask if has_subtask else &quot;&quot;,
+        metadata=batch.metadata,
+        field_on=field_on,
+        control_mode=batch.control_mode,       # control mode 从不 dropout
+    )
+    subgoal = batch.subgoal if has_subgoal else empty_image_tokens()
+    # 注：历史帧与 rear view 各另有 0.3 dropout，核心流程未展开；control mode 始终保留
+    return ctx, subgoal
+
+def train_step_pi07(model, batch, rng):
+    # ③ 组装上下文（真实未来图或 world-model 生成图都可作为 batch.subgoal）
+    ctx, subgoal = sample_pi07_context(batch, rng)
+    # ④ 50 个动作槽的连续 flow：训练随机流时间
+    A = batch.actions                                           # [B,50,d]
+    B,H,d = A.shape
+    eps = randn_like(A)
+    tau = sample_flow_time(B)
+    A_tau = tau[:,None,None]*A + (1-tau[:,None,None])*eps
+    v = model.action_expert(
+        obs=batch.obs_history, context=ctx, subgoal=subgoal,
+        noisy_actions=A_tau, tau=tau,
+    )                                                           # [B,50,d]
+    loss = mean((v - (A - eps))**2)                             # Eq. (1) 的 flow 近似
+    # 另有 training-time RTC：模拟 0–12 步（50 Hz 下 ≤240 ms）推理延迟，未展开
+    return loss
+
+def serve_pi07(robot, task, model, high_policy, world_model, state):
+    # ⑤ 高层 semantic policy 产生子任务（也可由人在线 coaching）
+    state.subtask = high_policy(robot, task, state)
+    # ⑥ 推理 metadata：speed=任务 episode 长度第 15 百分位；quality=5；mistake=False
+    metadata = make_metadata(
+        speed=state.speed_p15, quality=5, mistake=False,
+        control_mode=state.control_mode,
+    )
+    # ⑦ 语义意图改变或距上次生成 ≥4 s 时，独立 world model 生成多视角子目标
+    if state.subtask != state.last_subtask or robot.time - state.last_wm_time &gt;= 4.0:
+        state.subgoal = world_model.generate(robot.obs, state.subtask, metadata)
+        state.last_wm_time = robot.time
+        state.last_subtask = state.subtask
+    # ⑧ 5 步 flow 生成 50-step chunk；只执行前 15 或 25 步（异步 RTC）
+    ctx = build_text_context(task, state.subtask, metadata,
+                             field_on={&quot;speed&quot;: True, &quot;quality&quot;: True, &quot;mistake&quot;: True},
+                             control_mode=state.control_mode)
+    x = randn(robot.batch_size, 50, robot.action_dim)
+    for step in range(5):
+        tau = step / 5
+        v = model.action_expert(
+            obs=state.history, context=ctx, subgoal=state.subgoal,
+            noisy_actions=x, tau=tau,
+        )
+        x = x + v / 5
+    return x[:, :state.execute_horizon]                         # 15 或 25 个执行步
+</code></pre>
+<p><strong>变量表</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>变量</th>
+<th>形状</th>
+<th>物理意义 / 来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>batch</code>, <code>rng</code></td>
+<td>dict-like / 随机源</td>
+<td>训练批次与 dropout 随机数生成器</td>
+</tr>
+<tr>
+<td><code>batch.task</code></td>
+<td>字符串/token</td>
+<td>总体任务描述</td>
+</tr>
+<tr>
+<td><code>batch.subtask</code></td>
+<td>字符串/token</td>
+<td>该时间段的子任务指令</td>
+</tr>
+<tr>
+<td><code>batch.metadata</code></td>
+<td>结构化字段</td>
+<td>原始 episode/segment 的 speed、quality、mistake</td>
+</tr>
+<tr>
+<td><code>batch.control_mode</code></td>
+<td><code>joint</code> 或 <code>end_effector</code></td>
+<td>控制模式，从不 dropout</td>
+</tr>
+<tr>
+<td><code>batch.actions</code> / <code>A</code></td>
+<td><code>[B,50,d]</code></td>
+<td>专家动作块；π0.7 固定 50 个动作 token</td>
+</tr>
+<tr>
+<td><code>batch.obs_history</code></td>
+<td><code>[B,≤4,≤6,3,448,448]</code> 类</td>
+<td>当前+历史观测；每路最多 6 个 1 s 间隔历史帧</td>
+</tr>
+<tr>
+<td><code>batch.subgoal</code></td>
+<td>多视角图像 token</td>
+<td>训练时的真实未来帧或 world-model 生成子目标；仅 25% 进入 context</td>
+</tr>
+<tr>
+<td><code>has_subgoal</code>, <code>has_subtask</code>, <code>has_metadata</code></td>
+<td>bool</td>
+<td>三种上下文的 dropout 开关</td>
+</tr>
+<tr>
+<td><code>name</code>, <code>field_on</code></td>
+<td>字符串 / dict[str,bool]</td>
+<td>三个 metadata 字段各自的保留掩码</td>
+</tr>
+<tr>
+<td><code>ctx</code></td>
+<td>token 序列</td>
+<td>组装后的任务/子任务/metadata/control mode 上下文</td>
+</tr>
+<tr>
+<td><code>subgoal</code></td>
+<td>图像 token</td>
+<td>本次训练实际进入模型的子目标（可能为空）</td>
+</tr>
+<tr>
+<td><code>model</code></td>
+<td>网络集合</td>
+<td>4B Gemma3 VLM 主干 + MEM 历史编码器 + 860M action expert</td>
+</tr>
+<tr>
+<td><code>B,H,d</code></td>
+<td>标量</td>
+<td>batch、50、动作维度</td>
+</tr>
+<tr>
+<td><code>eps</code>, <code>tau</code>, <code>A_tau</code>, <code>v</code></td>
+<td><code>[B,50,d]</code> / <code>[B]</code> / <code>[B,50,d]</code> / <code>[B,50,d]</code></td>
+<td>噪声、流时间、带噪动作、预测速度</td>
+</tr>
+<tr>
+<td><code>loss</code></td>
+<td>标量</td>
+<td>连续动作 flow 近似目标（Eq.1）</td>
+</tr>
+<tr>
+<td><code>robot</code></td>
+<td>运行时对象</td>
+<td>提供观测、时间、批大小、动作维、控制模式等</td>
+</tr>
+<tr>
+<td><code>robot.obs</code>, <code>robot.batch_size</code>, <code>robot.action_dim</code></td>
+<td>当前多视角观测 / 标量 / 标量</td>
+<td>当前图像、批量与动作维度；<code>world_model.generate</code> 读取当前观测</td>
+</tr>
+<tr>
+<td><code>task</code></td>
+<td>字符串</td>
+<td>高层任务指令</td>
+</tr>
+<tr>
+<td><code>high_policy</code>, <code>world_model</code>, <code>model</code></td>
+<td>三个模块</td>
+<td>高层 π0.7 policy；BAGEL 14B 世界模型；VLA 主体</td>
+</tr>
+<tr>
+<td><code>state</code></td>
+<td>运行时状态</td>
+<td>最近子任务、子目标、<code>last_wm_time</code>、速度先验、执行 horizon 等</td>
+</tr>
+<tr>
+<td><code>state.subtask</code>, <code>state.last_subtask</code></td>
+<td>字符串</td>
+<td>当前/上次语义子任务，用于判断意图是否变化</td>
+</tr>
+<tr>
+<td><code>state.subtask_history</code> 类</td>
+<td>历史文本</td>
+<td><code>high_policy</code> 的任务/子任务上下文（由实现持有）</td>
+</tr>
+<tr>
+<td><code>state.speed_p15</code></td>
+<td>标量</td>
+<td>该任务 episode 长度的第 15 百分位（推理默认值）</td>
+</tr>
+<tr>
+<td><code>state.control_mode</code></td>
+<td>str</td>
+<td>本次推理的 joint/end-effector 模式</td>
+</tr>
+<tr>
+<td><code>metadata</code></td>
+<td>dict</td>
+<td>本次推理构造出的默认 metadata</td>
+</tr>
+<tr>
+<td><code>state.subgoal</code>, <code>state.last_wm_time</code>, <code>robot.time</code></td>
+<td>图像 token / 标量</td>
+<td>world model 生成结果、上次刷新时间、当前时间</td>
+</tr>
+<tr>
+<td><code>ctx</code></td>
+<td>token 序列</td>
+<td>推理上下文（所有 metadata 字段均开启）</td>
+</tr>
+<tr>
+<td><code>x</code></td>
+<td><code>[B,50,d]</code></td>
+<td>当前去噪动作块；5 步 flow 积分</td>
+</tr>
+<tr>
+<td><code>step</code>, <code>tau</code></td>
+<td>标量</td>
+<td>去噪步与流时间</td>
+</tr>
+<tr>
+<td><code>state.history</code></td>
+<td>图像历史</td>
+<td>VLM/MEM encoder 的当前+历史视觉上下文</td>
+</tr>
+<tr>
+<td><code>state.execute_horizon</code></td>
+<td>15 或 25</td>
+<td>从 50 步 chunk 中实际执行的步数</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>公式 ↔ 代码映射</strong>：π0.7 Eq.1 <code>max E[logπθ(a_{t:t+H}|o_{t−T:t},C_t)]</code> ↔ <code>train_step_pi07</code> 的 flow loss；<code>C_t</code> 由 <code>sample_pi07_context</code> 产出的 <code>ctx</code>、<code>subgoal</code> 与历史/状态组成。<code>Speed</code> 的 500-step 分箱、<code>Quality</code> 1–5、<code>Mistake</code> 粗标只出现在 <code>metadata</code>；Eq.1 本身不规定这些字段的语义。4 s/意图变化刷新、5 步去噪、执行 15/25 步来自 §VI-B/§VII，不是 Eq.1 的数学必然。</p>
 <p><strong>对 π1 的意义。</strong> π1 继承了 π0.7 的若干问题意识和部分机制：用 metadata（π1 图中出现 quality、speed 等）让异构质量数据可区分；用历史帧和文本记忆应对部分可观测；把“预测未来”当作训练信号。但 π1 的技术路径明显不同：</p>
 <div class="table-wrap"><table>
 <thead>
@@ -842,40 +1649,197 @@ A_t = [ a_t, a_{t+1}, …, a_{t+H−1} ] ∈ R^{H×d},   H = 50
 <li><strong>状态/动作是连续 token</strong>：状态线性投影成一个 token；每个未来动作是一个 <code>d</code> 维向量 token，经 MLP 与流匹配时间 <code>τ</code> 一起嵌入。</li>
 <li><strong>连续流匹配</strong>，不是生成文本动作 token。</li>
 </ul>
-<h3 id="43-0-1">4.3 训练伪代码（按 π0 论文；π1 的对照基线）</h3>
-<pre><code class="language-python"># π0: schematic of the original paper, NOT a runnable implementation
+<h3 id="43">4.3 实现解析：训练、推理伪代码与变量表</h3>
+<p><strong>代码解读</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>物理意义</strong></td>
+<td>当前图像看“场景是什么”、语言看“要做什么”、本体状态看“我现在在哪”；网络要输出未来约 1 秒的连续关节/末端轨迹，而不是离散文字。</td>
+</tr>
+<tr>
+<td><strong>为什么这么做</strong></td>
+<td>动作块 H=50 减少自回归累积误差；flow matching 直接建模连续、多峰的动作分布并支持并行去噪；独立 300M action expert 让几十次动作解码的计算远小于整个 3B VLM。</td>
+</tr>
+<tr>
+<td><strong>方法出处</strong></td>
+<td>π0 论文 §IV（Eq. 1–2）与 App. B；官方实现 OpenPI <code>src/openpi/models/pi0.py</code> 的 <code>compute_loss</code>（L189–214）与 <code>sample_actions</code>（L217–279）；<code>action_dim=32, action_horizon=50</code> 见 <code>pi0_config.py</code>。下面依论文重建并简化，不是官方代码；论文时间约定与 OpenPI 代码相反。</td>
+</tr>
+<tr>
+<td><strong>优势与代价</strong></td>
+<td>优势：连续动作、块级并行、前缀/状态 KV 可复用，10 步 Euler 推理；代价：仍需 10 次 action expert 前向，且动作 FM 梯度直接进 VLM 主干，后续 KI 论文证明这会伤语言跟随。</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>输入 / 输出</strong>：训练输入 <code>batch</code>（当前多视角图像 <code>batch.images</code>、语言 <code>batch.prompt</code>、本体状态 <code>batch.state</code>、专家动作块 <code>batch.action</code>）；输出标量 <code>loss</code>，反传更新 VLM 主干与 action expert。推理输入 <code>obs</code>（当前观测与状态）；输出连续动作块 <code>x ∈ R^{B×H×d}</code>。</p>
+<pre><code class="language-python"># 证据：π0 论文 §IV / App. B（论文重建，非官方源码）；保留论文 τ=0 噪声 → 1 数据的约定
 def train_step_pi0(batch):
-    I, prompt, s = batch.images, batch.prompt, batch.state   # current observation only
-    A = batch.action_chunk                                   # [B, H=50, d]
+    # ① 取当前观测的动作块，采高斯噪声与偏置到高噪声端的流时间
+    A = batch.action                         # [B,H,d]，H=50 个未来动作
+    B,H,d = A.shape
+    eps = randn_like(A)                      # [B,H,d]
+    tau = sample_shifted_beta(B)             # [B]，Beta((s-τ)/s;1.5,1)，s=0.999
 
-    eps = randn_like(A)
-    tau = sample_shifted_beta()                              # emphasizes noisy low-tau
-    A_tau = tau * A + (1 - tau) * eps
-    u = A - eps
+    # ② 线性流路径 Aτ = τA + (1−τ)ε；物理：沿“噪声→动作”速度场走
+    A_tau = tau[:,None,None]*A + (1-tau[:,None,None])*eps
+    u = A - eps                              # [B,H,d]，要回归的目标速度场
 
-    # image+language -&gt; PaliGemma/VLM expert; state + noisy actions -&gt; FM expert
-    tokens = [siglip_tokens(I), embed_text(prompt),
-              state_token(s), action_tokens(A_tau, tau)]
-    mask = block_causal(block=[images+text], block=[state], block=[actions])
-    v = two_expert_transformer(tokens, mask).action_projection
+    # ③ 图像+语言走 VLM expert；状态与带噪动作走 action expert
+    prefix = encode_images_and_text(batch.images, batch.prompt)  # [B,Np,2048]
+    state_tok = project_state(batch.state)                       # [B,1,1024]
+    action_tok = project_action_time(A_tau, tau)                 # [B,H,1024]
+    mask = block_causal_mask(prefix, state_tok, action_tok)      # 三块：前缀|状态|动作
 
-    loss = mean((v - u) ** 2)
-    update(VLM_backbone, action_expert)      # no stop-gradient in π0
-    # no value loss, no video loss, no reasoning-text CE, no RL loss here
+    # ④ 同一 self-attention 里两套权重交互；只对 H 个动作槽回归
+    action_hidden = two_expert_transformer(prefix, state_tok, action_tok, mask)
+    v = action_output_projection(action_hidden)                 # [B,H,d]
+    loss = mean((v - u)**2)                                     # Eq. (1)，标量
+    return loss                              # 反传进 VLM 主干和 action expert
 
+def sample_pi0(obs, num_steps=10):
+    # ⑤ 推理：编码当前观测一次，缓存前缀+状态 KV；无历史、无视频
+    prefix = encode_images_and_text(obs.images, obs.prompt)      # 当前观测
+    state_tok = project_state(obs.state)                         # [B,1,1024]
+    kv = cache_prefix_state(prefix, state_tok)
+    B,H,d = obs.batch_size, 50, obs.action_dim
 
-def act_pi0(obs, num_steps=10):
-    # cache image/language/state KV once; only action suffix is recomputed
-    kv = encode_prefix_and_state(obs.images, obs.prompt, obs.state)
-    x = randn(B, 50, d)                      # paper convention: tau=0 is noise
-    for k in range(num_steps):
-        v = action_expert(x, tau=k / num_steps, kv=kv)
+    # ⑥ 从噪声积分到数据（论文 convention）；每步只重算动作后缀
+    x = randn(B,H,d)
+    for step in range(num_steps):
+        tau = step / num_steps
+        v = action_expert(x, tau, kv=kv)                         # [B,H,d]
         x = x + v / num_steps
-    return x                                 # a continuous action chunk
+    return x                                 # 连续动作块
 </code></pre>
-<blockquote>
-<p><strong>实现细节易踩坑：</strong> OpenPI 的代码把时间方向反过来写：<code>t=1</code> 是噪声、<code>t=0</code> 是数据，积分从 1 到 0；这与论文的 <code>τ=0→1</code> 是同一个概率路径的不同参数化。不要据此认为两者公式不同。</p>
-</blockquote>
+<p><strong>变量表</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>变量</th>
+<th>形状</th>
+<th>物理意义 / 来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>batch</code></td>
+<td>dict-like</td>
+<td>一条训练样本</td>
+</tr>
+<tr>
+<td><code>batch.images</code></td>
+<td><code>[B,C,3,R,R]</code></td>
+<td>当前 2–3 路 RGB；π0 没有历史观测</td>
+</tr>
+<tr>
+<td><code>batch.prompt</code></td>
+<td><code>[B,L]</code> token id</td>
+<td>任务名/约 2 s 子轨迹的语言标签</td>
+</tr>
+<tr>
+<td><code>batch.state</code></td>
+<td><code>[B,d]</code></td>
+<td>本体状态（关节、夹爪、底座等），pyTorch 实现常补齐</td>
+</tr>
+<tr>
+<td><code>batch.action</code> / <code>A</code></td>
+<td><code>[B,H,d]</code></td>
+<td>专家动作块；论文 H=50，d 补到最大机器人 18；OpenPI d=32</td>
+</tr>
+<tr>
+<td><code>B,H,d</code></td>
+<td>标量</td>
+<td>batch、动作时域、动作维度</td>
+</tr>
+<tr>
+<td><code>eps</code></td>
+<td><code>[B,H,d]</code></td>
+<td>与动作同形状的高斯噪声；流路径起点</td>
+</tr>
+<tr>
+<td><code>tau</code></td>
+<td><code>[B]</code></td>
+<td>流时间；接近 0 噪声、接近 1 数据</td>
+</tr>
+<tr>
+<td><code>A_tau</code></td>
+<td><code>[B,H,d]</code></td>
+<td>带噪动作；物理上是流路径上的中间动作</td>
+</tr>
+<tr>
+<td><code>u</code></td>
+<td><code>[B,H,d]</code></td>
+<td>目标向量场 A−ε</td>
+</tr>
+<tr>
+<td><code>prefix</code></td>
+<td><code>[B,Np,2048]</code></td>
+<td>SigLIP + Gemma 处理后的图像/语言 token 表示；Np 随相机数/分辨率变</td>
+</tr>
+<tr>
+<td><code>state_tok</code></td>
+<td><code>[B,1,1024]</code></td>
+<td>状态 token，路由到 action expert</td>
+</tr>
+<tr>
+<td><code>action_tok</code></td>
+<td><code>[B,H,1024]</code></td>
+<td>每个带噪动作 + 对应流时间融合后的 token</td>
+</tr>
+<tr>
+<td><code>mask</code></td>
+<td><code>[B,Ntot,Ntot]</code></td>
+<td>三块 block-causal mask；前缀不能看状态/动作，状态不能看动作</td>
+</tr>
+<tr>
+<td><code>action_hidden</code></td>
+<td><code>[B,H,1024]</code></td>
+<td>action expert 对噪声动作的隐表示</td>
+</tr>
+<tr>
+<td><code>v</code></td>
+<td><code>[B,H,d]</code></td>
+<td>预测速度场；训练/采样都投影回动作维度 d</td>
+</tr>
+<tr>
+<td><code>loss</code></td>
+<td>标量</td>
+<td>动作 flow MSE；没有文本/视频/value 项</td>
+</tr>
+<tr>
+<td><code>obs</code></td>
+<td>dict-like</td>
+<td>推理时单帧观测</td>
+</tr>
+<tr>
+<td><code>obs.images</code>, <code>obs.prompt</code>, <code>obs.state</code></td>
+<td>同 batch 对应字段，无 B 维或带 B=1</td>
+<td>当前观测输入</td>
+</tr>
+<tr>
+<td><code>obs.batch_size</code>, <code>obs.action_dim</code></td>
+<td>标量</td>
+<td>OpenPI 推理元数据；OpenPI d=32</td>
+</tr>
+<tr>
+<td><code>kv</code></td>
+<td>逐层 K/V cache</td>
+<td>缓存的前缀+状态；10 步去噪只重算动作后缀</td>
+</tr>
+<tr>
+<td><code>num_steps</code>, <code>step</code>, <code>x</code></td>
+<td>标量 / <code>[B,H,d]</code></td>
+<td>Euler 步数（10）、第几步、当前去噪动作</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>公式 ↔ 代码映射</strong>：<code>A_tau</code> 对应 <code>A_t^τ = τA_t + (1−τ)ε</code>；<code>u</code> 对应 <code>A_t−ε</code>；<code>loss</code> 对应 <code>E‖vθ(A_t^τ,o_t) − u‖²</code>（Eq.1）；<code>x = x + v/num_steps</code> 对应前向 Euler。<strong>易踩坑</strong>：OpenPI 把时间写成 <code>t=1</code> 噪声、<code>t=0</code> 数据并反向积分（源码注释明确说“opposite of the pi0 paper”）；这是同一路径的重参数化，不是公式冲突。</p>
 <h3 id="44-vlm">4.4 训练框架：本质是“先在 VLM 上后装动作，再做任务专精”</h3>
 <ol>
 <li><strong>起点</strong>：PaliGemma 3B 是已经做完互联网图文预训练的 VLM；视觉塔和语言模型都已有视觉-语义对齐。π0 的“预训练”不是在互联网数据上从零训练 VLM。</li>
@@ -926,54 +1890,232 @@ I′  : 未来视频（训练时在冻结 VAE 的 latent 空间预测）
 <li><strong>value expert</strong>：独立权重；读同一主干 KV；同时学 <code>V^πref</code> 与 <code>Q^πref</code> 的分布，用 distributional TD loss 训练，用来算 advantage 分位。</li>
 <li><strong>训练梯度</strong>：生成专家对主干<strong>stop-gradient</strong>（KI）；主干由自己的语言/推理/离散动作/VLM 目标塑形。报告称 value、action、video 的训练 recipe 都遵循 KI，但没有逐模块公开反向图。</li>
 </ul>
-<h3 id="53-3">5.3 训练伪代码（依据报告 §3 重建，非官方实现）</h3>
-<pre><code class="language-python"># π1: a faithful *schematic* reconstruction from the report; not official code
+<h3 id="53">5.3 实现解析：训练伪代码、变量表与梯度分工</h3>
+<p><strong>代码解读</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>物理意义</strong></td>
+<td>主干用网页/人类视频/机器人数据学会“看见任务、说出下一步与手怎么动、把动作离散成词”；生成专家从同一隐状态出发，学会“动作的连续去噪”以及“这些动作会把未来世界变成什么样”；价值专家判断“在同样情境下这个动作比别的动作好多少”。推理时只用主干+生成专家的动作分支，视频与 V 分支不必执行。</td>
+</tr>
+<tr>
+<td><strong>为什么这么做</strong></td>
+<td>长时程需要语言计划/记忆/进度检查；复杂接触需要视频动力学作为密集监督；次优/自主数据需要 value/advantage；KI 阻止连续生成梯度损伤通用 VLM。联合训练让语义、未来预测和动作共享上下文，而不是拼接多个独立模型。</td>
+</tr>
+<tr>
+<td><strong>方法出处</strong></td>
+<td>π1 技术报告 §3.1–3.5（Eq.1；动作/视频 FM；非对称 mask；分布式 V/Q）与 §3.5（推理）；<strong>官方没有 π1 源码/权重</strong>，此段为报告重建，不是官方实现。损失权重、video VAE 具体型号、离散动作 tokenizer、专家维度均未公开。</td>
+</tr>
+<tr>
+<td><strong>优势与代价</strong></td>
+<td>优势：一个共享主干支撑 VLM 理解、两类语言推理、连续动作、未来视频监督、价值条件，具备 KI 兼容性；视频分支训练-only 不增加部署采样成本。代价：预训练多目标权重/调度难；生成与价值专家分别反向、异步推理复杂；很多关键形状/超参不公开，外部复现困难。</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>输入 / 输出</strong>：训练输入 <code>batch</code>：当前+历史观测、状态、任务 prompt、metadata、先前 plan/memory、连续 advantage 分位 <code>q</code>、动作块、未来视频、离散动作 token 标签、推理文本标签、奖励/终止、下一状态。输出是<strong>三组标量损失</strong>（主干 CE、生成 FM/self-flow、value TD）；报告未给总权重，<strong>不能把它们擅自加成一个总损失</strong>。推理输入与多级推理见 §5.5；部署只运行主干文本与动作 expert。</p>
+<pre><code class="language-python"># 证据：π1 技术报告 §3.1–3.5（论文重建；无官方代码）
 def train_step_pi1(batch):
-    # ---------- 1. backbone: language, reasoning, discrete action tokens ----------
-    obs_hist = batch.current_multiview + batch.five_prev_views_at_1hz
-    H, text_logits, disc_action_logits = backbone(
-        images=obs_hist,
-        state=batch.proprio,
-        prompt=batch.prompt,
-        metadata=batch.metadata,              # quality / speed / ...
-        q_adv=batch.advantage_quantile,       # q in [0, 1]
-        prev_plan_memory=batch.prev_memory,
+    # ① 主干：滚动视觉历史 + 状态 + prompt/metadata/q + 文本 plan/memory
+    obs_hist = concat_views(batch.current_views, batch.prev5_1hz)
+    hidden, text_logits, disc_logits = backbone(
+        obs_hist, batch.proprio, batch.prompt, batch.metadata,
+        batch.q_adv, batch.prev_plan_memory,
     )
-    H_det = stop_gradient(H)                  # KI: experts read KV, do not update backbone
+    L_text = cross_entropy(text_logits, batch.reason_targets)
+    L_disc = cross_entropy(disc_logits, discretize(batch.actions))
+    L_co = vlm_co_training_losses(batch)                 # report: VLM/language co-training
 
-    # 语言/推理/离散动作都是 backbone 侧监督；具体 tokenizer 与权重未披露
-    L_lm_reason = cross_entropy(text_logits, batch.reason_and_text_targets)
-    L_disc = cross_entropy(disc_action_logits,
-                           tokenize_discrete(batch.action_chunk))  # tokenizer unknown
-
-    # ---------- 2. one generation expert, one forward, two flow targets ----------
-    z_future = frozen_vae.encode(batch.future_video).detach()       # latent, no grad
-    t_a = sample_beta_like_pi0()              # action noise schedule
-    t_v = sample_heavily_noise_skewed()       # video: learn dynamics, not refine clean frames
-    a_noisy = flow_interpolate(batch.action_chunk, t_a)
-    v_noisy = flow_interpolate(z_future, t_v)
-
-    v_pred_a, v_pred_v = generation_expert(
-        kv=H_det,
-        noisy_actions=a_noisy, t_action=t_a,
-        noisy_video=v_noisy, t_video=t_v,
-        mask=ACTION_CANNOT_ATTEND_TO_FUTURE_VIDEO,
+    # ② 生成专家：同一序列同时学连续动作与未来视频 latent 的 flow
+    z_future = frozen_vae.encode(batch.future_video).detach()   # [B,Nz,Dz]
+    B = batch.actions.shape[0]
+    a_eps = randn_like(batch.actions)                    # [B,T,d]
+    z_eps = randn_like(z_future)                         # [B,Nz,Dz]
+    t_a = sample_action_time(B)                          # π0 的 β 日程
+    t_v = sample_video_time(B)                           # 偏噪声端的另一端日程
+    a_t = flow_interpolate(batch.actions, a_eps, t_a)    # [B,T,d]
+    z_t = flow_interpolate(z_future, z_eps, t_v)         # [B,Nz,Dz]
+    H_det = stop_gradient(hidden)                        # KI：专家梯度不回主干
+    v_a, v_v = generation_expert(
+        kv=H_det, a_t=a_t, t_a=t_a, z_t=z_t, t_v=t_v,
+        mask=ACTION_CANNOT_ATTEND_TO_FUTURE_VIDEO,       # 动作↛未来视频；视频→动作
     )
-    L_fm_a = flow_matching_loss(v_pred_a, batch.action_chunk, t_a)
-    L_fm_v = flow_matching_loss(v_pred_v, z_future, t_v)
-    L_self_flow = video_self_flow_aux(v_pred_v)   # auxiliary semantic-preservation loss
+    L_a = flow_loss(v_a, batch.actions, a_eps, t_a)
+    L_v = flow_loss(v_v, z_future, z_eps, t_v)
+    L_self = video_self_flow(v_v)                        # auxiliary video self-flow loss
 
-    # ---------- 3. value expert: distributional TD, V and Q jointly ----------
-    V, Q = value_expert(H_det, batch.proprio, batch.action_chunk)
-    L_td = distributional_td_loss(V, Q, batch.reward, batch.next_state)
-    # q 由 advantage 的连续分位得到；具体估计器/归一化/更新顺序报告未公开
-    q_adv = advantage_to_quantile(reward=batch.reward, V=V, Q=Q)
+    # ③ value：分布化 V/Q 同时学；q 的估计细节/更新顺序报告未给
+    V_pred, Q_pred = value_expert(
+        stop_gradient(hidden), batch.proprio, batch.actions)
+    L_val = distributional_td(V_pred, Q_pred, batch.next_state,
+                              batch.reward, batch.done)
 
-    # total loss weights are NOT disclosed; do not invent one scalar formula
-    update(backbone, using=[L_lm_reason, L_disc, *vlm_co_training_losses])
-    update(generation_expert, using=[L_fm_a, L_fm_v, L_self_flow])
-    update(value_expert, using=[L_td])
+    # ④ 三条梯度流互相隔离（除共享训练数据/上下文外）；总权重未披露
+    return L_text + L_disc + L_co, L_a + L_v + L_self, L_val
 </code></pre>
+<p><strong>变量表</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>变量</th>
+<th>形状</th>
+<th>物理意义 / 来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>batch</code></td>
+<td>dict-like</td>
+<td>一条多源训练样本</td>
+</tr>
+<tr>
+<td><code>batch.current_views</code></td>
+<td><code>[B,V,3,R1,R2]</code></td>
+<td>当前多视角图像</td>
+</tr>
+<tr>
+<td><code>batch.prev5_1hz</code></td>
+<td><code>[B,V,5,3,R1,R2]</code> 类</td>
+<td>过去 5 个 1 Hz 观测；与 current 构成滑动视觉窗口</td>
+</tr>
+<tr>
+<td><code>batch.proprio</code></td>
+<td><code>[B,d_s]</code></td>
+<td>机器人本体状态 <code>s</code></td>
+</tr>
+<tr>
+<td><code>batch.prompt</code></td>
+<td>token 序列</td>
+<td>任务/详细 prompt</td>
+</tr>
+<tr>
+<td><code>batch.metadata</code></td>
+<td>结构化/文本</td>
+<td>quality、speed 等（π1 正文未重列全部字段）</td>
+</tr>
+<tr>
+<td><code>batch.q_adv</code></td>
+<td><code>[B]</code> 标量 in [0,1]</td>
+<td>连续 advantage 分位条件；如何从 critic 得到未披露</td>
+</tr>
+<tr>
+<td><code>batch.prev_plan_memory</code></td>
+<td>文本 token 序列</td>
+<td>上一轮输出的 plan/object memory（报告图 4）</td>
+</tr>
+<tr>
+<td><code>batch.actions</code></td>
+<td><code>[B,T,d]</code></td>
+<td>连续动作块；T、d 未披露</td>
+</tr>
+<tr>
+<td><code>batch.reason_targets</code></td>
+<td>文本 token 序列</td>
+<td>任务级/运动级推理、plan/memory 的监督目标</td>
+</tr>
+<tr>
+<td><code>batch.future_video</code></td>
+<td>视频帧</td>
+<td>未来视频；训练时由冻结 VAE 编码，不在线生成</td>
+</tr>
+<tr>
+<td><code>batch.next_state</code>, <code>batch.reward</code>, <code>batch.done</code></td>
+<td><code>[B,…]</code> / <code>[B]</code> / <code>[B]</code></td>
+<td>TD 的下一状态、奖励、终止</td>
+</tr>
+<tr>
+<td><code>B</code></td>
+<td>标量</td>
+<td>当前 batch 大小</td>
+</tr>
+<tr>
+<td><code>batch</code>, <code>obs_hist</code></td>
+<td>dict / 多视角历史张量</td>
+<td>输入总览与拼接后的当前+历史观测</td>
+</tr>
+<tr>
+<td><code>hidden</code></td>
+<td><code>[B,Ntok,Dbackbone]</code></td>
+<td>主干隐状态；为 generation/value expert 提供 KV/上下文</td>
+</tr>
+<tr>
+<td><code>text_logits</code>, <code>disc_logits</code></td>
+<td><code>[B,Lt,Vocab]</code> 类 / <code>[B,Ld,Vdisc]</code> 类</td>
+<td>语言推理与离散动作 token 的预测 logits</td>
+</tr>
+<tr>
+<td><code>backbone</code>, <code>generation_expert</code>, <code>value_expert</code></td>
+<td>网络</td>
+<td>Qwen3-8B text-only + 自训 ViT 的主干；独立生成专家；独立价值专家</td>
+</tr>
+<tr>
+<td><code>L_text</code>, <code>L_disc</code>, <code>L_co</code></td>
+<td>标量</td>
+<td>文本/推理 CE、离散动作 CE、其他 VLM 共训损失</td>
+</tr>
+<tr>
+<td><code>z_future</code></td>
+<td><code>[B,Nz,Dz]</code></td>
+<td>冻结视频 VAE 的未来视频 latent（无梯度）</td>
+</tr>
+<tr>
+<td><code>a_eps</code>, <code>z_eps</code></td>
+<td><code>[B,T,d]</code> / <code>[B,Nz,Dz]</code></td>
+<td>动作/视频各自独立噪声；两端起始分布不同</td>
+</tr>
+<tr>
+<td><code>t_a</code>, <code>t_v</code></td>
+<td><code>[B]</code></td>
+<td>动作 β 日程时间、偏噪声端的视频时间</td>
+</tr>
+<tr>
+<td><code>a_t</code>, <code>z_t</code></td>
+<td><code>[B,T,d]</code> / <code>[B,Nz,Dz]</code></td>
+<td>动作/视频带噪中间量</td>
+</tr>
+<tr>
+<td><code>H_det</code></td>
+<td>同 <code>hidden</code></td>
+<td>被 stop-grad 包住的主干上下文；专家可读、不可改主干</td>
+</tr>
+<tr>
+<td><code>v_a</code>, <code>v_v</code></td>
+<td><code>[B,T,d]</code> / <code>[B,Nz,Dz]</code></td>
+<td>生成专家预测的动作/视频速度场</td>
+</tr>
+<tr>
+<td><code>L_a</code>, <code>L_v</code>, <code>L_self</code></td>
+<td>标量</td>
+<td>动作 FM、视频 FM、video self-flow 辅助损失</td>
+</tr>
+<tr>
+<td><code>V_pred</code>, <code>Q_pred</code></td>
+<td>价值/优势分布（形状未披露）</td>
+<td>value expert 对状态价值与动作价值的分布式预测</td>
+</tr>
+<tr>
+<td><code>L_val</code></td>
+<td>标量</td>
+<td>分布式 TD loss；bin 数/权重/目标细节未公开</td>
+</tr>
+<tr>
+<td><code>frozen_vae</code></td>
+<td>冻结编码器</td>
+<td>把未来视频压到 latent；不在部署时解码</td>
+</tr>
+<tr>
+<td><code>flow_interpolate</code>, <code>flow_loss</code>, <code>discretize</code>, <code>vlm_co_training_losses</code></td>
+<td>函数/算子</td>
+<td>依论文重建的统一流路径、FM 损失、离散 tokenizer 与共训损失；不是官方 API</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>公式 ↔ 代码映射</strong>：报告 Eq.1 <code>(l′,a′,I′)=π1((l,s,I)1:N)</code> 只是接口；训练实现把它拆成 <code>text_logits/disc_logits</code>、<code>v_a</code>、<code>v_v</code>、<code>V_pred/Q_pred</code>。动作 FM 用 π0 的 β 日程，视频 FM 用另一偏噪声端的日程（报告 §3.3）；两者同一 <code>generation_expert</code>、同一前向、解耦时间。非对称 mask 由 <code>ACTION_CANNOT_ATTEND_TO_FUTURE_VIDEO</code> 表示。<code>L_val</code> 用 distributed TD；<code>q_adv</code> 是输入条件，不是本函数现算的。<strong>Q 与 V 的具体分位构造、专家维度、损失权重均没有公开式。</strong></p>
 <p>这段伪代码里，真正关键的不是某个损失权重，而是<strong>三条学习信号的分工</strong>：</p>
 <ol>
 <li><strong>主干学“看懂、想清、离散化动作”</strong>：VLM 数据、任务/运动推理文本、离散动作 token、语言任务。</li>
@@ -1055,35 +2197,187 @@ def train_step_pi1(batch):
 <li><strong>reasoning-effort token</strong>：模型预测“这一步需要多少思考”，在 fast/low-reasoning 与 slow/high-reasoning 间切换；</li>
 <li><strong>DFlash 草稿头 + 投机解码</strong>：并行服务任务推理、运动推理和动作流，降低语言推理的串行延迟。</li>
 </ul>
-<pre><code class="language-python"># π1 deployment: logical view of report §3.5 / §5; real serving is asynchronous
-def serve_pi1(prompt, metadata, q_adv, robot):
-    visual_window = deque(maxlen=6)   # current + five previous observations at 1 Hz
-    plan, object_memory = &quot;&quot;, &quot;&quot;
-    subtask, motion_text = &quot;&quot;, &quot;&quot;
+<p><strong>代码解读</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>物理意义</strong></td>
+<td>慢层每 1–2 秒看整个视觉窗口与文本记忆，判断“做到哪、下一步做什么”；快层约每 250 ms 把当前子任务翻译成“手/底盘/躯干接下来怎么动”；动作专家据此生成连续动作块并交给机器人。慢层留下的 plan 和对象状态是跨出视觉窗口的记忆。</td>
+</tr>
+<tr>
+<td><strong>为什么这么做</strong></td>
+<td>长时程任务部分可观测：只靠当前画面会忘掉已完成的步骤/物体位置；如果每步都重写完整链式推理又太慢。任务级/运动级/动作级分层 + 异步 + reasoning-effort token + 投机解码，是在“想得更久”和“反应够快”之间做调度。</td>
+</tr>
+<tr>
+<td><strong>方法出处</strong></td>
+<td>π1 报告 §3.5（任务/运动推理、记忆）、Fig.4、§3 实时推理（effort token、DFlash）、§5（异步）；无官方 serving 源码，本段是逻辑重建。具体线程模型、时钟常量、队列/版本号冲突策略报告未给。</td>
+</tr>
+<tr>
+<td><strong>优势与代价</strong></td>
+<td>优势：显式进度核对、可重规划、文本记忆跨长时程、慢思考可按事件自适应；视频分支不需要在线生成。代价：多路推理与动作异步可能读到陈旧 plan/subtask；reasoning-effort/DFlash 需额外训练与服务基础设施；prompt 越长/图像窗口越大越吃显存；无官方公开实现，时延与吞吐难精确复现。</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>输入 / 输出</strong>：输入 <code>robot</code>（观测、执行、时钟/事件接口）、<code>prompt</code>（任务文字）、<code>metadata</code>、连续 advantage <code>q_adv</code>；输出是对机器人的连续动作块执行（副作用）和更新后的 <code>plan / object_memory / subtask / motion_text</code> 逻辑状态。本伪代码不产生未来视频，也不返回语言给用户。</p>
+<pre><code class="language-python"># 证据：π1 报告 §3.5 / §5 / Fig.4（逻辑重建；真实服务异步，无官方源码）
+def serve_pi1(robot, prompt, metadata, q_adv):
+    # ① 滚动视觉记忆：当前 + 过去 5 帧@1Hz；文本 plan/object memory 初始为空
+    visual_window = deque(maxlen=6)
+    plan, object_memory, subtask, motion_text = &quot;&quot;, &quot;&quot;, &quot;&quot;, &quot;&quot;
 
-    while episode_running:
-        obs, state = robot.observe()
+    while robot.episode_running:
+        obs, state, now = robot.observe()
         visual_window.append((obs, state))
-        effort = decide_reasoning_effort(visual_window, prompt)  # token, not hard-coded
+        # ② 自适应思考量：预测 token，不硬编码 fast/slow
+        effort = backbone.predict_effort(visual_window, prompt, metadata, q_adv,
+                                         plan, object_memory)
 
-        if task_clock.due() or event_or_subtask_change:           # ~1–2 s, illustrative
+        # ③ 任务级推理（约每 1–2 秒，或事件/子任务变化时）：想“下一步做什么”
+        if task_clock.due(now) or robot.event_or_subtask_change():
             task_text = backbone.reason_task(
-                prompt, metadata, q_adv, visual_window, plan, object_memory, effort)
-            plan, object_memory, subtask = parse(task_text)
+                visual_window, prompt, metadata, q_adv,
+                plan, object_memory, effort)
+            plan, object_memory, subtask = parse_task_text(task_text)
 
-        if motion_clock.due() or subtask_changed:                 # ~250 ms, illustrative
+        # ④ 运动级推理（约每 250 ms）：想“手/底盘/躯干接下来怎么动”
+        if motion_clock.due(now) or robot.subtask_changed(subtask):
             motion_text = backbone.reason_motion(
                 visual_window, subtask, plan, object_memory, effort)
 
-        if action_needed:                                         # higher-rate, asynchronous
-            a_chunk = flow_sample(
-                generation_expert,
-                kv=backbone.encode(visual_window, prompt, metadata, q_adv,
-                                   plan, object_memory, subtask, motion_text),
-                noise=randn(...))
-            robot.execute_async(a_chunk)                          # continuous chunk
-            # NO future-video sampling and NO video VAE decode at inference
+        # ⑤ 动作生成频率最高；只读当前最新 plan/motion；异步执行连续 chunk
+        if robot.action_due(now):
+            context = backbone.encode(
+                visual_window, prompt, metadata, q_adv,
+                plan, object_memory, subtask, motion_text)
+            a_chunk = sample_flow(generation_expert, context=context)
+            robot.execute_async(a_chunk)
+            # 部署不采样未来视频、不解码视频 VAE
+            # DFlash 草稿头/投机解码未展开；报告未给 π1 的 FM 步数/块长
 </code></pre>
+<p><strong>变量表</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>变量</th>
+<th>形状</th>
+<th>物理意义 / 来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>robot</code></td>
+<td>运行时对象</td>
+<td>提供观测、事件、时钟、动作执行与 episode 状态</td>
+</tr>
+<tr>
+<td><code>prompt</code></td>
+<td>token 序列</td>
+<td>详细任务指令</td>
+</tr>
+<tr>
+<td><code>metadata</code></td>
+<td>dict/文本</td>
+<td>质量/速度等上下文（报告未给 π1 的完整字段与默认值）</td>
+</tr>
+<tr>
+<td><code>q_adv</code></td>
+<td>标量 in [0,1]</td>
+<td>连续 advantage 分位条件；报告未给在线选择策略</td>
+</tr>
+<tr>
+<td><code>visual_window</code></td>
+<td>长度 ≤6 的 deque</td>
+<td>当前 + 过去 5 个 1 Hz 观测/状态；新入队淘汰最旧，计算不随历史线性增长</td>
+</tr>
+<tr>
+<td><code>plan</code></td>
+<td>字符串/文本 token</td>
+<td>未完成/已完成子任务计划；每轮由任务推理更新</td>
+</tr>
+<tr>
+<td><code>object_memory</code></td>
+<td>字符串/文本 token</td>
+<td>对象位置、状态、夹爪持物等长期文本记忆</td>
+</tr>
+<tr>
+<td><code>subtask</code></td>
+<td>字符串/文本 token</td>
+<td>当前任务的短语言命令；由任务级推理产生</td>
+</tr>
+<tr>
+<td><code>motion_text</code></td>
+<td>字符串/文本 token</td>
+<td>接触/几何、目标状态变化、手/底盘/躯干动作描述</td>
+</tr>
+<tr>
+<td><code>robot.episode_running</code></td>
+<td>bool</td>
+<td>当前 episode 是否继续</td>
+</tr>
+<tr>
+<td><code>robot.observe()</code> / <code>obs, state, now</code></td>
+<td>当前多视角观测 / <code>[d_s]</code> / 标量时间</td>
+<td>新视觉/本体观测与时间戳；<code>obs</code> 可为多相机图像序列</td>
+</tr>
+<tr>
+<td><code>effort</code></td>
+<td>token/嵌入</td>
+<td>reasoning-effort token：低/高推理模式选择</td>
+</tr>
+<tr>
+<td><code>task_clock</code>, <code>motion_clock</code></td>
+<td>时钟对象</td>
+<td>报告示例节拍 1–2 s / 250 ms；不是电机频率，也未公开固定实现</td>
+</tr>
+<tr>
+<td><code>robot.event_or_subtask_change()</code>, <code>robot.subtask_changed(subtask)</code></td>
+<td>bool</td>
+<td>异步触发条件</td>
+</tr>
+<tr>
+<td><code>task_text</code></td>
+<td>字符串</td>
+<td>任务级 <code>&lt;think&gt;/&lt;subtask&gt;/&lt;plan&gt;/&lt;memory&gt;</code> 的生成文本</td>
+</tr>
+<tr>
+<td><code>backbone</code></td>
+<td>VLM 主干网络</td>
+<td>Qwen3-8B + 自训 ViT；承担预测 effort 与两级推理</td>
+</tr>
+<tr>
+<td><code>context</code></td>
+<td>KV/隐状态</td>
+<td>当前视觉窗口+prompt+metadata+q+plan+memory+subtask+motion 的编码</td>
+</tr>
+<tr>
+<td><code>a_chunk</code></td>
+<td><code>[T,d]</code>（T、d 未披露）</td>
+<td>流匹配生成的连续动作块</td>
+</tr>
+<tr>
+<td><code>robot.execute_async(a_chunk)</code></td>
+<td>副作用</td>
+<td>将动作块异步发给机器人/安全层；可能采用高频执行与 chunk 重规划</td>
+</tr>
+<tr>
+<td><code>parse_task_text(task_text)</code></td>
+<td>函数</td>
+<td>从生成文本提取 plan/object memory/subtask；官方未给 parser 源码</td>
+</tr>
+<tr>
+<td><code>logical state</code></td>
+<td>变量集合</td>
+<td>上述 plan/object_memory/subtask/motion_text，非单一 prompt 字符串的精确格式未披露</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>公式 / 概率流 ↔ 代码映射</strong>：报告 Eq.1 的 <code>l′</code> 对应 <code>task_text</code>/<code>motion_text</code> 及解析后的 <code>plan/object_memory/subtask</code>；<code>a′</code> 对应 <code>a_chunk</code>；训练时的 <code>I′</code> 不在本部署循环里出现。任务级/运动级频率与异步调度来自 §3.5 的文字与 Fig.4，而非 Eq.1 的数学式；报告没有公开 action FM 步数、动作块长度、执行的 async 队列策略，因此代码故意不写数字。</p>
 <hr />
 <h2 id="6-diff">6. 逐项 diff</h2>
 <h3 id="61">6.1 训练框架</h3>
@@ -1407,7 +2701,8 @@ KI 的直接结论是：naive 地把随机初始化的连续 action expert 和 V
 <hr />
 <h2 id="_1">更新记录</h2>
 <ul>
-<li><strong>v2.0 · 2026-12-25（当前）</strong>：新增 §3「中间代际深挖」，详细调研 π0.5、Knowledge Insulation、π*0.6 / RECAP、π0.7 的 formulation、架构、训练配方、推理流程、实验、局限及与 π1 的异同；重写谱系表，补充原论文内部不一致与未披露项。</li>
+<li><strong>v3.0 · 2026-12-25（当前）</strong>：为 π0、π0.5、Knowledge Insulation、π*0.6 / RECAP、π0.7、π1 逐一补入实现解析：输入/输出、代码解读四要素、可执行结构伪代码、逐步骤物理意义、每步变量/张量形状表、公式↔代码映射；按可用证据区分 OpenPI 源码与论文重建。</li>
+<li><strong>v2.0 · 2026-12-25</strong>：新增 §3「中间代际深挖」，详细调研 π0.5、Knowledge Insulation、π*0.6 / RECAP、π0.7 的 formulation、架构、训练配方、推理流程、实验、局限及与 π1 的异同；重写谱系表，补充原论文内部不一致与未披露项。</li>
 <li><strong>v1.0 · 2026-12-25</strong>：初版 π0 → π1 全量技术对比，含 4 张流程图、训练/推理伪代码、逐项 diff、消融与证据边界。</li>
 </ul>
 <p>本页定位为<strong>长期维护的 π 系列技术演进记录</strong>。后续 π 系列发布新模型时，在同一谱系中新增或替换条目，保留旧版本结论与原始引用，不把旧模型的评价倒改成新模型的论据。</p>
@@ -1481,7 +2776,7 @@ KI 的直接结论是：naive 地把随机初始化的连续 action expert 和 V
   </div>
 
   <footer>
-    <p>Living review · v2.0 · 2026-12-25 · Sources: π0 (arXiv:2410.24164) · π1 Technical Report (2026-12) · π0.5 · Knowledge Insulation · π*0.6 · π0.7 · OpenPI. See the reference section for section / page / commit pointers.</p>
+    <p>Living review · v3.0 · 2026-12-25 · Sources: π0 (arXiv:2410.24164) · π1 Technical Report (2026-12) · π0.5 · Knowledge Insulation · π*0.6 · π0.7 · OpenPI. See the reference section for section / page / commit pointers.</p>
   </footer>
 
   <script src="mermaid.min.js"></script>
