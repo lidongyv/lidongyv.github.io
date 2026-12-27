@@ -41,8 +41,11 @@
   <a href="native-rua.html">Native-RUA</a>
 </nav>
 
-<section>
-  <h2>1. 定位与论文信息</h2>
+<div class="tldr"><strong>30 秒速览</strong> · 把示教、人纠正、自主成功/失败 rollout 都放进一个流匹配损失：<b>正优势按 Â 加权模仿，负优势按 (1−ℓ_θ/(ηℓ_ref+ε)) 渐变拒斥</b>；价值是共享 VLM prefix KV 的 512-bin 分布式专家。4 个双臂接触任务 3 轮内单调提升。</div>
+<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 流程图</a><a href="#s3">3. 关键公式与物理意义</a><a href="#s4">4. 核心代码（带物理意义注释）</a><a href="#s5">5. 实现规格（复现清单）</a><a href="#s6">6. 结果数字</a><a href="#s7">7. 坑与边界</a><a href="#s8">8. 证据级别与入口</a></nav>
+
+<section id="s1">
+  <h2>1. 定位与论文信息<a class="hlink" href="#s1" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>项</th><th>值</th></tr>
@@ -62,13 +65,13 @@
                 
 </section>
 
-<section>
-  <h2>2. 流程图</h2>
+<section id="s2">
+  <h2>2. 流程图<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
 <div class="svgbox"><img src="pivot-flow.svg" alt="PIVOT 迭代后训练与 TRFO 流程图" style="max-width:100%"></div>
 </section>
 
-<section>
-  <h2>3. 关键公式与物理意义</h2>
+<section id="s3">
+  <h2>3. 关键公式与物理意义<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
 <div class="eq">Eq.(1)  ℓ_θ(o,a) = E_{τ,ε} ‖ f_θ(o, x_τ, τ) − (ε − a) ‖²,  x_τ = τ ε + (1−τ) a</div><p class="foot">物理：流匹配损失：给加噪插值 x_τ，网络 f_θ 回归速度 ε−a（注意这是「数据→噪声」方向的时间约定）。</p>
 <div class="eq">Eq.(2)  L_TRFO(θ) = E_{(o,a)∼D}[ sg(w(Â, ℓ_θ, ℓ_ref)) · ℓ_θ(o,a) ]</div><p class="foot">物理：权重不过梯度；正的拉向数据动作，负的在信任域里推离。</p>
 <div class="eq">Eq.(3)  w = Â, 若 Â&gt;0；w = Â·max(0, 1 − ℓ_θ/(ηℓ_ref+ε)), 若 Â≤0</div><p class="foot">物理：η 控信任域大小：ℓ_θ 越超过 η·ℓ_ref，负样本的拒斥权重越快归零，防止被失败样本推到无支持的动作区。</p>
@@ -77,8 +80,8 @@
 <div class="eq">r_t = −1（非终止）；r_n = 0（成功）；r_n = −1/(1−γ)（失败）</div><p class="foot">物理：任务无关的稀疏奖励：成功 0，失败重罚，每步扣 1；折扣回报被界在 [−1/(1−γ), 0]，所以一个价值头可服务所有任务。</p>
 </section>
 
-<section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
+<section id="s4">
+  <h2>4. 核心代码（带物理意义注释）<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
 
 <p class="foot"><b>代码解读</b>：物理意义=「好的按优势比例模仿，坏的只在还能拉回时推开」；为什么=flow 策略的似然比难算，而逐样本损失差天然可算且与监督接口一致；出处=§2.1–2.4、Appendix 6.4–6.9、Algorithm 1；<b>按论文 Algorithm 1 重建，非官方源码</b>；优势=单一 flow-matching 损失接口、异质数据统一、无似然比；代价=依赖价值精度与 UTD 调参、需大量真机数据。</p>
 <h3>4.1 变量表</h3>
@@ -137,8 +140,13 @@ def pivot_train(vla, D0, N, gamma=0.998, H=40, eta=1.1, alpha=0.2, b=0.0):
 
 </section>
 
-<section>
-  <h2>5. 结果数字</h2>
+<section id="s5">
+  <h2>5. 实现规格（复现清单）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
+<h3>5.1 平台与部署接口（§6.1）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>双臂平台</td><td>① bimanual YAM i2rt：两条 6-DoF 臂；② 两条 Universal Robots 6-DoF 臂（Paper Box）</td></tr><tr><td>相机</td><td>两平台都是 3× Intel RealSense RGB：1 头置 + 2 腕置</td></tr><tr><td>控制频率</td><td>策略 30 Hz</td></tr><tr><td>示教采集</td><td>GELLO 遥操（两条主臂与从臂运动学匹配）</td></tr><tr><td>控制回路</td><td>关节空间 PD 控制器；策略输出 delta chunk：a'_{t+j}=a_{t+j}−s_t（相对 chunk 起点测得关节 s_t）；本地控制器加回 s_t 得绝对 setpoint；推理在远端服务器（异步）</td></tr><tr><td>动作块 / 采样</td><td>H=40；推理 10 步 Euler</td></tr></table><h3>5.2 训练配方（Table 2 + Appendix 6.4–6.8）</h3><table><tr><th>组件</th><th>配置</th></tr><tr><td>共享优化器</td><td>AdamW (β1=.9, β2=.95, ε=1e-8)；峰值 lr 2.5e-5；cosine 降到 2.5e-6；warmup 1,000 步；batch 64</td></tr><tr><td>Base SFT</td><td>约 40,000 步；流时间 τ∼U(0,1)</td></tr><tr><td>每轮顺序</td><td>先训价值专家至收敛 → 再用 TRFO 更新 action expert；两者共享同一套优化器/调度</td></tr><tr><td>TRFO（action expert）</td><td>每轮约 40,000 步；γ=0.998；H=40；10 次采样；η=1.1；α=0.2；b 的取值区间 [−5,5]</td></tr><tr><td>价值专家</td><td>Gemma decoder 共享 VLM prefix KV-cache；学一个聚合 token e_V∈R^d 追加在 prefix 后；残差 MLP head：hidden 1024 / 2 个残差块；K=512 个均匀 bin，支撑集 [−1/(1−γ), 0]；Polyak τ_target=0.005</td></tr><tr><td>价值损失</td><td>类别交叉熵（Eq.6）；目标是标量 V_tgt 的两 bin 线性投影（Eq.7），期望还原 V_tgt；bootstrap 用目标价值专家 + stop-grad</td></tr><tr><td>UTD（关键）</td><td>约 1 UTD @30 Hz 数据频率：N 条 transition 约训 N/B 步；3–5× UTD 会导致价值高估与策略变差（作者自述）</td></tr><tr><td>优势平滑</td><td>对 V̂(o_t) 沿轨迹做 Gaussian 平滑，σ=15；Ṽ 用于 Â（Eq. 在 §2.3）</td></tr><tr><td>数据集（Table 1）</td><td>Laundry 842 eps / 8.6h（D0 示教 254）；Zip Tie 727 / 7.2h（200）；Paper Box 353 / 5.2h（200）；Sachet 690 / 5.2h（453）；每轮新增纠正+rollout 的明细见原表</td></tr></table><h3>5.3 部署：时序对齐松弛 + QP 混合（§6.2）</h3><p class="foot">问题：远端推理有延迟，新 chunk 的索引时刻落后 k 个控制步，直接切换会命令位置跳变。做法：</p><table><tr><th>步骤</th><th>公式 / 参数</th></tr><tr><td>搜索时间偏移 c∈[−K,K]</td><td>argmin_c Σ_{j=0}^{M−1} ‖ a_{t+j} − a'_{t+c+j} ‖²，K=5、M=3（只用新 chunk 前 3 步对在途轨迹）</td></tr><tr><td>截断</td><td>新 chunk 截成 [a'_{t+c*}, …, a'_{t−k+H−1}]；只改时间索引，不改动作值</td></tr><tr><td>QP 混合</td><td>min_z w_smooth Σ‖z_{j+1}−2z_j+z_{j−1}‖² + Σ [λ^j‖z_j−x_j‖² + (1−λ^j)‖z_j−y_j‖²]，约束 z_0=a_prev（最近执行动作）；x=旧 chunk 余段、y=对齐后的新 chunk；λ 控过渡速度；w_smooth 抑 jerk；SLSQP 求解</td></tr><tr><td>首 chunk</td><td>无旧 chunk 时用简化单 chunk QP：只最小化加速度惩罚，约束从当前机器人构型连续</td></tr><tr><td>论文未给</td><td>w_smooth、λ 的数值；k 的典型值；远程服务器延迟</td></tr></table><p class="foot"><b>缺失项</b>：b 的采样分布、每轮的人纠正比例、多 seed 方差、硬件型号以外的控制器增益、w_smooth 与 λ。</p>
+</section>
+
+<section id="s6">
+  <h2>6. 结果数字<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>任务</th><th>指标</th><th>提升</th></tr>
@@ -158,8 +166,8 @@ def pivot_train(vla, D0, N, gamma=0.998, H=40, eta=1.1, alpha=0.2, b=0.0):
 
 </section>
 
-<section>
-  <h2>6. 坑与边界</h2>
+<section id="s7">
+  <h2>7. 坑与边界<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
 
 <ul>
 <li><b>项目页无代码链接</b>（2026-12-27 查证）；本文是 Algorithm 1 + 正文重建。</li>
@@ -173,8 +181,8 @@ def pivot_train(vla, D0, N, gamma=0.998, H=40, eta=1.1, alpha=0.2, b=0.0):
 
 </section>
 
-<section>
-  <h2>7. 证据级别与入口</h2>
+<section id="s8">
+  <h2>8. 证据级别与入口<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
 
 <div class="warn">L2：arXiv:2612.13002v1（§2 Eq.1–3、§3、Appendix 6.3–6.10、Algorithm 1）。未找到公开代码，代码为按 Algorithm 1 重建。</div>
 <p class="foot">相关：<a href="giga-brain.html">GigaBrain RAMP（离线 KL-RL / 二值优势条件的谱系）</a> ｜ <a href="dapc.html">DAPC（flow 去噪步信用）</a> ｜ <a href="index.html">Wiki 索引</a> ｜ <a href="../wam-rl-posttraining.html">博客：RL 后训练</a></p>

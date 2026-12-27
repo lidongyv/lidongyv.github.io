@@ -351,4 +351,50 @@
   doc.querySelectorAll('[data-year]').forEach(function (el) {
     el.textContent = String(new Date().getFullYear());
   });
+
+  /* ---------- Post TOC: heading anchors + scroll-spy (2026-12) ---------- */
+  var prose = doc.querySelector('.post-main .prose');
+  if (prose) {
+    prose.querySelectorAll('h2[id], h3[id]').forEach(function (h) {
+      var a = doc.createElement('a');
+      a.className = 'heading-anchor';
+      a.href = '#' + h.id;
+      a.setAttribute('aria-label', '本节链接');
+      a.textContent = '#';
+      h.appendChild(a);
+    });
+  }
+  var tocSide = doc.querySelector('.toc-side');
+  if (tocSide) {
+    var tocLinks = Array.prototype.slice.call(tocSide.querySelectorAll('a[href^="#"]'));
+    var tocTargets = tocLinks.map(function (a) {
+      return doc.getElementById(a.getAttribute('href').slice(1));
+    }).filter(Boolean);
+    var spyQueued = false;
+    var updateSpy = function () {
+      spyQueued = false;
+      var y = window.scrollY + 124;
+      var cur = null;
+      for (var i = 0; i < tocTargets.length; i++) {
+        if (tocTargets[i].getBoundingClientRect().top + window.scrollY <= y) cur = tocTargets[i];
+        else break;
+      }
+      if (!cur) cur = tocTargets[0];
+      if (!cur) return;
+      tocLinks.forEach(function (a) {
+        a.classList.toggle('is-active', a.getAttribute('href') === '#' + cur.id);
+      });
+    };
+    window.addEventListener('scroll', function () {
+      if (!spyQueued) { spyQueued = true; window.requestAnimationFrame(updateSpy); }
+    }, { passive: true });
+    updateSpy();
+  }
+  doc.querySelectorAll('.toc-mobile a[href^="#"]').forEach(function (a) {
+    a.addEventListener('click', function () {
+      var box = a.closest('details');
+      if (box) box.open = false;
+    });
+  });
+
 })();

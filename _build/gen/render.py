@@ -218,6 +218,23 @@ def project_card(lang, p):
 # --------------------------------------------------------------------------
 # Blog data
 # --------------------------------------------------------------------------
+def _parse_taglist(raw):
+    """Front matter tags may be a JSON-ish list or a comma separated string."""
+    raw = (raw or "").strip()
+    if raw.startswith("["):
+        try:
+            arr = json.loads(raw)
+            return [str(x).strip() for x in arr if str(x).strip()]
+        except Exception:
+            raw = raw.strip("[]")
+    out = []
+    for part in raw.split(","):
+        part = part.strip().strip('"').strip("'").strip()
+        if part:
+            out.append(part)
+    return out
+
+
 def load_posts(posts_dir):
     posts = []
     if not os.path.isdir(posts_dir):
@@ -251,10 +268,11 @@ def load_posts(posts_dir):
             "title": fm.get("title", slug),
             "title_en": fm.get("title_en", fm.get("title", slug)),
             "date": date,
-            "tags": [x.strip() for x in (fm.get("tags") or "").split(",") if x.strip()],
-            "tags_en": [x.strip() for x in (fm.get("tags_en") or "").split(",") if x.strip()],
+            "tags": _parse_taglist(fm.get("tags", "")),
+            "tags_en": _parse_taglist(fm.get("tags_en", "")),
             "summary": fm.get("summary", ""),
             "summary_en": fm.get("summary_en", fm.get("summary", "")),
+            "toc": fm.get("toc", ""),
             "body_md": body,
             "html": render_markdown(body),
             "html_en": html_en,
@@ -1007,6 +1025,43 @@ def t_ui_desc(lang):
               "en": "Research notes on VLA, world models, data loops and perception engineering."}, lang)
 
 
+def _toc_items(html_body):
+    """Extract (level, id, text) for h2/h3 headings of a rendered post."""
+    items = []
+    for m in re.finditer(r'<h([23]) id="([^"]+)">(.*?)</h\1>', html_body):
+        label = html.unescape(re.sub(r"<[^>]+>", "", m.group(3))).strip()
+        items.append((int(m.group(1)), m.group(2), label))
+    return items
+
+
+def _toc_html(items):
+    out = ['<nav class="toc" aria-label="本页目录">',
+           '<div class="toc-title">本页目录 <span>TOC</span></div>',
+           '<ol class="toc-list">']
+    for level, hid, label in items:
+        out.append('<li class="toc-h%d"><a href="#%s">%s</a></li>' % (level, html.escape(hid), esc(label)))
+    out += ['</ol>', '</nav>']
+    return "".join(out)
+
+
+def _post_layout(html_body, with_toc):
+    """Wrap tables for horizontal scrolling; optionally add a sticky TOC."""
+    body = html_body.replace("<table>", '<div class="table-wrap"><table>')
+    body = body.replace("</table>", "</table></div>")
+    if not with_toc:
+        return '<div class="wrap wrap--narrow"><div class="prose">%s</div></div>' % body
+    toc = _toc_html(_toc_items(body))
+    return (
+        '<div class="wrap post-layout">'
+        '  <div class="post-main">'
+        '    <details class="toc-mobile"><summary>本页目录 · 点击展开</summary>%s</details>'
+        '    <div class="prose">%s</div>'
+        '  </div>'
+        '  <aside class="toc-side" aria-label="本页目录">%s</aside>'
+        '</div>' % (toc, body, toc)
+    )
+
+
 def render_post(lang, post, posts):
     title = post["title"] if lang == "zh" else post["title_en"]
     summary = post["summary"] if lang == "zh" else post["summary_en"]
@@ -1028,6 +1083,8 @@ def render_post(lang, post, posts):
   </div>
 </section>""" % (esc("继续读" if lang == "zh" else "Keep reading"), blog_list_html(lang, others, include_design=False))
 
+    with_toc = str(post.get("toc", "")).strip().lower() in ("1", "true", "yes", "on")
+    content = _post_layout(html_body, with_toc)
     body = """
 <article>
   <header class="post-header wrap wrap--narrow">
@@ -1039,17 +1096,14 @@ def render_post(lang, post, posts):
       <span>{tags}</span>
     </div>
   </header>
-  <div class="wrap wrap--narrow">
-    {note}
-    <div class="prose">{html}</div>
-  </div>
+  {content}
 </article>
 {more}
 """.format(
         blog=url(lang, "blog/index.html"), back=esc(ui("back_blog", lang)),
         title=esc(title), date=esc(post["date"]), minutes=minutes,
         min_label=esc(ui("min_read", lang)), tags=tags,
-        note=note, html=html_body, more=more,
+        note=note, content=content, more=more,
     )
     jsonld = {
         "@context": "https://schema.org",

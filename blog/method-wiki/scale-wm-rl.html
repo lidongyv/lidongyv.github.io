@@ -68,8 +68,11 @@
   <a href="native-rua.html">Native-RUA</a>
 </nav>
 
-<section>
-  <h2>1. 定位与论文信息</h2>
+<div class="tldr"><strong>30 秒速览</strong> · 冻结 <b>Omni</b> 视频世界模型 + VLM agent 自动造 <b>1,024 任务 × 16,384 初始场景</b>；自回归 MoE VLA 在想象里用 PPO 训练：14 个 query-value 动作通道、并行解码、GAE(γ=.994, λ=.95)、离散 return-bin value。228 个未见真机任务 41.58→<b>70.70%</b>。</div>
+<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 流程图</a><a href="#s3">3. 关键公式与物理意义</a><a href="#s4">4. 核心代码（带物理意义注释）</a><a href="#s5">5. 实现规格（复现清单）</a><a href="#s6">6. 结果数字</a><a href="#s7">7. 坑与边界</a><a href="#s8">8. 证据级别与入口</a></nav>
+
+<section id="s1">
+  <h2>1. 定位与论文信息<a class="hlink" href="#s1" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>项</th><th>值</th></tr>
@@ -89,13 +92,13 @@
                 
 </section>
 
-<section>
-  <h2>2. 流程图</h2>
+<section id="s2">
+  <h2>2. 流程图<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
 <div class="svgbox"><img src="scale-wm-rl-flow.svg" alt="Scaling RL in World Models 流程图" style="max-width:100%"></div>
 </section>
 
-<section>
-  <h2>3. 关键公式与物理意义</h2>
+<section id="s3">
+  <h2>3. 关键公式与物理意义<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
 <div class="eq">Eq.(2)  ô_{t+1} ∼ p_φ(· | h_t^wm, a_t)</div><p class="foot">物理：世界模型以观测-动作历史为条件预测下一多视角观测；策略的每个动作块都在想象中被回应，形成闭环。</p>
 <div class="eq">Eq.(3)  z_τ=(1−τ)z*+τ ε,  L_image=E‖ v_φ(z_τ,τ;C) − (ε − z*) ‖²</div><p class="foot">物理：对「下一观测的 latent」做流匹配；C=文本前缀+历史+编码动作。推理从 τ=1 噪声积到 τ=0。</p>
 <div class="eq">Eq.(6)–(8)  v_k=v_min+k/(K−1)·(v_max−v_min);  L_V=−E log p_ψ(b_{q(Ĝ_t)} | u_t);  V_ψ=Σ_{k∈I_t} softmax(ℓ_k/T_v)·v_k</div><p class="foot">物理：value 被当作「下一个 token 是哪个 return bin」的分类问题；标量读出只在该子集 bin 上重新归一化；T_v 是读出温度。</p>
@@ -104,8 +107,8 @@
 <div class="eq">Eq.(4)  ô_{t+1} ∼ p_φ(· | c_text, h_t, Enc(a_t))</div><p class="foot">物理：闭环推理每步：复合画布生成→拆成三视角→回给策略；只保留固定长度的最近历史以控制上下文与延迟。</p>
 </section>
 
-<section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
+<section id="s4">
+  <h2>4. 核心代码（带物理意义注释）<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
 
 <p class="foot"><b>代码解读</b>：物理意义=让策略在「能画出来的未来」里练，再把能力带回真机；为什么=真机样本贵、仿真有 gap，而世界模型能按任务/场景扩容；必须在任务多样性、初始场景多样性、WM 保真度三轴同时加，否则 RL 会钻模型误差的空子；出处=§3（Eq.2–4）、§4（任务定义 Eq.5）、§5（Eq.6–11）、Appendix B.2（PPO 超参）；<b>依论文重建，非官方源码</b>；优势=评测在 228 个未见真机任务上、发现 WM 成功率与真机 r=0.99；代价=WM 推理贵（生成 4 步蒸馏后仍 ~4 s/chunk）、insertion 等精细任务相关性为负。</p>
 <h3>4.1 变量表</h3>
@@ -155,8 +158,13 @@ def ppo_round(tasks, W, pi_old, V, reward_vlm, gamma=0.994, lam=0.95, eps=0.2):
 
 </section>
 
-<section>
-  <h2>5. 结果数字</h2>
+<section id="s5">
+  <h2>5. 实现规格（复现清单）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
+<h3>5.1 世界模型训练（Appendix B.1）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>训练数据（Table 3）</td><td>Mecka 自我中心人类视频 86,594 clips / 2,613h；UMI 成功 185,709 / 1,317h；UMI 失败 502,180 / 3,100h；Nero 真机 171,018 / 663h；AgiBot 129,546 / 1,862h</td></tr><tr><td>动作 token 化（B.1.1）</td><td>双臂 ΔEEF 位姿 + 夹爪状态：归一化→截断→量化到有符号整数 bin；bin 映射 Excel 风格字母（1..26→a..z，27..→aa..）；正 bin 小写、负 bin 大写（−1→A）、0 编码为零；二值夹爪用 open/close，连续夹爪用非负量化码；固定 Left…; Right… 顺序、文本分词器编码；每段视觉观测之间的控制拼成一个 chunk</td></tr><tr><td>训练目标</td><td>latent flow matching（Eq.3）：z_τ=(1−τ)z*+τ ε；v_φ 条件于文本+观测历史+编码动作；推理 τ=1→0 积 4 步（DMD 蒸馏后）</td></tr><tr><td>继续训练</td><td>17,000 updates；AdamW β=(.9,.95)、ε=1e-8；weight decay .1；base lr 5e-5；global batch 32 packed sequences；sequence parallelism 4</td></tr><tr><td>DMD 蒸馏</td><td>25→4 步；base lr 1e-6；global batch 8 packed sequences；sequence parallelism 16；weight decay .1</td></tr><tr><td>闭环推理（§3.3）</td><td>文本前缀指定 embodiment、相机布局、动作格式、量化约定、时间聚合 + 可选场景 caption；固定窗口历史；每次生成 composite canvas → 拆三视角返回策略</td></tr></table><h3>5.2 任务/场景构造流水线（§4 + Appendix A）</h3><table><tr><th>阶段</th><th>具体规则</th></tr><tr><td>任务五元组</td><td>T=(d_obj, d_act, d_con, d_rubric, S)；S={o_0^{(i)}} 初始三视角观测集合（1 head + 2 wrist）</td></tr><tr><td>选初始帧</td><td>agent 先看视频均匀采样的 16 帧，必要时请求更多；对候选帧再检查前 4 帧与后 4 帧（区分「已抓住」和「只是看起来碰到」）；动作必须尚未完成、机器人处于合理初始构型</td></tr><tr><td>从示教 ground task</td><td>从录屏选帧，写四段结构化字段（目标物体+视觉属性；动作+指定手；约束=接触区域/禁止另一只手；success rubric）；同帧可支撑多个任务（抓/推）或左右手成对任务</td></tr><tr><td>场景编辑计划</td><td>4 类编辑各规划 4 个候选：背景、物体外观、摆放位置、组合；要求相机视角与机器人构型不变；检查支撑与接近间隙（只做视觉检查，不跑运动学可达性）</td></tr><tr><td>合成三视图</td><td>图编辑模型改 head 图 → agent 检查编辑可见/目标可识别/机器人可起始；head-to-wrist 模型生成两腕图（1280×360 画布，每腕 640×360）；三视图一致性检查；同步更新任务描述与 refined rubric（如物体颜色/位置）</td></tr><tr><td>独立 agent 审核</td><td>初始场景：任务 grounding、机器人构型保持、初始条件合理、跨视图一致、有意义的差异；rollout：时间保真（物体持续存在/物理合理/接触变化有对应交互）、指令合规（目标/手/接触区/约束）、有可见证据的完成、动力学有效性与成功判定独立（物理合理但失败也可接收，表面成功但动力学无效不能收）</td></tr><tr><td>接纳</td><td>accept / revise / reject；修订后重跑同一检查；候选可被拒绝</td></tr></table><h3>5.3 RL 超参（Appendix B.2 / Table 5）</h3><table><tr><th>超参</th><th>值</th></tr><tr><td>每轮 rollout 预算</td><td>256 / 1,024 / 4,096 / 16,384 条轨迹（对应 16/64/256/1,024 任务）</td></tr><tr><td>episode horizon</td><td>16 次交互；每次交互一个 4-action chunk</td></tr><tr><td>优化器</td><td>Adam (β1=.9, β2=.95, ε=1e-8)；policy lr 2e-6 / value lr 1e-5；weight decay 0 / 0.1；梯度 norm clip 1.0（两者）</td></tr><tr><td>每轮更新</td><td>每个模型 4 个 minibatch；1 个 PPO epoch</td></tr><tr><td>折扣 / GAE</td><td>γ=.994；λ=.95</td></tr><tr><td>PPO clip</td><td>ε=.2</td></tr><tr><td>采样</td><td>温度 1.0；top-p 1.0；无 top-k 截断</td></tr><tr><td>value 输出</td><td>离散 return bins：v_k=v_min+k/(K−1)(v_max−v_min)；token b_k；CE on q(Ĝ_t)；读出 V_ψ=Σ_{k∈I_t} softmax(ℓ_k/T_v)·v_k，「训练用全词表 next-token 概率、标量读出只在选定 value bin 子集上重新归一化」</td></tr><tr><td>reward / 截断</td><td>独立 VLM 按 refined success rubric 判；成功的 rollout 截到首个成功观测；termination flag 门控 GAE bootstrap；PPO 只在实际执行的动作 token 位置（J_t）上用该步 advantage</td></tr><tr><td>论文未给</td><td>value bin 数 K 与范围 [v_min,v_max]、读出温度 T_v、bin 子集 I_t 的确定方式、reward VLM 的模型/提示细节、history window 长度、curriculum 具体公式</td></tr></table><p class="foot">另：训练任务池 1,024 任务 × 每题 16 初始场景=16,384 场景；测试 228 个未见真机任务、5 试次/任务；测试包含 grasp-then-manipulate 组合（训练中 place/insert 等大多已握好物体）。</p>
+</section>
+
+<section id="s6">
+  <h2>6. 结果数字<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>设置</th><th>228 个未见真机任务成功率</th><th>说明</th></tr>
@@ -172,8 +180,8 @@ def ppo_round(tasks, W, pi_old, V, reward_vlm, gamma=0.994, lam=0.95, eps=0.2):
 
 </section>
 
-<section>
-  <h2>6. 坑与边界</h2>
+<section id="s7">
+  <h2>7. 坑与边界<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
 
 <ul>
 <li><b>WM 不是通用可靠评估器</b>：整体 r=0.99，但 insertion 是负相关（−0.651）。真机 insertion 会碰倒容器而 WM 常没预测到；straighten 会误以为物体已经摆正。</li>
@@ -186,8 +194,8 @@ def ppo_round(tasks, W, pi_old, V, reward_vlm, gamma=0.994, lam=0.95, eps=0.2):
 
 </section>
 
-<section>
-  <h2>7. 证据级别与入口</h2>
+<section id="s8">
+  <h2>8. 证据级别与入口<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
 
 <div class="warn">L2：arXiv:2612.35592v2 论文 PDF（§1–§7、Appendix A/B/C、表 1–5、图 6–8）。未找到公开代码；代码块为依论文重建。</div>
 <p class="foot">相关：<a href="rehearsal.html">Rehearsal / RIMPO（另一种世界模型 RL 配方）</a> ｜ <a href="reward-r1.html">Robotic Reward-R1（奖励模型）</a> ｜ <a href="wevo.html">WEVO（人形全身 VLA 的视频 WM RL）</a> ｜ <a href="index.html">Wiki 索引</a></p>

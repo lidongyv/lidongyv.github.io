@@ -68,8 +68,11 @@
   <a href="native-rua.html">Native-RUA</a>
 </nav>
 
-<section>
-  <h2>1. 定位与论文信息</h2>
+<div class="tldr"><strong>30 秒速览</strong> · 冻结 VLA（GigaBrain-0.7）+ 冻结进度头；在线只训 <b>轻量残差 actor + twin critics</b>；进度头的 attention-pool 特征 z_t 当 RL 状态；门控 c_t∈{0,1} 决定是否启用残差；人（HIL）或固定 GPT-6 Astra（AIL）判结果/复位；训练期 RTC 学会续写已提交前缀。5 个真机任务最终评估均值 <b>98.0%</b>。</div>
+<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 流程图</a><a href="#s3">3. 关键公式与物理意义</a><a href="#s4">4. 核心代码（带物理意义注释）</a><a href="#s5">5. 实现规格（复现清单）</a><a href="#s6">6. 结果数字</a><a href="#s7">7. 坑与边界</a><a href="#s8">8. 证据级别与入口</a></nav>
+
+<section id="s1">
+  <h2>1. 定位与论文信息<a class="hlink" href="#s1" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>项</th><th>值</th></tr>
@@ -90,13 +93,13 @@
                 
 </section>
 
-<section>
-  <h2>2. 流程图</h2>
+<section id="s2">
+  <h2>2. 流程图<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
 <div class="svgbox"><img src="gigabrain-r0-flow.svg" alt="GigaBrain-R0 在线 actor–critic 与 RTC 流程图" style="max-width:100%"></div><p class="foot">读法：上面 2 步是离线；中间 4 步是在线回合内；最后一行是 RTC 的训练损失（它训练的是 VLA 的 action head，发生在离线准备阶段）。</p>
 </section>
 
-<section>
-  <h2>3. 关键公式与物理意义</h2>
+<section id="s3">
+  <h2>3. 关键公式与物理意义<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
 <div class="eq">Eq.(1)  L_offline = L_action + λ_p · L_progress</div><p class="foot">物理：动作监督建立操作先验；进度监督让网络学到「还剩多远」的可复用特征，供在线 actor/critic 当状态用。</p>
 <div class="eq">Eq.(2)  L_progress = −(1/N) Σ_n Σ_b y_{n,b} log q_{n,b},  b=1..256</div><p class="foot">物理：把连续进度变成相邻两个 bin 的软标签；q 是进度头 softmax。进度估计=bin 中心的概率加权均值。</p>
 <div class="eq">Eq.(3)  z_t = Pool_ψ(H_t, M_t)</div><p class="foot">物理：H_t 是 VLA prefix 特征、M_t 是 padding mask；attention-pool 在离线时随进度监督学出，在线时冻结，作为 actor 与 critics 共用的任务表征。</p>
@@ -108,8 +111,8 @@
 
 </section>
 
-<section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
+<section id="s4">
+  <h2>4. 核心代码（带物理意义注释）<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
 
 <p class="foot"><b>代码解读</b>：物理意义=在冻结先验旁边学一个「小脑」；为什么=全量在线微调贵且会遗忘，进度特征把任务进展暴露给 RL 头；出处=论文 §3.3（Eq.1–2）、§3.4（Eq.3–5）、§3.5（Eq.6–8）；<b>依论文重建，非官方源码</b>；优势=小网络+冻结 VLA，易部署；代价=要离线进度标注 + gate 标注，仍需真机交互与监督者。</p>
 
@@ -193,8 +196,13 @@ def rtc_loss(vla, obs, lang, A):
 
 </section>
 
-<section>
-  <h2>5. 结果数字</h2>
+<section id="s5">
+  <h2>5. 实现规格（复现清单）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
+<h3>5.1 模块与数据流（谁训练、谁冻结、输入输出）</h3><table><tr><th>模块</th><th>何时训练 / 在线状态</th><th>输入 → 输出</th><th>实现要点</th></tr><tr><td>VLA 动作支路（GigaBrain-0.7）</td><td>离线用成功示教微调；在线<b>冻结</b></td><td>多视角图像 + 指令 ℓ + 本体 → 基础动作块 A⁰_t [H_a,d_a]</td><td>动作监督 = RTC 条件化流匹配（Eq.8）；在线只读它的输出与 prefix 特征 H_t</td></tr><tr><td>进度头</td><td>离线与动作<b>联合训练</b>；在线<b>冻结</b></td><td>H_t [T,d_model] + mask M_t → q_t ∈ Δ^255</td><td>attention-pool ψ → 预测层；目标=成功示教内的归一化帧位置，剔除人工干预段；256 个均匀 bin，线性分到相邻两个 bin（Eq.2）；进度估计 = Σ_b b·q_b</td></tr><tr><td>gate 分类器</td><td>离线单独训练；在线<b>冻结</b></td><td>(pooled 特征 + 机器人状态) → c_t∈{0,1}</td><td>标签来自人工标注的 actor-activation 区间（区间内=正），再传播到其它示教；仅当预测概率超阈值且执行允许时启用残差</td></tr><tr><td>actor</td><td>在线可训（小网络）</td><td>(z_t, 本体, 基础动作窗) → 残差 ΔA（只覆盖已提交前缀后的固定窗口）</td><td>在<b>归一化动作空间</b>加残差；与 A⁰ 走同一命令后处理；训练时与推理走同一个 gate；gate=0 的样本不回传 actor 梯度</td></tr><tr><td>twin critics + targets</td><td>在线可训 / 目标网络</td><td>(z_t, 本体, 归一化后处理动作窗, 已提交前缀 + 有效 mask) → Q1,Q2</td><td>TD3 风格：twin critics、延迟 actor 更新、多步回报；bootstrap 用「存下来的基础 VLA 命令窗」，<b>不调用 target actor、不重新过 gate</b>；committed 命令留在 critic 状态里</td></tr><tr><td>replay / 运行时</td><td>在线写入</td><td>推理决策之间的 transition：新命令窗 + pending committed 命令 + 累计奖励 + 后继观测</td><td>warmup 用一小组成功+失败轨迹初始化 replay；尝试内用固定 actor 参数快照；仅在「结果确认的 episode 边界」同步新 actor 参数；执行与训练异步</td></tr><tr><td>HIL supervisor</td><td>人</td><td>观察 → 接管/纠正动作 + 成功/失败标签</td><td>人在快失败时接管；记录纠正动作</td></tr><tr><td>AIL supervisor</td><td>固定 GPT-6 Astra（不训练）</td><td>任务标准 + 图像 → outcome 标签、场景复位请求、异常恢复请求</td><td>outcome 可区分 failure / 失败后重试最终成功 / 直接成功，再映射为任务数值奖励；复位：场景复位 routine + 回零（回零是规则式）；异常三类：反馈中断（等待/重试）、接触不确定（继续尝试）、物体滑落（按新位置重规划）</td></tr></table><p class="foot">上表全部出自 §3.1–§3.5 的文字/公式；「轻量」「小网络」是论文原词，<b>没有给层数/宽度/学习率</b>。</p><h3>5.2 训练配置（论文给出 vs 未给）</h3><table><tr><th>配置项</th><th>论文给出的值 / 说明</th></tr><tr><td>输入本体 p_t 的维度</td><td>未给（论文只写 images + robot state）</td></tr><tr><td>动作块 H_a × d_a</td><td>未给；论文只说向「已提交前缀之后的固定长度窗口」加残差</td></tr><tr><td>进度 bin</td><td>256 个，均匀覆盖 [0,1]；软标签=相邻两 bin 线性分配（恰在 bin 上则 one-hot）</td></tr><tr><td>进度监督帧</td><td>只保留「标注为成功片段」的有效帧；归一化帧位置为进度目标；人工干预时间段被排除</td></tr><tr><td>损失权重 λ_p</td><td>未给（在线只训 actor+critics，λ_p 仅离线）</td></tr><tr><td>折扣 γ、n 步 TD 的 n</td><td>未给</td></tr><tr><td>actor / critic 结构、学习率、batch、UTD</td><td>全部未给</td></tr><tr><td>门控阈值、gate 的正负样本比例</td><td>未给</td></tr><tr><td>RTC 前缀 d 的采样</td><td>任意 d &lt; H（采样分布未给）；τ 的分布未给</td></tr><tr><td>动作正则权重 λ_reg</td><td>未给（论文只写「with action regularization」）</td></tr><tr><td>评估口径</td><td>每任务 N=10 次评估；成功率 = 100·k/N；评估禁用学习；统一任务时限；成功由物理标准判定，与奖励预测器独立</td></tr><tr><td>HIL 训练轮次</td><td>首次达到连续 10 次成功：plug 27 / bearing 37 / straw 41 / box 46 / zip-tie 49 episodes</td></tr><tr><td>AIL 评估</td><td>6 个任务的判奖准确率、假成功、p95 延迟；复位首次/预算内成功率、重试、时长（表 2）；不是「自主训练到 98%」的数字</td></tr></table><p class="foot"><b>缺失项（论文未给）</b>：λ_p、γ、n、λ_reg、gate 阈值、actor/critic 宽度与优化器、H_a×d_a、batch、UTD、RTC 的 d/τ 采样分布、示教小时数。</p>
+</section>
+
+<section id="s6">
+  <h2>6. 结果数字<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>实验</th><th>数字（原文）</th><th>出处</th></tr>
@@ -208,8 +216,8 @@ def rtc_loss(vla, obs, lang, A):
 
 </section>
 
-<section>
-  <h2>6. 坑与边界</h2>
+<section id="s7">
+  <h2>7. 坑与边界<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
 
 <ul>
 <li><b>RSI 不是「模型改自己代码」</b>：论文 §3.1 明确「recursive self-improvement 指交互→更新→再交互的重复循环，不需要改监督者或生成新的学习代码」，被更新的只有 actor + critics；监督者 GPT-6 Astra 固定。</li>
@@ -222,8 +230,8 @@ def rtc_loss(vla, obs, lang, A):
 
 </section>
 
-<section>
-  <h2>7. 证据级别与入口</h2>
+<section id="s8">
+  <h2>8. 证据级别与入口<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
 
 <div class="warn">L2：arXiv:2612.26856v1 正文（§3–§4，Eq.1–8，表 1–3）。代码仓库链接 404（截至 2026-12-27）；代码块为依论文重建。</div>
 <p class="foot">相关：<a href="giga-brain.html">GigaBrain RAMP（离线 KL-RL）</a> ｜ <a href="rl-token.html">RL Token（在线小 actor–critic 的来源）</a> ｜ <a href="index.html">Wiki 索引</a> ｜ <a href="../wam-rl-posttraining.html">博客：RL 后训练</a></p>

@@ -68,8 +68,11 @@
   <a href="native-rua.html">Native-RUA</a>
 </nav>
 
-<section>
-  <h2>1. 定位与论文信息</h2>
+<div class="tldr"><strong>30 秒速览</strong> · Unitree G1：GR00T N1.7（H=40、执行 24、20Hz、18 维任务空间目标）→ SONIC–MuJoCo WBC（43 维 q、50Hz）→ DreamDojo 视频 WM（10fps、每 chunk 12 帧、q 隔 2 步采样）。SARM 进度增量为稠密奖励；DICE-RL 残差 actor + 20 个 critic。</div>
+<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 流程图</a><a href="#s3">3. 关键公式与物理意义</a><a href="#s4">4. 核心代码（带物理意义注释）</a><a href="#s5">5. 实现规格（复现清单）</a><a href="#s6">6. 结果数字</a><a href="#s7">7. 坑与边界</a><a href="#s8">8. 证据级别与入口</a></nav>
+
+<section id="s1">
+  <h2>1. 定位与论文信息<a class="hlink" href="#s1" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>项</th><th>值</th></tr>
@@ -89,13 +92,13 @@
                 
 </section>
 
-<section>
-  <h2>2. 流程图</h2>
+<section id="s2">
+  <h2>2. 流程图<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
 <div class="svgbox"><img src="wevo-flow.svg" alt="WEVO 全身 VLA 视频世界模型 RL 流程图" style="max-width:100%"></div>
 </section>
 
-<section>
-  <h2>3. 关键公式与物理意义</h2>
+<section id="s3">
+  <h2>3. 关键公式与物理意义<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
 <div class="eq">Eq.(4)(5)  A_t ~ π_θ(· | o_t, s_t, l) ∈ R^{H×18}, H=40;  a=(T_L,γ_L, T_R,γ_R, v_x,v_y,v_ψ,h)</div><p class="foot">物理：一个 chunk 40 步全身目标，20Hz 执行、每次只执行前 24 个目标再查策略；每步=两只手 SE(3) 位姿+夹爪开度+平面基座速度+身高目标。</p>
 <div class="eq">Eq.(6)(7)  s=(T_L,γ_L,T_R,γ_R,h) ∈ R^15;  q_{k+1}=f(q_k, π_wbc(q_k,a)), q∈R^43, Δt=1/50 s</div><p class="foot">物理：VLA 的本体输入是命令空间的 15 维（不给关节角）；WBC 在 50Hz 内环把任务空间目标变成 43 维关节运动，MuJoCo 前进一步。</p>
 <div class="eq">Eq.(8)(9)  (o^(1..C))=W_φ(o^(0), q̂^(0:C)),  q̂^(m)=q̄_{ρm}, C=12;  E‖q̂^(m+1)−q̂^(m)‖ ≈ E‖Δq‖_ft → ρ=2</div><p class="foot">物理：WM 以「达成的」q 而非命令目标为条件，出 12 帧 10fps；把 q 每 2 个控制步抽一个，使其帧间位移与 WM 微调数据一致（否则预测近乎静止）。</p>
@@ -105,8 +108,8 @@
 <div class="eq">Eq.(13)  I=1[A^{π_ref}&gt;ε_ℓ],  π̂ ∝ π_ref(a|o,l)·[π_ref(a|I,o,l)/π_ref(a|o,l)]^β</div><p class="foot">物理：AWR（π*0.6 的 advantage-conditioned 形式）：把「这一步是否比参考好」二值标签塞进语言条件；这里 ε_ℓ=0、β=1。</p>
 </section>
 
-<section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
+<section id="s4">
+  <h2>4. 核心代码（带物理意义注释）<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
 
 <p class="foot"><b>代码解读</b>：物理意义=让机器人在「用真机数据校准过的想象画面」里反复练全身操作；为什么=WBC 保证力学/关节一致，WM 补上部署外观与物体交互，进度奖励给稠密信用；出处=§III-A–F（Eq.4–13）；<b>依论文重建，非官方源码</b>；优势=不需要更多真机交互（只用 20 条/任务）；代价=每题一个任务 WM 与奖励模型，算力与数据标注重。</p>
 <h3>4.1 变量表</h3>
@@ -154,8 +157,13 @@ def wevo_round(pi, W, P, wbc, seeds, n_rounds=15):
 
 </section>
 
-<section>
-  <h2>5. 结果数字</h2>
+<section id="s5">
+  <h2>5. 实现规格（复现清单）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
+<h3>5.1 数据与训练（§III-A/B, §IV-A）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>任务与随机化</td><td>3 个 Unitree G1 真机任务：PNP（走到桌边、左手抓瓶、直立放进盒）；PTP（抓起后后退、转约 90°、走到地面篮子、下蹲放入）；Basket（走到侧台、下蹲双手抬篮、回到桌边放下）；物体位置在 0.20×0.20 m 内、yaw ±180°；基座在桌前方 1.5 m 为中心的 0.30×0.30 m 内、yaw ±30°；相机 roll/pitch ±15°</td></tr><tr><td>基础 VLA</td><td>GR00T N1.7 任务微调，视觉语言骨干冻结；每任务 200 条 LEGS 合成示教（8×L40S &lt;30 min 生成）；50,000 步微调（8×H100，3.5h）</td></tr><tr><td>真机数据</td><td>初始策略在真机自主跑直到每种任务凑满 20 条（10 成功 + 10 失败）；失败过多则丢弃多余失败（不用于训练）；同 20 条也供 Real RL 基线；每轨迹=自我中心 RGB + 关节状态 + VLA 动作同步</td></tr><tr><td>WM 起点</td><td>DreamDojo 2B_G1_post-train checkpoint</td></tr><tr><td>WM play data</td><td>400 条操作 episode（10h）+100 条行走 episode（1h）=500 条 /11h；操作：每 2 分钟 episode 采 5–8 个物体、随机桌面位姿、单臂活动、偏移 ±2/±3/±2 cm、最多 3 次抓放；行走：走到 0.50 m 后随机 90° 转，或 0.80 m 后顺/逆时针半圆，速度 0.2–0.3 m/s、侧向 0；SONIC 跟踪 yaw</td></tr><tr><td>WM 中训</td><td>从 2B_G1_post-train 起 15,000 步 / 10h（8×H100）→ φ_mid（所有任务共享）</td></tr><tr><td>WM 任务微调</td><td>每题 200 合成 + 同 20 真机轨迹 → 30,000 步 / 17h → φ_τ（每任务单独）</td></tr><tr><td>rollout 组件接口</td><td>VLA: o_t∈R^{Hi×Wi×3}, s_t∈R^15, ℓ → A_t∈R^{40×18}（20Hz，执行前 24）；a=(T_L,γ_L, T_R,γ_R, vx,vy,vψ,h)（7+7+4）；WBC: q∈R^43 以 50Hz 由 MuJoCo 闭环演化；WM: 10fps，单个 seed 帧 + 隔 ρ 抽的达成 q → C=12 帧；ρ=2 匹配位移</td></tr><tr><td>SARM 进度模型</td><td>每任务一个；8 层 12 头 Transformer，d_model=768，输入冻结 DINOv3 视觉特征；条件=任务指令 + 16 帧历史；最多 8 步 rewind 惩罚（倒放进度应下降）；按 WM 的 10fps 训练；分段线性里程碑监督（合成边界来自执行的 primitive；失败真机 rollout 遵循 SARM2，进度升到已达阶段，标注失败时降 0）</td></tr><tr><td>奖励 / 终止</td><td>p̃=EMA(p, α=.7)；r_t=p̃_t−p̃_{t−1}；p̃≥0.9 连续 5 次推理→成功终止并丢弃之后帧（避免「完成后发呆」）；rollout 最长 1.5× 真机回合</td></tr></table><h3>5.2 算法与预算</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>三种策略改进</td><td>DICE-RL（残差 actor + 20 成员 critic 集成；y=r^D+γ min_j Q_j⁻+w R^mc，w=.5，r^D=max(0,Δp̃)；K=8 个噪声条件 chunk/actor 更新；γ=.995；batch 128；两个 lr 1e-4）；ReinFlow（全量微调 flow action head，VLM 骨干冻结；clipped PPO + BC 锚（动作与时间差分）；β_BC 权重）；AWR（π*0.6 的 advantage-conditioned 形式，I=1[A>ε_ℓ]，ε_ℓ=0，β=1）</td></tr><tr><td>RL 循环</td><td>15 轮；每轮 32 条当前策略的想象 episode（从真实 seed 帧出发，单条最长 60 s）；每轮之后 10^3 更新；策略/critic/target/optimizer 状态跨轮保留；每任务共 480 条 episode、1.5×10^4 更新</td></tr><tr><td>算力</td><td>8×H100，8 个并行 worker 各持独立 WM + WBC + MuJoCo；一个 run 约 12h：75% 视频生成、20% RL 更新、其余进度标注与特征缓存（不含 WM 微调 17h/任务与中训 10h）</td></tr><tr><td>评估</td><td>每策略-任务 20 次真机试次；报告「每个方法/任务一个训练 run 的最终 checkpoint」，不做 checkpoint 选择；中间策略每 2 轮上真机、每轮进 LEGS 仿真与 WM 评估</td></tr><tr><td>baselines / 消融</td><td>BC、Real RL（同 20 条真机数据）、Sim RL（LEGS 中 DICE-RL）、VLAW（BC 成功 WM rollout）、WMPO（稀疏 GRPO / Flow-GRPO 实现）、AWR、ReinFlow、DICE-RL；消融 Sparse（只有终端成功）、Offline（固定 480 条）、Without play data</td></tr></table><p class="foot"><b>缺失项</b>：WM 微调优化器/lr、SARM 训练超参、残差 actor 结构、ReinFlow 的 ε 与 β_BC、DICE-RL 的 residual 正则；每格 20 试次、单次运行。</p>
+</section>
+
+<section id="s6">
+  <h2>6. 结果数字<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>方法（真机 SR，20 次/任务）</th><th>PNP 放瓶入盒</th><th>PTP 转身放篮</th><th>Basket 双手搬篮</th><th>均值</th></tr>
@@ -175,8 +183,8 @@ def wevo_round(pi, W, P, wbc, seeds, n_rounds=15):
 
 </section>
 
-<section>
-  <h2>6. 坑与边界</h2>
+<section id="s7">
+  <h2>7. 坑与边界<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
 
 <ul>
 <li><b>只针对 Unitree G1</b>、每任务单独训练 WM 与 SARM；没有跨本体零样本。</li>
@@ -190,8 +198,8 @@ def wevo_round(pi, W, P, wbc, seeds, n_rounds=15):
 
 </section>
 
-<section>
-  <h2>7. 证据级别与入口</h2>
+<section id="s8">
+  <h2>8. 证据级别与入口<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
 
 <div class="warn">L2：arXiv:2611.25251v1（§III Eq.4–13、§IV 表 I–II、图 5）。未找到公开代码；代码块为依论文重建。</div>
 <p class="foot">相关：<a href="rehearsal.html">Rehearsal</a> ｜ <a href="scale-wm-rl.html">Scaling RL in World Models</a> ｜ <a href="reward-r1.html">Robotic Reward-R1</a> ｜ <a href="giga-brain.html">GigaBrain RAMP</a> ｜ <a href="index.html">Wiki 索引</a></p>

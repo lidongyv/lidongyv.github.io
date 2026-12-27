@@ -41,8 +41,11 @@
   <a href="native-rua.html">Native-RUA</a>
 </nav>
 
-<section>
-  <h2>1. 定位与论文信息</h2>
+<div class="tldr"><strong>30 秒速览</strong> · Wan2.2-TI2V-5B 扩成 5,000h 多本体、多视角+状态的 <b>Saros</b>；从关键决策帧出发的<b>短分支</b>想象，由 rubric 判官给整条分支打一个分 R_σ；critic 只当起点 baseline，A_σ=R_σ−V_ψ(x_{σ,0})；branch 内所有 chunk 共享 A 做 Flow-GRPO 式 clipped PPO。</div>
+<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 流程图</a><a href="#s3">3. 关键公式与物理意义</a><a href="#s4">4. 核心代码（带物理意义注释）</a><a href="#s5">5. 实现规格（复现清单）</a><a href="#s6">6. 结果数字</a><a href="#s7">7. 坑与边界</a><a href="#s8">8. 证据级别与入口</a></nav>
+
+<section id="s1">
+  <h2>1. 定位与论文信息<a class="hlink" href="#s1" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>项</th><th>值</th></tr>
@@ -62,13 +65,13 @@
                 
 </section>
 
-<section>
-  <h2>2. 流程图</h2>
+<section id="s2">
+  <h2>2. 流程图<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
 <div class="svgbox"><img src="rehearsal-flow.svg" alt="Rehearsal / Saros / RIMPO 流程图" style="max-width:100%"></div>
 </section>
 
-<section>
-  <h2>3. 关键公式与物理意义</h2>
+<section id="s3">
+  <h2>3. 关键公式与物理意义<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
 <div class="eq">Eq.(1)  {(m_i, s_i)}_{i=1}^{K_q} = f_φ(q, R_q, O_σ)</div><p class="foot">物理：VLM 判官看任务指令 q、固定 rubric R_q 和片段多视角观测 O_σ；m_i=准则是否适用，s_i=按 scoring anchor 打的满足度分。</p>
 <div class="eq">Eq.(2)  r_φ(σ, q) = Σ_i w_i m_i s_i / Σ_i w_i m_i</div><p class="foot">物理：只对「适用」的准则做加权平均；不适用的准则被剔除而不是算失败（比如没进行到抓取就不评「抓取稳定性」）。</p>
 <div class="eq">Eq.(3)  A_σ = R_σ − V_ψ(x_{σ,0})</div><p class="foot">物理：R_σ=r_φ(σ,q) 是整条短分支的 return；V_ψ 只看分支起始上下文 x_{σ,0} 预测分数，作为 baseline；分支内所有 chunk 共享 A_σ。</p>
@@ -76,8 +79,8 @@
 <div class="eq">设计对比：不做 value bootstrap（短分支末端没有 V），而用 critic 只当起始 baseline</div><p class="foot">物理：因为分支短、reward 是片段级的稠密质量分；把不确定性限制在「短推演 + 片段评分」内。</p>
 </section>
 
-<section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
+<section id="s4">
+  <h2>4. 核心代码（带物理意义注释）<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
 
 <p class="foot"><b>代码解读</b>：物理意义=在想象里「重放」关键决策点的另一种走法，看 rubric 分数告诉你哪条分支更好；为什么=长时想象误差大、稀疏成功没信号；短分支 + 片段评分把「误差累积」和「奖励稀疏」两个问题拆开；出处=§4 Eq.1–2、§5 Eq.3–4；<b>依论文重建，非官方源码</b>；优势=不依赖任务成功即可学、可复用离线经验；代价=rubric 需要生成+审核、critic 是纯起点 baseline、世界模型保真度决定上限。</p>
 <h3>4.1 变量表</h3>
@@ -119,8 +122,13 @@ def rimpo_step(pi, W, f_phi, V_psi, offline):
 
 </section>
 
-<section>
-  <h2>5. 结果数字</h2>
+<section id="s5">
+  <h2>5. 实现规格（复现清单）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
+<h3>5.1 Rehearsal 框架（§2）</h3><table><tr><th>模块 / 机制</th><th>实现</th></tr><tr><td>可组合模块</td><td>policy、world model、reward model、learning algorithm、embodiment module（观测/状态/动作约定 + 数据组织）分别封装；用统一的 trajectory 表示交换数据；按配置组装</td></tr><tr><td>workflow</td><td>参考 slime：把训练与 rollout 过程写成显式控制逻辑（可重排/扩展/替换）；rollout 内规定 policy↔WM↔reward 的交互顺序、何时打分、滚多长、何时终止、起始观测如何选</td></tr><tr><td>推理引擎</td><td>world model 与 reward model 都用 SGLang 服务；并发推进多条轨迹，把各阶段（策略推断、WM、reward）的 pending 请求动态 batch</td></tr><tr><td>数据搬运</td><td>生成的视频帧留在生成节点本地供后续 policy reward 使用；只把 policy 优化需要的输入直接送到训练 worker；同步更新后的 policy 权重</td></tr><tr><td>性能</td><td>4→256 GPU 扩展效率 94.2%；比 RLinf 端到端快 2.30×（rollout generation 与 reward assignment 节省最大）</td></tr></table><h3>5.2 Saros 世界模型（§3）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>基座</td><td>Wan2.2-TI2V-5B 视频扩散模型；流匹配；两阶段：多本continual pretraining → 下游每个体/相机配置微调；变分辨率、变条件长度、变预测视界、变视角数训练</td></tr><tr><td>动作表示</td><td>双臂 + 可选基座/躯干：每臂 chunk 级相对 EEF 平移+旋转（相对 chunk 开始时 EEF 位姿）+ 夹爪目标状态；基座/躯干用速度指令；动作是<b>指令</b>而非从观测反推的位移（让 WM 学命令-效果差）</td></tr><tr><td>embodiment 条件</td><td>归一化动作投到 DiT 隐藏空间；embodiment-aware 映射 + 学习到的 embodiment embedding；文本条件还描述该机器人的动作/状态约定</td></tr><tr><td>动作注入 ① 全局</td><td>复用预训练 cross-attention：每个视频/状态 token attend 到整个 clip 的动作序列</td></tr><tr><td>动作注入 ② 局部</td><td>按每个 latent 时间步覆盖的帧执行的动作，调制该时间步的 diffusion conditioning（显式时间对应）；两路都带零初始化门（初始不扰动预训练先验）</td></tr><tr><td>多视角</td><td>每个相机流用共享 Wan2.2 VAE 单独编码，赋同一 3D RoPE（各自像独立视频）；concat 所有视角的 latent 后联合自注意力；机器人状态作为额外 token 沿时间线对齐并入序列</td></tr><tr><td>视角文本 | RoPE</td><td>每个视角配自己的 prompt（任务指令 + 相机安装位置/视角描述）；文本 cross-attention 限制为各自 prompt；动作序列所有同步视角共享</td></tr><tr><td>可变分辨率/视界</td><td>每样本内所有视角同分辨率、时间同步、共享动作；每次调用直接联合预测变长未来序列（非递归滚动）</td></tr><tr><td>数据（CPT）</td><td>5,000h：RoboMIND、RoboTwin、Galaxea Open-World、DROID、RoboChallenge、RoboDojo + 自采 ALOHA / BAJIE / Unitree G1-D；外部/头置/腕置视角；筛选同时含细粒度操作与即时结果的片段；丢弃时间戳错位、视图不同步、运动模糊、无法从历史+动作推断变化的原因的片段</td></tr><tr><td>训练超参</td><td><b>论文未给</b>（优化器、lr、batch、步数、解析度、horizon、p、token 预算）；§3.3 仅说明两阶段 + 变分辨率/视界/视角 + sequence packing</td></tr></table><h3>5.3 Rubric 奖励与 RIMPO 配方</h3><table><tr><th>环节</th><th>实现</th></tr><tr><td>rubric 生成</td><td>rubric-generation agent 看成功/失败轨迹，找出 sub-skill、必须操作、可观察的进展/失败/质量指标；写 task criteria + quality criteria（每条有适用条件与评分锚点）；quality criterion 关联到对应 task criterion；validation agent + 人审；离线生成、每任务固定一份、跨 rollout 上下文与分支共用</td></tr><tr><td>判官输入输出</td><td>VLM f_φ(q, R_q, O_σ) → 每准则 (m_i, s_i)；m_i 由上下文条件决定是否适用；r_φ=Σ w_i m_i s_i / Σ w_i m_i；w_i 每任务固定（权重数值未给）</td></tr><tr><td>rollout 起点</td><td>先用 agent 筛选 + 人审从离线轨迹选「以决策为中心」的固定关键帧；训练中从这些状态出发；不是每步都从离线状态均匀采</td></tr><tr><td>短分支</td><td>策略出 chunk → Saros 预测下一多视角观测+状态 → 作为下一步输入；到短视界就截断（具体 chunk 数未给）</td></tr><tr><td>reward / baseline</td><td>整条分支作为一个片段给 R_σ；critic V_ψ 学「从 x_{σ,0} 预测 R_σ」；A_σ=R_σ−V_ψ(x_{σ,0})；标准化的 Â_σ 在分支内所有 chunk 共享；不做末端 bootstrap</td></tr><tr><td>PPO</td><td>min(ρ_{σ,j}Â_σ, clip(ρ_{σ,j},1±ε)Â_σ)；ρ 按 Flow-GRPO 的方式在 flow 步上算；ε 未给</td></tr><tr><td>评测规模</td><td>仿真：RoboCasa 2,500 条离线轨迹（50 任务×50 eps）；RoboDojo 4,200 条（8 长程 +12 泛化 +8 精度任务）；每任务每 seed 50 episode、3 seeds；泛化任务每 seed 25 标准 +25 随机化；世界模型评测 100 条 held-out（仿真）/每真机平台 50 条；EWMBench 21 eps / 7 任务</td></tr><tr><td>规模化数据</td><td>2,000h 专家+非专家轨迹、200 真机任务、3 本体；按 10%/25%/50%/75%/100% 嵌套子集；每任务 10 次评测；全量下 post-training 相对 SL 平均成功率差距 25.1pp</td></tr></table><p class="foot"><b>缺失项</b>：优化器/lr/batch/步数、短分支长度、PPO ε、critic 结构与学习率、rubric 权重与准则条数、关键帧数量。</p>
+</section>
+
+<section id="s6">
+  <h2>6. 结果数字<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>项</th><th>数字（原文）</th></tr>
@@ -135,8 +143,8 @@ def rimpo_step(pi, W, f_phi, V_psi, offline):
 
 </section>
 
-<section>
-  <h2>6. 坑与边界</h2>
+<section id="s7">
+  <h2>7. 坑与边界<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
 
 <ul>
 <li><b>无公开代码</b>；Rehearsal 是框架名（与 slime 思路一致），Saros 是 WM，RIMPO 是算法——三个词别混。</li>
@@ -149,8 +157,8 @@ def rimpo_step(pi, W, f_phi, V_psi, offline):
 
 </section>
 
-<section>
-  <h2>7. 证据级别与入口</h2>
+<section id="s8">
+  <h2>8. 证据级别与入口<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
 
 <div class="warn">L2：arXiv:2612.34257v1 正文 §2–§6（Eq.1–4、表 1–5、图 7）。未找到公开代码；代码为依论文重建。</div>
 <p class="foot">相关：<a href="scale-wm-rl.html">Scaling RL in World Models（同样做想象 RL 的规模化）</a> ｜ <a href="wevo.html">WEVO（视频 WM + 人形 VLA）</a> ｜ <a href="reward-r1.html">Robotic Reward-R1（把判官换成 GRPO 训练的奖励模型）</a> ｜ <a href="index.html">Wiki 索引</a></p>
