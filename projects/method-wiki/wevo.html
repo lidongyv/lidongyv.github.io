@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WEVO 精读：人形全身 VLA 在「行动条件视频世界模型」里做 RL</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<header class="hero">
+  <h1>WEVO 精读：人形全身 VLA 在「行动条件视频世界模型」里做 RL</h1>
+  <p class="sub">GR00T N1.7 + SONIC–MuJoCo 全身控制 + DreamDojo 视频 WM · SARM 进度奖励的 EMA 增量 · DICE-RL / ReinFlow / AWR 三选一</p>
+  <p class="meta">L2（论文正文；未找到公开代码） · <a href="https://arxiv.org/abs/2611.25251">arXiv:2611.25251</a> · 2026-11-18 · Qianzhong Chen, Muyuan Lin, Yuyin Sun, Mac Schwager, Cheng-Hao Kuo, Roberto Martín-Martín · 项目页 qianzhong-chen.github.io/wevo.github.io · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+</header>
+<nav class="top">
+  <a href="index.html">索引</a>
+  <a href="sonic.html">SONIC</a>
+  <a href="groot.html">GR00T</a>
+  <a href="helix.html">Helix</a>
+  <a href="pi0.html">π0 / π0.5</a>
+  <a href="astra.html">ASTRA</a>
+  <a href="fast-wam.html">Fast-WAM</a>
+  <a href="giga-brain.html">GigaBrain RAMP</a>
+  <a href="vampo.html">VAMPO</a>
+  <a href="eva.html">EVA</a>
+  <a href="creflow.html">CreFlow</a>
+  <a href="worldvln.html">WorldVLN</a>
+  <a href="fact.html">FACT</a>
+  <a href="dreamavoid.html">DreamAvoid</a>
+  <a href="tau0-wm.html">τ0-WM</a>
+  <a href="data-loops.html">闭环数据</a>
+  <a href="rl-token.html">RL Token</a>
+  <a href="gigabrain-r0.html">GigaBrain-R0</a>
+  <a href="pivot.html">PIVOT/TRFO</a>
+  <a href="dapc.html">DAPC</a>
+  <a href="rehearsal.html">Rehearsal</a>
+  <a href="scale-wm-rl.html">Scaling WM-RL</a>
+  <a href="reward-r1.html">Reward-R1</a>
+  <a href="wevo.html">WEVO</a>
+  <a href="native-rua.html">Native-RUA</a>
+</nav>
+
+<section>
+  <h2>1. 定位与论文信息</h2>
+
+<table>
+<tr><th>项</th><th>值</th></tr>
+<tr><td>问题</td><td>人形机器人的全身 VLA（边走边操作）怎么 RL 后训练？真机 RL 不安全、贵；纯仿真 RL 会利用 sim-to-real 的视觉/动力学残差。能不能用「与部署对齐的视频世界模型」当 RL 环境？</td></tr>
+<tr><td>核心主张</td><td>teleoperation-free：LEGS 仿真给初始化与广覆盖；用每题 20 条真机轨迹（10 成 10 败）微调 DreamDojo 视频 WM；再把 VLA、SONIC–MuJoCo WBC、WM 组成闭环；SARM 给稠密进度奖励；DICE-RL 等算法在想象里改进策略。</td></tr>
+<tr><td>作者 / 日期</td><td>Qianzhong Chen, Muyuan Lin, Yuyin Sun, Mac Schwager, Cheng-Hao Kuo, Roberto Martín-Martín · arXiv:2611.25251v1 · 2026-11-18</td></tr>
+<tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2611.25251">arXiv:2611.25251</a> · <a href="https://qianzhong-chen.github.io/wevo.github.io/">项目页</a>（无 github 链接）· 未找到公开代码</td></tr>
+<tr><td>证据级别</td><td>L2：正文 §III（Eq.4–13）、§IV 表 I–II、图 5</td></tr>
+</table>
+<h3>Marr 三层</h3>
+<table>
+<tr><th>层级</th><th>内容</th></tr>
+<tr><td>L1 计算理论</td><td>对 Unitree G1 上的全身移动操作做无遥操作后训练。天然约束：人形探索不安全、真实交互贵；纯仿真的视觉/物理 gap 让 RL 学到「骗仿真」的策略；任务是走走停停再用手，视角变化大；成功信号极稀疏。</td></tr>
+<tr><td>L2 表征与算法</td><td>把「环境」拆成两半：机器人状态演化交给物理可信的 SONIC–MuJoCo WBC，视觉/物体交互交给部署对齐的视频 WM（条件于达成的关节状态）；奖励用 SARM 预测的进度 p̃ 的 EMA 增量（稠密）；策略改进用 DICE-RL 残差 actor + 集成 critic，或 ReinFlow / AWR。</td></tr>
+<tr><td>L3 实现</td><td>GR00T N1.7（冻结视觉语言骨干）输出 H=40、18 维任务空间目标、20Hz 执行 24 步；SONIC WBC 50Hz 驱动 43 维 q；DreamDojo 2B_G1_post-train + 11h play data 中训 + 每题 30k 步微调；WM 10fps、ρ=2 对齐位移；SARM 8 层 12 头 Transformer over DINOv3；8×H100 约 12h/任务。</td></tr>
+</table>
+                
+</section>
+
+<section>
+  <h2>2. 流程图</h2>
+<div class="svgbox"><img src="wevo-flow.svg" alt="WEVO 全身 VLA 视频世界模型 RL 流程图" style="max-width:100%"></div>
+</section>
+
+<section>
+  <h2>3. 关键公式与物理意义</h2>
+<div class="eq">Eq.(4)(5)  A_t ~ π_θ(· | o_t, s_t, l) ∈ R^{H×18}, H=40;  a=(T_L,γ_L, T_R,γ_R, v_x,v_y,v_ψ,h)</div><p class="foot">物理：一个 chunk 40 步全身目标，20Hz 执行、每次只执行前 24 个目标再查策略；每步=两只手 SE(3) 位姿+夹爪开度+平面基座速度+身高目标。</p>
+<div class="eq">Eq.(6)(7)  s=(T_L,γ_L,T_R,γ_R,h) ∈ R^15;  q_{k+1}=f(q_k, π_wbc(q_k,a)), q∈R^43, Δt=1/50 s</div><p class="foot">物理：VLA 的本体输入是命令空间的 15 维（不给关节角）；WBC 在 50Hz 内环把任务空间目标变成 43 维关节运动，MuJoCo 前进一步。</p>
+<div class="eq">Eq.(8)(9)  (o^(1..C))=W_φ(o^(0), q̂^(0:C)),  q̂^(m)=q̄_{ρm}, C=12;  E‖q̂^(m+1)−q̂^(m)‖ ≈ E‖Δq‖_ft → ρ=2</div><p class="foot">物理：WM 以「达成的」q 而非命令目标为条件，出 12 帧 10fps；把 q 每 2 个控制步抽一个，使其帧间位移与 WM 微调数据一致（否则预测近乎静止）。</p>
+<div class="eq">Eq.(10)  r_t = p̃_t − p̃_{t−1},  p̃_t=α p̃_{t−1}+(1−α)p_t,  α=0.7</div><p class="foot">物理：奖励=平滑后的进度增量：进度涨一步=正奖励，退步/停滞=零或负；WM 的生成质量由 SARM 在 10fps 下评估。</p>
+<div class="eq">Eq.(11)  y_t = r_t^D + γ·min_j Q_j⁻ + w·R_t^mc,  w=0.5;  r_t^D=max(0, p̃_t−p̃_{t−1})</div><p class="foot">物理：DICE-RL 的 TD 目标：稠密增量奖励（裁成正部）+ 20 个 target critic 的最小值 + 0.5 倍的 Monte Carlo 稀疏成功回报，降低进度噪声敏感度。</p>
+<div class="eq">Eq.(12)  L_RF = −E[min(ρÂ, clip(ρ,1±ε)Â)] + β_BC E[‖a_θ−ā‖² + ‖δa_θ−δā‖²]</div><p class="foot">物理：ReinFlow 直接微调 flow action head（骨干冻结）+ 锚到冻结基座动作与动作差分的 BC 正则。</p>
+<div class="eq">Eq.(13)  I=1[A^{π_ref}&gt;ε_ℓ],  π̂ ∝ π_ref(a|o,l)·[π_ref(a|I,o,l)/π_ref(a|o,l)]^β</div><p class="foot">物理：AWR（π*0.6 的 advantage-conditioned 形式）：把「这一步是否比参考好」二值标签塞进语言条件；这里 ε_ℓ=0、β=1。</p>
+</section>
+
+<section>
+  <h2>4. 核心代码（带物理意义注释）</h2>
+
+<p class="foot"><b>代码解读</b>：物理意义=让机器人在「用真机数据校准过的想象画面」里反复练全身操作；为什么=WBC 保证力学/关节一致，WM 补上部署外观与物体交互，进度奖励给稠密信用；出处=§III-A–F（Eq.4–13）；<b>依论文重建，非官方源码</b>；优势=不需要更多真机交互（只用 20 条/任务）；代价=每题一个任务 WM 与奖励模型，算力与数据标注重。</p>
+<h3>4.1 变量表</h3>
+<table>
+<tr><th>变量</th><th>形状/取值</th><th>物理意义</th></tr>
+<tr><td>o_t</td><td>H_i×W_i×3</td><td>自我中心 RGB</td></tr>
+<tr><td>s_t</td><td>15</td><td>命令空间本体：双手位姿(7×2)+夹爪(2)+身高(1)</td></tr>
+<tr><td>A_t</td><td>[40,18]</td><td>全身动作块（20Hz，执行前 24 个）</td></tr>
+<tr><td>q_k</td><td>43</td><td>SONIC–MuJoCo 关节状态（50Hz）</td></tr>
+<tr><td>q̂^(m)</td><td>12 个抽样子状态</td><td>喂给 WM 的达成关节（q̄ 隔 ρ=2 抽一个）</td></tr>
+<tr><td>p_t, p̃_t</td><td>标量 ∈[0,1]</td><td>SARM 原始 / EMA 平滑进度</td></tr>
+<tr><td>r_t</td><td>标量</td><td>进度增量奖励</td></tr>
+<tr><td>Q_j⁻</td><td>j=1..20</td><td>target critic 集成成员</td></tr>
+<tr><td>R_t^mc</td><td>标量</td><td>从 t 起、只在成功终步为 1 的折扣 Monte Carlo 回报</td></tr>
+<tr><td>γ, w, α</td><td>0.995 / 0.5 / 0.7</td><td>折扣 / MC 权重 / 进度 EMA 系数</td></tr>
+</table>
+<h3>4.2 一轮 WM-RL（重建）</h3>
+<pre><code># 输入：VLA π、WM W、SARM 进度模型 P、WBC、真机种子帧；输出：更好的 VLA
+def wevo_round(pi, W, P, wbc, seeds, n_rounds=15):
+    for r in range(n_rounds):
+        # ① 32 条当前策略的想象 episode；起点是真实种子帧（保持部署外观）
+        for ep in range(32):
+            o = sample(seeds); traj = []
+            for t in range(T_steps):                       # 最长 1.5× 真机回合
+                a = pi.sample(o, s, lang)                   # [40,18]；20Hz
+                # ② 物理步：WBC 在 MuJoCo 里以 50Hz 把任务目标变成 q
+                q_seq = wbc.rollout(a[:24], dt=1/50)
+                # ③ WM 以达成的 q 为条件，10fps 生成 12 帧；每 ρ=2 控制步采一个 q
+                o_frames = W.generate(o, q_seq[::2])       # Eq.8–9
+                # ④ SARM 预测进度（16 帧历史、倒放惩罚），EMA α=.7
+                p_new = P(o_frames[-16:])
+                p_s = 0.7 * p_s + 0.3 * p_new; r = p_s - p_prev; p_prev = p_s
+                traj.extend((o, a, r, o_frames[-1], p_s))
+                o = o_frames[-1]
+                if p_s &gt;= 0.9 and 连续5次(): break           # 成功终止，丢弃之后帧
+        # ⑤ DICE-RL：残差 actor + 20 个 critic 的 ensemble，目标加 0.5 MC 成功回报
+        for batch in replay_sampler(traj):
+            y = clip_nonneg(Δp) + gamma * min_j Q_j_target(s&#x27;, a&#x27;) + 0.5 * R_mc(batch)
+            update_critics(mse(Q_j(s, a), y))
+            update_actor(-Q_ens(s, a_frozen + Δa) + regularize(Δa), K=8 个噪声条件 chunk)
+        # 每轮后都到真机评 checkpoint（不选最佳模型，报告最终）
+    return pi
+</code></pre>
+<p class="foot">论文 Table II 的写法：每个策略-任务对在 20 次真机试次上评「一个训练运行」的最终 checkpoint；AWR、ReinFlow、DICE-RL 都用同一 WM rollout + 奖励接口，只是 reward 变换不同（§III-E）。<b>环境与训练算法</b>：13 条式子里 Eq.11–13 分别对应 DICE-RL / ReinFlow / AWR。</p>
+
+</section>
+
+<section>
+  <h2>5. 结果数字</h2>
+
+<table>
+<tr><th>方法（真机 SR，20 次/任务）</th><th>PNP 放瓶入盒</th><th>PTP 转身放篮</th><th>Basket 双手搬篮</th><th>均值</th></tr>
+<tr><td>BC（只用合成示教）</td><td>40%</td><td>20%</td><td>10%</td><td>23.3%</td></tr>
+<tr><td>Real RL（同样的 20 条真机数据）</td><td>60%</td><td>45%</td><td>40%</td><td>48.3%</td></tr>
+<tr><td>Sim RL（LEGS 里 DICE-RL）</td><td>30%</td><td>0%</td><td>0%</td><td>10.0%</td></tr>
+<tr><td>VLAW（BC 成功 WM rollout）</td><td>45%</td><td>20%</td><td>35%</td><td>33.3%</td></tr>
+<tr><td>WMPO（稀疏 GRPO）</td><td>55%</td><td>30%</td><td>35%</td><td>40.0%</td></tr>
+<tr><td>AWR</td><td>75%</td><td>70%</td><td>70%</td><td>71.7%</td></tr>
+<tr><td>ReinFlow</td><td>60%</td><td>50%</td><td>45%</td><td>51.7%</td></tr>
+<tr><td><b>DICE-RL（残差 + 集成）</b></td><td><b>85%</b></td><td><b>75%</b></td><td><b>65%</b></td><td><b>75.0%</b></td></tr>
+<tr><td>消融：稀疏奖励（档 DICE-RL）</td><td>65%</td><td>40%</td><td>30%</td><td>45.0%</td></tr>
+<tr><td>消融：离线固定 buffer</td><td>70%</td><td>55%</td><td>50%</td><td>58.3%</td></tr>
+<tr><td>消融：去掉 play data 中训</td><td>70%</td><td>65%</td><td>55%</td><td>63.3%</td></tr>
+</table>
+<p class="foot">play data 让 WM 保真度全面变好：三任务平均 PSNR +0.93 dB、交互区 iPSNR +1.17 dB（表 I）。</p>
+
+</section>
+
+<section>
+  <h2>6. 坑与边界</h2>
+
+<ul>
+<li><b>只针对 Unitree G1</b>、每任务单独训练 WM 与 SARM；没有跨本体零样本。</li>
+<li><b>视频生成占 75% 时间</b>（8×H100 约 12h/任务：75% video、20% RL 更新、其余进度标注与特征缓存）——没算 WM 微调（17h/任务）。</li>
+<li><b>奖励噪声</b>：progress 用 EMA α=0.7，且只对成功连 5 次后截断；成功阈值 0.9 是作者设定。</li>
+<li><b>单次运行</b>、每格 20 次真机试次；无多种子方差。评估不选最佳 checkpoint。</li>
+<li>DICE-RL 用 20 个 critic 集成 + 0.5 MC 回报；实现是「在冻结 VLA 上训残差 actor」而不是全量微调 VLA。</li>
+<li>Sim RL 掉点（10% vs BC 23.3%）说明「仿真 RL 会钻 sim-to-real 空子」，这是论文的核心动机，但也意味着结论受任务/仿真器影响。</li>
+<li>无公开代码链接。</li>
+</ul>
+
+</section>
+
+<section>
+  <h2>7. 证据级别与入口</h2>
+
+<div class="warn">L2：arXiv:2611.25251v1（§III Eq.4–13、§IV 表 I–II、图 5）。未找到公开代码；代码块为依论文重建。</div>
+<p class="foot">相关：<a href="rehearsal.html">Rehearsal</a> ｜ <a href="scale-wm-rl.html">Scaling RL in World Models</a> ｜ <a href="reward-r1.html">Robotic Reward-R1</a> ｜ <a href="giga-brain.html">GigaBrain RAMP</a> ｜ <a href="index.html">Wiki 索引</a></p>
+
+</section>
+
+</div>
+</body>
+</html>

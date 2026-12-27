@@ -1,8 +1,8 @@
 ---
 title: "从 SFT 到闭环：VLA 与 WAM 的 RL 后训练怎么做（实现版）"
 title_en: "From SFT to Closed Loop: RL Post-training for VLA and WAM (Implementation Notes)"
-summary: "按「输入输出物理意义 → 变量表 → 逐步骤注释 → 公式及物理意义」重写 RL 后训练：GigaBrain RAMP、VAMPO、EVA、CreFlow、WorldVLN，以及六类闭环实现的官方代码级拆解（FACT / DreamAvoid / τ0-WM 为仓库源码）。"
-summary_en: "RL post-training rewritten with physically-grounded inputs/outputs, variable tables, step-by-step comments, and formula semantics. Covers GigaBrain RAMP, VAMPO, EVA, CreFlow, WorldVLN and six closed-loop implementations."
+summary: "按「输入输出物理意义 → 变量表 → 逐步骤注释 → 公式及物理意义」重写 RL 后训练：GigaBrain RAMP、VAMPO、EVA、CreFlow、WorldVLN，以及六类闭环实现的官方代码级拆解（FACT / DreamAvoid / τ0-WM 为仓库源码）。2026-12-27 更新 §8：最新 RL 训练在 VLA / Robotics（RL Token / GigaBrain-R0 / PIVOT / DAPC / Rehearsal / Scaling WM-RL / Reward-R1 / WEVO / Native-RUA，9 篇新 wiki）。"
+summary_en: "RL post-training rewritten with physically-grounded inputs/outputs, variable tables, step-by-step comments, and formula semantics. Covers GigaBrain RAMP, VAMPO, EVA, CreFlow, WorldVLN and six closed-loop implementations. Updated 2026-12-27 (section 8): latest RL training for VLA / robotics — RL Token, GigaBrain-R0, PIVOT/TRFO, DAPC, Rehearsal, Scaling WM-RL, Reward-R1, WEVO, Native-RUA (9 new wiki pages)."
 tags: ["RL", "后训练", "闭环训练", "VLA", "WAM", "代码"]
 tags_en: ["RL", "Post-training", "Closed-loop", "VLA", "WAM", "Code"]
 ---
@@ -11,12 +11,15 @@ tags_en: ["RL", "Post-training", "Closed-loop", "VLA", "WAM", "Code"]
 
 ---
 
+> **2026-12-27 更新**：新增 §8「最新 RL 训练在 VLA / Robotics」，并新增 9 篇 2026-12 的 wiki 精读：[RL Token 家族](/blog/method-wiki/rl-token.html)、[GigaBrain-R0](/blog/method-wiki/gigabrain-r0.html)、[PIVOT / TRFO](/blog/method-wiki/pivot.html)、[DAPC](/blog/method-wiki/dapc.html)、[Rehearsal](/blog/method-wiki/rehearsal.html)、[Scaling WM-RL](/blog/method-wiki/scale-wm-rl.html)、[Robotic Reward-R1](/blog/method-wiki/reward-r1.html)、[WEVO](/blog/method-wiki/wevo.html)、[Native-RUA](/blog/method-wiki/native-rua.html)。
+
 ## 0. TL;DR
 
 - VLA/WAM 的 SFT 有四个硬伤：**分布漂移**、**长程复合误差**、**执行性 gap**、**指令接地差**。RL 后训练针对它们，而不是「再多采点数据」。
 - 奖励几乎不直接来自真机执行，而是五种代理：**世界模型价值 / IDM 动作平滑 / LTL 逻辑验证 / 专家潜距离 / 稀疏 episode 成功**。
 - 算法两大族：**GRPO**（组归一化优势，无 critic）与 **KL-RL 闭式解 → 加权 NLL**（advantage-conditioned）。
 - 闭环训练六类，其中三类有官方代码：FACT、DreamAvoid、τ0-WM。
+- **2026-12 更新**：在线 RL 转向「冻结 VLA + 小 actor-critic」（GigaBrain-R0 5 任务均值 98.0% vs RL Token 90.0%）；flow VLA 的 RL 开始处理去噪步信用（DAPC）与无似然比的信任域（PIVOT/TRFO）；world-model RL 规模化（Rehearsal 62.3→87.4%；Scaling WM-RL 41.58→70.70%）；奖励模型可跨套件迁移（Robotic Reward-R1）；agentic 路线把动作写成可执行代码（Native-RUA）。详见 §8。
 
 ---
 
@@ -586,7 +589,117 @@ loss = -torch.min(ratio*adv, torch.clamp(ratio, 1-c, 1+c)*adv).mean()
 
 ---
 
-## 8. 参考
+## 8. 2026-12 更新：最新 RL 训练在 VLA / Robotics
+
+> **时间范围**：2026-11-18 → 2026-12-23（截至 2026-12-27 的 arXiv）。用 arXiv API 按 `abs:"vision-language-action" AND abs:"reinforcement learning"` 取了 60 篇，再合并关键词检索；精读 9 篇、各写了一个方法 wiki 页（下表有链接）。所有数字都是论文自报，评估协议各不相同，**不要跨论文直接比较**。
+
+### 8.1 先看结论
+
+1. **在线 RL 的默认形态变成了「冻结 VLA + 小 actor/critic」**。代表是 [GigaBrain-R0](/blog/method-wiki/gigabrain-r0.html)（冻结 VLA 与进度分支，只训练轻量 actor 残差 + twin critics；HIL/AIL；5 任务均值 **98.0%** vs [RL Token](/blog/method-wiki/rl-token.html) 90.0%）和 RL Token 家族的 [Sight-RLT](/blog/method-wiki/rl-token.html)、[ARISE](/blog/method-wiki/rl-token.html)。共同接口是 VLA 的紧凑 readout（`[rl]` token / 进度头池化特征）与「以 VLA 参考动作为锚」的 residual 策略。
+2. **flow-matching VLA 的 RL 目标开始正面回答两个问题：没有闭式似然比怎么办、一个 chunk 的优势怎么分给 K 个去噪步**。[PIVOT / TRFO](/blog/method-wiki/pivot.html) 用逐样本流匹配损失比 `ℓ_θ / ℓ_ref` 构造信任域（正优势加权模仿、负优势渐变拒斥）；[DAPC](/blog/method-wiki/dapc.html) 用 Static 线性 ramp 或去噪 critic 的 τ-Bellman 做信用分配。旁边还有 JKO-GRPO（Wasserstein 近端）、OVOGO（离线价值 + 生成重采样）、Flow-GRO（条件源 + 组相对源均值更新）。
+3. **world-model RL 进入「规模化」叙事**。[Rehearsal](/blog/method-wiki/rehearsal.html)（5,000h Saros 世界模型 + rubric 片段奖励 + 短分支 PPO；2,000h 经验 → 200 真机任务 **62.3→87.4%**）、[Scaling RL in World Models](/blog/method-wiki/scale-wm-rl.html)（1,024 任务 × 16,384 初始场景；228 个未见真机任务 **41.58→70.70%**；想象评估与真机 r=0.99）、[WEVO](/blog/method-wiki/wevo.html)（人形全身 VLA；**23.3→75.0%**，真机 RL 48.3%）。
+4. **奖励模型变成独立的一层，并要求跨任务套件可迁移**。[Robotic Reward-R1](/blog/method-wiki/reward-r1.html)：Qwen3-VL 8B 用 GRPO 学「先 CoT 再打 5 级进度分」；零样本成功检测 87.5 / 93.8 / 71.9%；**clip 构造（33 帧 @512px）是准确率最大因素**（8 帧 @256px 只能找回 9% 成功）。Rehearsal 用 rubric 打分、另有一批工作用 VLM judge 防 reward hacking。
+5. **「RL 教师 → on-policy 蒸馏」合流**：ReOPD（2612.26675）把教师指引与环境反馈动态混合、学生最终超过 4B 教师；MF-OPD（2612.41128）把 Flow VLA 的 OPD 拆成逐步蒸馏 + Offline Observation Buffer；GeoMerge-OPD（2611.30632）。
+6. **Agentic robot-use agent 用「可执行代码」当动作**：Native-RUA（Qwen3.5-9B，多轮在线 GRPO + guarded turn advantage + 巩固 SFT；RoboDojo 51.3%；有官方仓库）、RoboHarness-RL、Fast-RUA、PyRUA-Coder。它不优化 action chunk，而是优化子目标代码与执行回执。
+7. **补充线**：动作级偏好树 ADAPT（不靠 RL 梯度、用分支成功率的偏好做 DPO）；探索（PACE-GRPO 三轴扰动）、高维 chunk 残差 RL（RRL-AC）、持续容量（GrowMoE）、参数高效 RL（PE-RL <0.5% 参数、单层 RL）、demo 复用（DEPO）、OOD 真实环境 RL 等。
+
+### 8.2 精读 9 篇：方法 → 实现要点 → wiki
+
+| 工作（日期 / arXiv） | 怎么做（一句话） | 实现要点（读 wiki 看代码与变量表） |
+|---|---|---|
+| [RL Token（RLT）](/blog/method-wiki/rl-token.html)（04-24 / 2604.23073；12 月家族 Sight-RLT 2612.07033、ARISE 2612.05720） | 冻结 VLA；用 encoder-decoder 重建瓶颈学 `[rl]` token；小 actor-critic 在 C=10 动作块上局部修 VLA 动作 | `z_rl = g_φ([z_{1:M}, e_rl])`；`L_π = −Q + β‖a−ã‖²`；reference dropout 50%；UTD=5；四真机任务关键段速度最高 3× |
+| [GigaBrain-R0](/blog/method-wiki/gigabrain-r0.html)（12-16 / 2612.26856） | 冻结 VLA + 进度分支；进度特征 z_t 喂 actor/critic；冻结 gate 选残差块；HIL 或固定 GPT-6 Astra 的 AIL | 256-bin 进度软标签 + CE；门控 `A_exec=(1−c)A⁰+cÃ`；TD3 风格 twin critics + n 步 TD；训练期 RTC（Eq.6–8）；5 任务均值 98.0%（N=10） |
+| [PIVOT / TRFO](/blog/method-wiki/pivot.html)（12-08 / 2612.13002） | 示教 + 人纠正 + 自主 rollout 合成 D；分布式价值专家标优势；TRFO 用损失比做信任域 | 512-bin categorical value；`w=Â`（Â>0）或 `Â·max(0,1−ℓ_θ/(ηℓ_ref+ε))`（Â≤0）；η=1.1、α=0.2、H=40、γ=.998、UTD≈1@30Hz；4 个双臂任务单调提升 |
+| [DAPC](/blog/method-wiki/dapc.html)（12-18 / 2612.30083） | 把一个 chunk 的环境优势 A 分给 K 个去噪步 | Static：`w_τ=(τ+1)/K`；Learned：`αA+(1−α)(y_τ−V_τ)`，τ-Bellman + 锚 + 单调项；π0/LIBERO，K=4；Object 上 Learned 98.2–99.0% vs Static 77.8% |
+| [Rehearsal / Saros / RIMPO](/blog/method-wiki/rehearsal.html)（12-21 / 2612.34257） | 5,000h 多本体视频世界模型；rubric 给短想象分支打分；critic 只当起点 baseline，做 clipped PPO | Saros 基于 Wan2.2-TI2V-5B，相对 EEF+gripper+基座速度；rubric 适用掩码加权平均；分支内共享 A_σ；94.2% 扩展效率、比 RLinf 2.30×；RoboCasa 39.4→59.7 |
+| [Scaling RL in World Models](/blog/method-wiki/scale-wm-rl.html)（12-21 / 2612.35592 v2 12-23） | Omni 世界模型 + agent 自动造 1,024 任务/16,384 场景 + 自回归 VLA 的 PPO | 3 视角 composite canvas、ΔEEF token、DMD 25→4 步；GAE（γ=.994, λ=.95）；value=离散 return bins；token 级 PPO；228 未见真机任务 41.58→70.70% |
+| [Robotic Reward-R1](/blog/method-wiki/reward-r1.html)（12-11 / 2612.19314 v2 12-16） | Qwen3-VL 8B：SFT 预热 + GRPO（G=8）→ 输出 CoT 与 5 级进度分 | 奖励只看 answer 分是否等于标；clip：每 chunk 一帧→33 帧、512px、2fps 恰好全进；`r_T=(r̂−1)/4`；RoboArena MAE .992→.694；权重 pkulium/RoboReward-R1 |
+| [WEVO](/blog/method-wiki/wevo.html)（11-18 / 2611.25251） | 人形全身 VLA 后训练：GR00T N1.7 + SONIC–MuJoCo WBC + DreamDojo 视频 WM | 20Hz VLA 出 18 维目标（H=40 执行 24）→ 50Hz WBC→ 10fps WM 出 12 帧；SARM 进度 EMA 增量奖励；DICE-RL 残差 actor + 20 成员 critic + 0.5 MC；真机 23.3→75.0% |
+| [Native-RUA](/blog/method-wiki/native-rua.html)（12-17 / 2612.28879） | Qwen3.5-9B 写可执行 Python 子目标 + 标定 3D 几何 + guarded 执行回执 | 三阶段：CPT → SFT（恢复保真掩码 + 数字 W1 损失）→ 多轮在线 GRPO（早期观察轮免负优势、负优势总量上限、非对称 clip (0.20,0.28)、巩固 SFT）；RoboDojo 51.3%；官方仓库 |
+
+### 8.3 主线 A：冻结 VLA + 小 actor-critic（在线 RL 的「小脑」路线）
+
+- **接口比网络更关键**。RL Token 用重建瓶颈把 VLA 末层嵌入压成 `z_rl`；GigaBrain-R0 直接用进度头的 attention-pool 特征 `z_t=Pool_ψ(H_t,M_t)`；Sight-RLT 说不需要训练 readout，hidden mean-pooling + 演示动作学的 token attention 就够（相对 RLT：seen +22.3%、unseen +26.7%）。
+- **动作以参考块为锚**。RLT：`L_π=−Q+β‖a−ã‖²`、50% reference dropout；GigaBrain-R0：归一化动作空间的残差只改「已提交前缀之后」的窗口，并用二值 gate 决定是否启用。
+- **稳定性是工程活**。ARISE 指出现成 RLInf-RLT 会 critic hacking / 能力继承失败；五个修补（Split-Path Clipping、Critic LayerNorm、Residual Actor、Success Anchors、Chunk-Level gSDE）让 Letter Ensemble 78% 只需 560 episode（RLT 要 1,200），Build Tower 74% 而 RLT actor 0%。GigaBrain-R0 用 twin critics + 延迟 actor 更新 + 冻结 gate；并报告 AIL 下 GPT-6 Astra 判奖 p95 延迟 12–16 s、复位 225–429 s。
+- **省参数**：`2611.37735` 发现在线 RL 只更新 π0.5 的单个 action-expert 层即可媲美全量微调（真机 3 任务 30/30）；`2611.39685` 的 PE-RL 只看 <0.5% 参数；`2612.05206` 的 DC-HIL + VRA 把人的接管同时用在 residual actor、critic 和残差幅度上；`2612.01035` RRL-AC 用保守 critic + 集成悲观 + 自适应锚定处理 264/528 维大 chunk（真机 580 维双臂水壶装配 33.3→80.0%）；`2612.34118` HATSUNE 只在抓取片段学 temporally-local residual（4 次人工 reset 内提升，5 个 LIBERO-Plus 任务比 DSRL/EXPO-FT 高 14–63 分）。
+
+**什么时候选它**：你有现成 VLA + 真机、每次练习以「小时」计、只要求把精密接触/节拍改进而不是学新技能。代价是每个任务要有演示/微调、要设计 readout、要人工或监督者做关键段段界与成功标签。
+
+### 8.4 主线 B：flow-matching VLA 的 RL 目标——去噪步的信用，与「没有似然比」的信任域
+
+- **PIVOT / TRFO（拒斥式流匹配）**：对异质数据统一到一个损失：`sg(w)·ℓ_θ`，`w=Â` 若正；`w=Â·max(0,1−ℓ_θ/(ηℓ_ref+ε))` 若负；示教/纠正的 `Â≡1`。价值专家是共享 VLM 前缀 KV 的 Gemma decoder（聚合 token `e_V`、512 bins、2 残差块 hidden 1024、Polyak 0.005）。作者自己说这只是「局部损失差的启发式」，不是 KL 信任域定理（Appendix 6.10）；UTD 必须压到 ~1@30Hz，3–5× 会价值高估。
+- **DAPC（去噪步信用）**：每个去噪步有概率比 `ρ_τ=exp(ℓ_θ,τ−ℓ_p,τ)` 与行为修正 `β_τ=exp(ℓ_p,τ−ℓ_b,τ)`；信用 `c_τ=w_τA+r_τ`。Static 固定 ramp；Learned 的 `c_τ=αA+(1−α)(y_τ−V_τ)` 可精确分解为「解析 schedule + 基线差 + 链内 critic 差」——所以不是无偏优势。标准化后固定权重会变号（K=4、A=1 时 Static 归一化约 `[−1.34,−0.45,0.45,1.34]`，Uniform 为 0），别只看 w_τ 正负。
+- **JKO-GRPO（2611.29646）**：把采样组当经验分布，用 soft discrete c-transform 从组相对优势造传输目标，再把共享噪声的确定性流采样回归到目标 + 裁剪 Flow-GRPO，无 KL；并做 random-time branching 扩展到序列决策。
+- **OVOGO（2611.30477）**：离线价值学习与 on-policy 生成分离——Return-Anchored Ranking Critic 只在 in-sample 分布上学值，冻结 critic 给新采样动作提供组相对信号。
+- **Flow-GRO（2612.30686）**：不是 RL——它用「围绕预测源均值的成对候选，终端动作误差的组相对权重」更新源均值（Eq.11），推理用单条确定性路径；路径状态匹配下 LIBERO-Long 98.0%。把它放这里是因为它和 DAPC 共享「组相对比较」的数学语言，但**没有环境奖励/策略梯度**。
+- **Trust Region Q-Adjoint Matching（2612.38580）**：把信任域 Q-adjoint matching 推广到旋转群乘积流形（SO(3) 的 Lie bracket 修正），理论为主。
+- 对比谱系：Flow-GRPO（逐 step 似然比，KL）、π_RL/FlowNoise（学步标准差、pooled 似然）、VAMPO（视频去噪器的 GRPO）。[VAMPO](/blog/method-wiki/vampo.html)、[EVA](/blog/method-wiki/eva.html)、[CreFlow](/blog/method-wiki/creflow.html) 的基础页仍在。
+
+**什么时候选它**：你有 flow VLA、要做离线或真实 rollout 的后训练。若只有离线日志 → PIVOT（价值 + 重新标注，不需要在线）；要在线 PPO 的方差小 → DAPC；需要理论保证/旋转动作 → 看 2612.38580，但别把 PIVOT 的启发式当定理。
+
+### 8.5 主线 C：world-model RL 规模化
+
+- **Rehearsal / RIMPO**：先「短」再「多」——从关键决策帧出发、只滚少量 chunk、整条分支用 rubric 打一个分（不是任务成功），critic 只预测起点分数；没有末端 bootstrap。Saros 把 Wan2.2-TI2V-5B 扩成多视角 + 状态 + 相对 EEF 动作条件的统一世界模型（CPT 5,000h：RoboMIND / RoboTwin / Galaxea / DROID / RoboChallenge / RoboDojo + 自采）。
+- **Scaling RL in WM**：把「任务定义」写成结构化五元组并用 VLM agent 扩场景/筛 rollout；1,024 任务 × 16,384 场景；SFT 41.58 → 70.70（228 个未见真机任务，5 次/任务）。注意 **per-skill r：insertion −0.651、straighten 0.342、fold 0.364**——想象评估不是处处可信；另外 16 个初始场景是拐点（1→16 大升、16→256 平）。
+- **WEVO**：把状态演化交给 SONIC–MuJoCo WBC、把视觉留给 10fps 的 DreamDojo WM；以「达成的 q」为条件、ρ=2 对齐帧间位移；SARM 进度增量做稠密奖励；DICE-RL 残差 actor + 20 critic 集成 + 0.5 MC 成功回报。真机 23.3（BC）→ 75.0，Real RL 48.3，Sim RL 反而 10.0（sim-to-real gap）。
+- 其它值得知道的：ReCal-VLA（2611.41252，混合 WM/环境 GRPO 的独立优势归一 + 用回归定权重与比例，环境轨迹少 43%、真机叠衣少 45% episode）、LS-MBPO（2611.27645，latent 残差世界模型 + 子块 rollout）、GroundedDream（2611.36926，用可微 predictive-latent critic 对齐物理动力学，真机 +20pp）、WoVR（2602.13977，可靠性校正 + keyframe-init rollout）、World-VLA-Loop（2602.06508，WM 与策略互迭代）。
+
+**共同陷阱**：WM 会被策略「钻空子」（insertion / 接触类预测不准），所以短分支 + 关键起点 + 多视角/真机校准几乎是标配；评估必须回到真机，不能只看「在想象里成功率涨了」。
+
+### 8.6 主线 D：奖励与信用——从「套件内分类器」到「可迁移裁判」
+
+- **Robotic Reward-R1**：GRPO 的奖励只是「answer 分是否等于标注」（Eq.2），组内全对/全错无梯度；CoT 把 87.5% 提到 75.0% 的消融意义（关 CoT：准确率 87.5→75.0，recall 不变）。接进 WoVR（RLinf，Wan2.2 视频 WM + OpenVLA-OFT）做策略优化：20 步 ×2 seeds，最终 60.0% vs 套件内分类器 60.3%（base 58.8%）——**持平，且想象成功率比仿真涨得多**，再次说明「优化奖励 ≠ 优化任务」。
+- **Rehearsal rubric**：任务准则（sub-skill 进展/效果）+ 质量准则（对齐、稳定、平滑）；准则「是否适用」由上下文条件决定，不适用不罚；权重跨分支固定；生成有 rubric agent + 验证 agent + 人审。
+- **VLM judge 防 reward hacking（2612.33811）**：oracle judge 下小惩罚就能压制 hacking；让 VLM 输出分数（非二值）+ 给上下文和工具；用 frontier judge 的判决训小任务专用 judge，成本 <1/100。
+- **ESC（2612.09598）**：把可验证的中间里程碑在完成时刻给奖励，对失败轨迹的「部分成功」也给信用；LIBERO-Long π0.5 +6.8%、RoboTwin 2.0 平均 +6.0%。
+- **ReFocus（2611.32639）**：把任务拆成 DAG 的子任务、用 DAG progress reward 诊断瓶颈；在瓶颈段开「自适应练习窗」做局部 RL；LIBERO-Long 97.8%、RoboCasa365 51.3%（π0.5: 90.6 / 39.3）；真机 BreadBaker 95% vs 30%。
+- **ForceSteer（2612.37085）**：接触密集任务的力反馈——力/力矩历史 + 自回归噪声分块 + 力自适应柔顺控制 + 惩罚过力/力波动/急动的奖励。
+
+### 8.7 主线 E/F：蒸馏、agentic RL、偏好与探索
+
+- **on-policy 蒸馏**：ReOPD（2612.26675）——动态把权重从教师指引转向环境反馈，并且只在教师信号与领先信号方向一致时保留次级 credit；离散 OFT 与 flow 两种实例；LIBERO/RoboTwin 学生（1B）超过 4B 教师，真机 4 任务 + 2.1× 推理加速。MF-OPD（2612.41128）——把 Flow VLA 的确定性采样改成随机（ReinFlow），推出 per-step OPD 目标，Offline Observation Buffer 保存学生 rollout 观测，Teacher Confidence Weighting 压低 OOD 教师；平均 +19.3%（仿真）/ +36.7%（真机）。GeoMerge-OPD（2611.30632）——响应空间正则 + 参数合并 + OPD 做多技能整合。Driving-OPD / Pisco Sour 等驾驶 VLA 也走此路线（不在本页范围）。
+- **agentic RL**：Native-RUA（见 §8.2）；RoboHarness-RL（2611.32016，Qwen3.5-9B 通过工具调用的多轮 RL，成功 31.2→44.0 RoboTwin 2.0、57.8→73.3 LIBERO-Pro）；Fast-RUA（2612.06021，工具 harness + 简洁推理 SFT + 仿真 RL；LIBERO 30 次 RL 更新 88.76%、<1s/tool call）；PyRUA-Coder（2612.17172，27B 代码动作 + Residual Contextual Reasoning，仅仿真训练，RoboTwin 2.0 57.1%）。
+- **偏好树 ADAPT（2612.13296）**：在已验证示教轨迹上分支（sibling = 策略采样 + 最远点采样；corrective = 向参考动作插值；偏离轨的 corrective 还加回轨偏移）；先 probe m1 次、再用独立 m2 次新 rollout 定偏好，避免选择偏差；偏好只对前 h 个已执行动作算 DPO（Eq.15），成功均值→失败集 corrective reflow；没有候选成功时用运动规划造「桥」回主干，流时间 τ* 重绘候选并按 likelihood ratio ρ 选最像策略的已成功桥做 SFT。
+- **探索**：PACE-GRPO（2612.17766）三轴——输出空间扰动（去噪仍确定性，噪声注入最终动作）、时间一致（一个 chunk 共用偏移并带到下一 chunk）、窗口化（只在回合内短窗扰动）；RoboCasa / LIBERO-Plus / DexSuite + 真机。**其它**：DEPO（2612.15351，用已有 SFT 示教先学 dynamics + value 来导引 OOD 真机 RL：75 分钟 96.7%、54 分钟 73.3%）；GrowMoE（2612.08445）；StriPE（2612.05221，相位感知的两阶段）；PlanSpan（2612.36206，用 RL 学「执行几个动作再重规划」的 horizon policy，VLA 调用少 71–74%）；EXPLORE（2612.12304，测试时 RL）；RAEM（2612.12668，关键帧写/删的 RL）；VTLA-RL（2611.28752，视触觉）。
+
+### 8.8 选型：从约束到方法（2026-12 版）
+
+| 你的约束 | 首选 | 为什么 |
+|---|---|---|
+| 有 VLA + 真机、每任务只愿意练几小时 | RL Token / GigaBrain-R0 / PIVOT | 冻结大模型只学小残差或价值；GigaBrain-R0 5 任务均值 98%、PIVOT 4 任务单调升 |
+| 只有离线日志（示教/失败/干预） | PIVOT（离线价值 + relabel）；Rehearsal（有 WM 时） | PIVOT 的 TRFO 可在异质离线数据上做；Rehearsal 用离线经验训 WM 再训策略 |
+| 有高质量视频世界模型 / 可以训一个 | Rehearsal、Scaling WM-RL、WEVO | 短分支 / 关键起点 / rubric 奖励；WEVO 给了 WBC-WM 接口的完整参考 |
+| 要做 flow VLA 的 online PPO | DAPC（先 Static，再 Learned） | 改动小、有 K=4 的证据；注意 Static 在 Goal/Spatial 反而更好 |
+| 世界模型奖励不成、想换通用奖励 | Robotic Reward-R1（TTT 的 clip 构造别省） | 零样本跨套件，33 帧@512px；但下游收益尚未证实 |
+| 想让 VLM 做多轮规划、失败能重试 | Native-RUA / RoboHarness-RL | 动作是代码/工具调用；有 rollback 与记忆；9B 可部署 |
+| 数据是成对好坏、不想做 reward 工程 | ADAPT | 分支 rollout 给动作级偏好，冻结参考 DPO，无部署开销 |
+| 参数/算力很紧 | PE-RL、单层 RL、LoRA/残差 | 单层更新媲美全量；PE-RL <0.5% 参数；GigaBrain-R0 只训小 actor-critic |
+
+### 8.9 还没解决的事（读这些论文时要带着）
+
+- **可复现性仍差**：本轮 9 篇深读里，只有 Native-RUA 有官方仓库（`scripts/train_rl.sh` 等）、Reward-R1 有 HF 权重；GigaBrain-R0 的 github 仓库链接 **404**（论文写“will be released”）、PIVOT 只有项目页、Rehearsal / Scaling WM-RL / WEVO / DAPC / RL Token 都没找到代码。很多数字是在私有数据/自研 WM 上取得。
+- **协议不统一**：GigaBrain-R0 每任务 N=10 评估；WEVO 20 次/任务、单次运行；Reward-R1 20 步策略优化 ×2 seeds；Scaling WM-RL 228 任务 ×5；别把 98.0% / 75.0% / 70.70% / 59.7% 放同一个榜里。
+- **WM 误差**：Scaling WM-RL 的 insertion 相关性 −0.651；Reward-R1 的想象成功率涨、仿真没涨；Rehearsal Table 3 的「预测保真度 vs 下游收益」也不总一致。**总要用真机闭环验证**。
+- **目标函数未收敛**：TRFO 的信任域只是启发式；DAPC 的 learned credit 非无偏；Flow-GRO 的 GRO 不是 RL；很多「RL」其实是 advantage-conditioned imitation（π*0.6 谱系）或蒸馏（ReOPD）。分清 **policy gradient / weighted NLL / 蒸馏 / 偏好 / 纯筛选** 五种东西。
+- **超参披露不均**：GigaBrain-R0 几乎不给 λ_p、γ、n、actor/critic 宽度；PIVOT 给得很全（但不给 b 的采样分布）；Native-RUA 按 benchmark 给了完整表 7。复现时先看「哪些数没给」。
+
+### 8.10 本轮新增参考（arXiv）
+
+- RL Token — 2604.23073（v2 2026-04-30）；Sight-RLT — 2612.07033；ARISE — 2612.05720
+- GigaBrain-R0 — 2612.26856
+- PIVOT / TRFO — 2612.13002；JKO-GRPO — 2611.29646；OVOGO — 2611.30477；Flow-GRO — 2612.30686；Trust Region Q-Adjoint Matching — 2612.38580
+- DAPC — 2612.30083
+- Rehearsal / Saros / RIMPO — 2612.34257；Scaling RL in World Models — 2612.35592；WEVO — 2611.25251；WoVR — 2602.13977；World-VLA-Loop — 2602.06508；ReCal-VLA — 2611.41252；LS-MBPO — 2611.27645；GroundedDream — 2611.36926
+- Robotic Reward-R1 — 2612.19314；Vision-Language Judges Prevent Reward Hacking — 2612.33811；ESC — 2612.09598；ReFocus — 2611.32639；ForceSteer — 2612.37085
+- ReOPD — 2612.26675；MF-OPD — 2612.41128；GeoMerge-OPD — 2611.30632
+- Native-RUA — 2612.28879；RoboHarness-RL — 2611.32016；Fast-RUA — 2612.06021；PyRUA-Coder — 2612.17172
+- ADAPT — 2612.13296；PACE-GRPO — 2612.17766；DEPO — 2612.15351；HATSUNE — 2612.34118；DC-HIL + VRA — 2612.05206；RRL-AC — 2612.01035；PE-RL — 2611.39685；Single-layer RL — 2611.37735；GrowMoE — 2612.08445；StriPE — 2612.05221；PlanSpan — 2612.36206；EXPLORE — 2612.12304；RAEM — 2612.12668；VTLA-RL — 2611.28752
+- 调查底稿（arXiv API 原始列表，60 篇标题+摘要）：`G:\ticket\auto_docs\rl_2026_12\arxiv_vla_rl_abstracts.md`（本机）
+
+---
+
+## 9. 参考（旧 + 新增 2026-12）
 
 - GigaBrain-0.5M*（RAMP）：arXiv 2602.12099（无官方代码）
 - VAMPO：arXiv 2603.19370 · [OpenHelix-Team/VAMPO](https://github.com/OpenHelix-Team/VAMPO)
@@ -599,3 +712,5 @@ loss = -torch.min(ratio*adv, torch.clamp(ratio, 1-c, 1+c)*adv).mean()
 - CoachSI：arXiv 2611.25529
 - DreamGen（开环反例）：arXiv 2505.12705
 - WAM 论文站：/blog/wam-survey/
+
+- 2026-12 新增（完整列表见 §8.10）：RL Token 2604.23073 · GigaBrain-R0 2612.26856 · PIVOT 2612.13002 · DAPC 2612.30083 · Rehearsal 2612.34257 · Scaling RL in World Models 2612.35592 · Robotic Reward-R1 2612.19314 · WEVO 2611.25251 · Native-RUA 2612.28879 · Flow-GRO 2612.30686 · JKO-GRPO 2611.29646 · OVOGO 2611.30477 · ADAPT 2612.13296 · PACE-GRPO 2612.17766 · ReOPD 2612.26675 · MF-OPD 2612.41128 · RoboHarness-RL 2611.32016 · Fast-RUA 2612.06021

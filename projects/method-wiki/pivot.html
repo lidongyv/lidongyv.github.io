@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PIVOT 精读：用信任域流匹配优化（TRFO）做真实机器人迭代后训练</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<header class="hero">
+  <h1>PIVOT 精读：用信任域流匹配优化（TRFO）做真实机器人迭代后训练</h1>
+  <p class="sub">异质部署数据（示教 + 纠正 + 自主 rollout）→ 稀疏二值结局 → 分布式价值专家 → 带符号优势加权 / 信任域拒斥的流匹配损失</p>
+  <p class="meta">L2（正文 + Appendix 6.4–6.10 与 Algorithm 1；未找到公开代码） · <a href="https://arxiv.org/abs/2612.13002">arXiv:2612.13002</a> · 2026-12-08 · Shenghan Lin 等 9 人（Tsinghua IIIS / Shanghai Qi Zhi Institute / PokeBot）· 项目页 linshey.com/pivot/ · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+</header>
+<nav class="top">
+  <a href="index.html">索引</a>
+  <a href="sonic.html">SONIC</a>
+  <a href="groot.html">GR00T</a>
+  <a href="helix.html">Helix</a>
+  <a href="pi0.html">π0 / π0.5</a>
+  <a href="astra.html">ASTRA</a>
+  <a href="fast-wam.html">Fast-WAM</a>
+  <a href="giga-brain.html">GigaBrain RAMP</a>
+  <a href="vampo.html">VAMPO</a>
+  <a href="eva.html">EVA</a>
+  <a href="creflow.html">CreFlow</a>
+  <a href="worldvln.html">WorldVLN</a>
+  <a href="fact.html">FACT</a>
+  <a href="dreamavoid.html">DreamAvoid</a>
+  <a href="tau0-wm.html">τ0-WM</a>
+  <a href="data-loops.html">闭环数据</a>
+  <a href="rl-token.html">RL Token</a>
+  <a href="gigabrain-r0.html">GigaBrain-R0</a>
+  <a href="pivot.html">PIVOT/TRFO</a>
+  <a href="dapc.html">DAPC</a>
+  <a href="rehearsal.html">Rehearsal</a>
+  <a href="scale-wm-rl.html">Scaling WM-RL</a>
+  <a href="reward-r1.html">Reward-R1</a>
+  <a href="wevo.html">WEVO</a>
+  <a href="native-rua.html">Native-RUA</a>
+</nav>
+
+<section>
+  <h2>1. 定位与论文信息</h2>
+
+<table>
+<tr><th>项</th><th>值</th></tr>
+<tr><td>问题</td><td>真机后训练的数据是异质的：人工示教、人纠正、自主成功/失败 rollout 混在一起，怎么变成稳定、单调的策略改进？</td></tr>
+<tr><td>核心主张</td><td>不估 flow 策略的似然比：直接用当前策略与冻结参考策略的<b>逐样本流匹配损失差</b>做信任域代理。正优势 → 加权模仿；负优势 → 在 ℓ_θ/(ηℓ_ref) 还小的时候「推开」，超过信任域就停止。示教/纠正自动退化为监督流匹配。</td></tr>
+<tr><td>作者 / 日期</td><td>Shenghan Lin, Qicheng Xu, Zhecheng Yuan, Xiangchen Tian, Chenhao Lu 等 9 人 · arXiv:2612.13002v1 · 2026-12-08</td></tr>
+<tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2612.13002">arXiv:2612.13002</a> · <a href="https://linshey.com/pivot/">项目页</a>（只找到视频/图；页面无 github 链接）· <b>未找到公开代码</b>，本文按 Algorithm 1 重建</td></tr>
+<tr><td>证据级别</td><td>L2：正文 §2（Eq.1–3）+ Appendix 6.4–6.10（架构、损失、超参、完整算法）</td></tr>
+</table>
+<h3>Marr 三层</h3>
+<table>
+<tr><th>层级</th><th>内容</th></tr>
+<tr><td>L1 计算理论</td><td>从真实部署产生的成功/失败/纠正经验中改进接触密集的双臂操作策略。天然约束：只拿得到稀疏二值结局；flow 策略没有闭式似然；异质数据中既不能丢掉失败经验，也不能被失败样本推出先验分布。</td></tr>
+<tr><td>L2 表征与算法</td><td>chunk 级分布式 TD 价值 V(o)（512 categorical bins）→ 对每条 transition 标带符号优势 Â → TRFO：正优势按 Â 加权流匹配、负优势按 (1−ℓ_θ/(ηℓ_ref+ε)) 衰减的拒斥；示教/纠正的 Â 恒为 1（纯模仿）。</td></tr>
+<tr><td>L3 实现</td><td>π0.5 backbone；价值专家 = Gemma decoder 共享 VLM prefix KV-cache + 聚合 token e_V + 残差 MLP（hidden 1024 / 2 blocks）；H=40、γ=0.998、η=1.1、α=0.2、b∈[−5,5]、K=512、σ=15、UTD≈1@30Hz；部署加 temporal alignment relaxation 的 chunk 混合。</td></tr>
+</table>
+                
+</section>
+
+<section>
+  <h2>2. 流程图</h2>
+<div class="svgbox"><img src="pivot-flow.svg" alt="PIVOT 迭代后训练与 TRFO 流程图" style="max-width:100%"></div>
+</section>
+
+<section>
+  <h2>3. 关键公式与物理意义</h2>
+<div class="eq">Eq.(1)  ℓ_θ(o,a) = E_{τ,ε} ‖ f_θ(o, x_τ, τ) − (ε − a) ‖²,  x_τ = τ ε + (1−τ) a</div><p class="foot">物理：流匹配损失：给加噪插值 x_τ，网络 f_θ 回归速度 ε−a（注意这是「数据→噪声」方向的时间约定）。</p>
+<div class="eq">Eq.(2)  L_TRFO(θ) = E_{(o,a)∼D}[ sg(w(Â, ℓ_θ, ℓ_ref)) · ℓ_θ(o,a) ]</div><p class="foot">物理：权重不过梯度；正的拉向数据动作，负的在信任域里推离。</p>
+<div class="eq">Eq.(3)  w = Â, 若 Â&gt;0；w = Â·max(0, 1 − ℓ_θ/(ηℓ_ref+ε)), 若 Â≤0</div><p class="foot">物理：η 控信任域大小：ℓ_θ 越超过 η·ℓ_ref，负样本的拒斥权重越快归零，防止被失败样本推到无支持的动作区。</p>
+<div class="eq">Â_t = clip( α·( γ^H Ṽ(o_{t+H}) − Ṽ(o_t) + Σ_{j=0}^{H-1} γ^j r_{t+j} + b ), −1, 1 )</div><p class="foot">物理：实得 chunk 回报 + 未来价值 − 当前价值，乘 α 后加 b 再裁到 [−1,1]；Ṽ 是价值估计沿轨迹高斯平滑（σ=15）。示教 transition 强制 Â≡1。</p>
+<div class="eq">Eq.(6)(7)  L_value = −Σ_k p̂_k log p_k;  p̂ 是 V_tgt 在相邻两 bin 上的线性投影</div><p class="foot">物理：分布式价值学习：把标量 bootstrap 目标投影成两个相邻 bin 的概率，均值 Σ p_k c_k 恢复标量 V̂；target 用 Polyak 平均。</p>
+<div class="eq">r_t = −1（非终止）；r_n = 0（成功）；r_n = −1/(1−γ)（失败）</div><p class="foot">物理：任务无关的稀疏奖励：成功 0，失败重罚，每步扣 1；折扣回报被界在 [−1/(1−γ), 0]，所以一个价值头可服务所有任务。</p>
+</section>
+
+<section>
+  <h2>4. 核心代码（带物理意义注释）</h2>
+
+<p class="foot"><b>代码解读</b>：物理意义=「好的按优势比例模仿，坏的只在还能拉回时推开」；为什么=flow 策略的似然比难算，而逐样本损失差天然可算且与监督接口一致；出处=§2.1–2.4、Appendix 6.4–6.9、Algorithm 1；<b>按论文 Algorithm 1 重建，非官方源码</b>；优势=单一 flow-matching 损失接口、异质数据统一、无似然比；代价=依赖价值精度与 UTD 调参、需大量真机数据。</p>
+<h3>4.1 变量表</h3>
+<table>
+<tr><th>变量</th><th>形状</th><th>物理意义</th></tr>
+<tr><td>o</td><td>图像 + 本体</td><td>当前观测</td></tr>
+<tr><td>a</td><td>[H, d_a]</td><td>动作块（H=40）</td></tr>
+<tr><td>ε, τ, x_τ</td><td>ε 同 a；τ 标量</td><td>高斯噪声、流时间、插值潜</td></tr>
+<tr><td>f_θ / f_ref</td><td>网络</td><td>当前策略 / 上一轮冻结参考的流场</td></tr>
+<tr><td>ℓ_θ, ℓ_ref</td><td>标量</td><td>同一 (o,a,τ,ε) 下当前/参考的流匹配 MSE</td></tr>
+<tr><td>V̂ / Ṽ</td><td>标量</td><td>价值专家预测 / 沿轨迹高斯平滑（σ=15）后的价值</td></tr>
+<tr><td>V_tgt</td><td>标量</td><td>chunk 级 bootstrap 目标</td></tr>
+<tr><td>Â</td><td>标量 ∈[−1,1]</td><td>带符号优势；示教 ≡1</td></tr>
+<tr><td>w</td><td>标量（sg）</td><td>TRFO 逐样本权重</td></tr>
+<tr><td>η, α, b, γ, H</td><td>标量</td><td>1.1 / 0.2 / 采样区间 [−5,5] / 0.998 / 40</td></tr>
+<tr><td>K, c_k, p_k</td><td>512</td><td>价值 bin 数、bin 中心、预测概率</td></tr>
+</table>
+<h3>4.2 一轮迭代（Algorithm 1 重建）</h3>
+<pre><code># 输入：预训练 VLA、D0（示教+纠正）、轮数 N；输出：π_N
+def pivot_train(vla, D0, N, gamma=0.998, H=40, eta=1.1, alpha=0.2, b=0.0):
+    pi = sft_flow(vla, D0)                       # Phase 0：监督流匹配 → π0
+    D = D0
+    for i in range(1, N + 1):                    # Phase 1：迭代
+        # ① 部署 π_{i-1}：自主 rollout + HG-DAgger 人纠正；每条只标一个结局
+        new = collect_on_robot(pi) + collect_human_corrections(pi)
+        new = label_binary_outcome(new, success_r=0.0, fail_r=-1.0/(1-gamma))
+        D = D + new                               # 物理：失败经历也进来，后面用 Â 区分好坏
+        # ② 价值专家：分布式 TD，~1 update-to-data（30Hz）
+        V = init_value_from(pi); V_t = copy(V)
+        for batch in epoch(D, steps=len(D)//B):   # 约 N/B 步
+            V_tgt = sum(gamma**j * batch.r[:, j] for j in range(H)) +                     gamma**H * V_t(batch.o_next)  # chunk 级 bootstrap，stop-grad
+            target_p = two_bin_project(V_tgt, K=512)
+            loss_V = -(target_p * V(batch.o).log_softmax(-1)).sum(-1).mean()
+            step(V, loss_V); polyak(V_t, V, tau=0.005)
+        # ③ 优势标注：示教/纠正=1，其余=平滑价值 + TD
+        for ep in D:
+            if ep.is_expert: ep.A[:] = 1.0
+            else:
+                V_hat = V(ep.o)                   # [T]
+                V_s = gaussian_smooth(V_hat, sigma=15)
+                ep.A = clip(alpha * (gamma**H * V_s[H:] - V_s[:-H]
+                              + discounted_sum(ep.r, gamma, H) + b), -1, 1)
+        # ④ TRFO 更新：参考 = 上一轮 checkpoint（冻结）
+        pi = copy(pi); pi_ref = freeze(pi)
+        for batch in epoch(D):
+            tau = rand(len(batch)); eps = randn_like(batch.a)
+            x = tau * eps + (1 - tau) * batch.a
+            ell = mse(pi.flow(batch.o, x, tau), eps - batch.a)        # Eq.1
+            ell_ref = mse(pi_ref.flow(batch.o, x, tau), eps - batch.a)  # no grad
+            w = batch.A if batch.A &gt; 0 else batch.A * clamp(1 - ell/(eta*ell_ref + 1e-8), min=0)
+            loss = (w.detach() * ell).mean()                          # Eq.2–3
+            step(pi, loss)
+        return pi
+</code></pre>
+<p class="foot">论文 §2.4 / §6.9 的文字与我上面三处标注的对应：① 数据采集（§2.4）；② 价值训练（Appendix 6.5，Eq.6–7）；③ 优势标注（Algorithm 1 第 27–36 行；高斯平滑 σ=15）；④ TRFO（Eq.2–3）。<b>超参考细节</b>：Appendix 6.10 明确说 TRFO 是「局部损失空间」的启发式解释，不构成 KL 信任域的严格保证、也不假定 flow loss 等于负对数似然。</p>
+
+</section>
+
+<section>
+  <h2>5. 结果数字</h2>
+
+<table>
+<tr><th>任务</th><th>指标</th><th>提升</th></tr>
+<tr><td>Laundry（叠 T 恤）</td><td>吞吐 items/h</td><td>56.2 → 70.9（+26.2%，3 轮）；TRFO 71 vs HG-DAgger 59 vs RECAP 65</td></tr>
+<tr><td>Zip Tie（扎带穿孔）</td><td>成功率</td><td>49% → 86%；TRFO 86% vs HG-DAgger 51% vs RECAP 55%</td></tr>
+<tr><td>Paper Box（纸盒组装）</td><td>成功率</td><td>60% → 82%（2 轮）</td></tr>
+<tr><td>Sachet（小袋穿插）</td><td>成功率</td><td>32% → 76%（2 轮）</td></tr>
+<tr><td>多任务统一策略</td><td>vs 单任务专家</td><td>Laundry 67.2 vs 70.9；Zip Tie 87 vs 86；Sachet 78 vs 76</td></tr>
+<tr><td>消融：去掉信任域</td><td>—</td><td>前几千步内发散</td></tr>
+<tr><td>消融：丢负优势样本</td><td>—</td><td>Laundry 71→62 items/h；Zip Tie 86→60%</td></tr>
+</table>
+<table>
+<tr><th>数据规模（Table 1）</th><th>Laundry</th><th>Zip Tie</th><th>Paper Box</th><th>Sachet</th></tr>
+<tr><td>总 episode / 小时</td><td>842 / 8.6h</td><td>727 / 7.2h</td><td>353 / 5.2h</td><td>690 / 5.2h</td></tr>
+<tr><td>D0（示教）</td><td>254</td><td>200</td><td>200</td><td>453</td></tr>
+</table>
+
+</section>
+
+<section>
+  <h2>6. 坑与边界</h2>
+
+<ul>
+<li><b>项目页无代码链接</b>（2026-12-27 查证）；本文是 Algorithm 1 + 正文重建。</li>
+<li><b>UTD 是关键</b>：value expert 约 1 UTD @30Hz；论文自述更高 UTD（3–5×）会价值高估、策略变差（§6.8）。</li>
+<li><b>没有信任域的负优势会发散</b>；<b>丢掉负优势样本又会明显掉点</b>——两边都要（§3.2）。</li>
+<li>TRFO 的「损失差 ≈ 对数似然比」只是<b>局部启发式</b>（Appendix 6.10）：不要引用成「TRFO = 证明过的 KL 信任域」。</li>
+<li>每轮都要真机部署采样 + 人纠正；数据以小时计（Table 1）。</li>
+<li>优势平滑 σ=15、α=0.2、b 区间 [−5,5] 是共享超参；b 的取值分布/每轮采样方式未给。</li>
+<li>「单调提升」是论文设置下 3 轮观察；无多 seed 方差报告。</li>
+</ul>
+
+</section>
+
+<section>
+  <h2>7. 证据级别与入口</h2>
+
+<div class="warn">L2：arXiv:2612.13002v1（§2 Eq.1–3、§3、Appendix 6.3–6.10、Algorithm 1）。未找到公开代码，代码为按 Algorithm 1 重建。</div>
+<p class="foot">相关：<a href="giga-brain.html">GigaBrain RAMP（离线 KL-RL / 二值优势条件的谱系）</a> ｜ <a href="dapc.html">DAPC（flow 去噪步信用）</a> ｜ <a href="index.html">Wiki 索引</a> ｜ <a href="../wam-rl-posttraining.html">博客：RL 后训练</a></p>
+
+</section>
+
+</div>
+</body>
+</html>

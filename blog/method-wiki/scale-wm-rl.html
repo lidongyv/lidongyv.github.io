@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scaling RL in World Models 精读：1,024 任务 × 16,384 初始场景的「想象」RL</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<style id="ldy-backbar-css">
+/* a bar in the flow at the very top: cannot be missed, whatever the page does */
+.ldy-topbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+ padding:9px 14px;background:#12141a;color:#eef1f6;border-bottom:1px solid rgba(255,255,255,.12);
+ font:13.5px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+ position:relative;z-index:2147483000}
+.ldy-topbar a{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;
+ color:#dfe7f5;text-decoration:none;font-weight:560;border:1px solid rgba(255,255,255,.14)}
+.ldy-topbar a:hover{background:rgba(255,255,255,.12);color:#fff}
+.ldy-topbar a.ldy-topbar__home{background:#2563eb;border-color:#2563eb;color:#fff}
+.ldy-topbar a.ldy-topbar__home:hover{background:#3b82f6}
+.ldy-topbar__hint{margin-left:auto;font-size:12px;color:#8b95a7}
+
+/* the same thing, floating, for long pages */
+.ldy-backbar{position:fixed;left:14px;bottom:14px;z-index:2147483000;display:flex;gap:6px;
+ font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.ldy-backbar a{display:inline-flex;align-items:center;gap:5px;padding:7px 12px;border-radius:999px;
+ color:#fff;text-decoration:none;background:rgba(18,20,26,.85);border:1px solid rgba(255,255,255,.16);
+ box-shadow:0 2px 12px rgba(0,0,0,.28);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+ font-weight:560;letter-spacing:.01em;transition:background .15s ease,transform .15s ease}
+.ldy-backbar a:hover{background:rgba(38,44,58,.95);transform:translateY(-1px)}
+.ldy-backbar a.ldy-backbar__home{background:rgba(37,99,235,.92)}
+.ldy-backbar a.ldy-backbar__home:hover{background:rgba(59,130,246,.98)}
+@media print{.ldy-backbar,.ldy-topbar{display:none}}
+</style>
+<div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
+<div class="wrap">
+<header class="hero">
+  <h1>Scaling RL in World Models 精读：1,024 任务 × 16,384 初始场景的「想象」RL</h1>
+  <p class="sub">Omni 视频世界模型（3 视角、DMD 25→4 步）· agent 自动造任务/场景 · 自回归 VLA 的 PPO（GAE + 离散 return bins + token 级比值）</p>
+  <p class="meta">L2（论文 PDF v2，42 页；未找到公开代码） · <a href="https://arxiv.org/abs/2612.35592">arXiv:2612.35592</a> · 2026-12-21 / v2 2026-12-23 · Zhilong Zhang, Yihao Sun 等（ByteDance Seed, Nanjing University）· 项目页 mbrl-scaling.org · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+</header>
+<nav class="top">
+  <a href="index.html">索引</a>
+  <a href="sonic.html">SONIC</a>
+  <a href="groot.html">GR00T</a>
+  <a href="helix.html">Helix</a>
+  <a href="pi0.html">π0 / π0.5</a>
+  <a href="astra.html">ASTRA</a>
+  <a href="fast-wam.html">Fast-WAM</a>
+  <a href="giga-brain.html">GigaBrain RAMP</a>
+  <a href="vampo.html">VAMPO</a>
+  <a href="eva.html">EVA</a>
+  <a href="creflow.html">CreFlow</a>
+  <a href="worldvln.html">WorldVLN</a>
+  <a href="fact.html">FACT</a>
+  <a href="dreamavoid.html">DreamAvoid</a>
+  <a href="tau0-wm.html">τ0-WM</a>
+  <a href="data-loops.html">闭环数据</a>
+  <a href="rl-token.html">RL Token</a>
+  <a href="gigabrain-r0.html">GigaBrain-R0</a>
+  <a href="pivot.html">PIVOT/TRFO</a>
+  <a href="dapc.html">DAPC</a>
+  <a href="rehearsal.html">Rehearsal</a>
+  <a href="scale-wm-rl.html">Scaling WM-RL</a>
+  <a href="reward-r1.html">Reward-R1</a>
+  <a href="wevo.html">WEVO</a>
+  <a href="native-rua.html">Native-RUA</a>
+</nav>
+
+<section>
+  <h2>1. 定位与论文信息</h2>
+
+<table>
+<tr><th>项</th><th>值</th></tr>
+<tr><td>问题</td><td>在「世界模型」里做 RL 能不能像 LLM 的 RL 一样吃规模？即：把训练任务池从 16 扩到 1,024（每题 16 个初始场景），是否让 VLA 在<b>未见过的真机任务</b>上更好？</td></tr>
+<tr><td>核心主张</td><td>三件事必须一起规模化：① 一个能泛化到新任务/新视角的世界模型（Omni 继续训练）；② 自动构造多样化任务与初始场景的 agent 流水线；③ 在世界模型里用 PPO + VLM reward + 离散 return bin value 优化自回归 VLA。</td></tr>
+<tr><td>作者 / 日期</td><td>Zhilong Zhang*, Yihao Sun*, Longfei Li, Hao Luo, Da Peng, ... Ceyuan Yang†, Qian Wang†（ByteDance Seed；Nanjing University）· arXiv:2612.35592v1（12-21）/ v2（12-23）</td></tr>
+<tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2612.35592">arXiv:2612.35592</a> · <a href="https://mbrl-scaling.org/">项目页</a>（未找到 github 代码链接；2026-12-27 查）</td></tr>
+<tr><td>证据级别</td><td>L2：论文 PDF v2（§2–§6、Appendix A/B/C、表 1–5、图 6–8）</td></tr>
+</table>
+<h3>Marr 三层</h3>
+<table>
+<tr><th>层级</th><th>内容</th></tr>
+<tr><td>L1 计算理论</td><td>用「想象出来的交互」提升机器人策略，并让它泛化到没练过的真实任务。天然约束：真机 rollout 贵且有安全风险；纯仿真视觉-物理 gap；世界模型会预测错（尤其 insertion/straightening）；任务与初始场景的多样性决定泛化上限。</td></tr>
+<tr><td>L2 表征与算法</td><td>把任务定义成结构化五元组（对象/动作/约束/success rubric/初始场景集合）；VLM agent 从录屏起任务、用编辑扩场景、用 WM rollout 验动力学；策略侧用 PPO over token-level 自回归 VLA（14 个 query-value 动作通道），value 用离散 return bins 的 next-token 分类，GAE + success-rate curriculum。</td></tr>
+<tr><td>L3 实现</td><td>Omni 统一多模态 MoE 世界模型；3 视角 composite canvas + 文本前缀；ΔEEF/gripper 离散为文本 token；latent flow matching 训练 + DMD 蒸馏；世界模型冻结；VLA 为自回归 MoE VLM 改造；PPO rollout horizon 16 次交互 × 每次 4 动作 chunk。</td></tr>
+</table>
+                
+</section>
+
+<section>
+  <h2>2. 流程图</h2>
+<div class="svgbox"><img src="scale-wm-rl-flow.svg" alt="Scaling RL in World Models 流程图" style="max-width:100%"></div>
+</section>
+
+<section>
+  <h2>3. 关键公式与物理意义</h2>
+<div class="eq">Eq.(2)  ô_{t+1} ∼ p_φ(· | h_t^wm, a_t)</div><p class="foot">物理：世界模型以观测-动作历史为条件预测下一多视角观测；策略的每个动作块都在想象中被回应，形成闭环。</p>
+<div class="eq">Eq.(3)  z_τ=(1−τ)z*+τ ε,  L_image=E‖ v_φ(z_τ,τ;C) − (ε − z*) ‖²</div><p class="foot">物理：对「下一观测的 latent」做流匹配；C=文本前缀+历史+编码动作。推理从 τ=1 噪声积到 τ=0。</p>
+<div class="eq">Eq.(6)–(8)  v_k=v_min+k/(K−1)·(v_max−v_min);  L_V=−E log p_ψ(b_{q(Ĝ_t)} | u_t);  V_ψ=Σ_{k∈I_t} softmax(ℓ_k/T_v)·v_k</div><p class="foot">物理：value 被当作「下一个 token 是哪个 return bin」的分类问题；标量读出只在该子集 bin 上重新归一化；T_v 是读出温度。</p>
+<div class="eq">Eq.(9)  δ_t = r_t + γ(1−d_t)V_ψ(u_{t+1}) − V_ψ(u_t);  Â_t = δ_t + γλ(1−d_t)Â_{t+1};  Ĝ_t = Â_t + V_ψ(u_t)</div><p class="foot">物理：标准 GAE；d_t 是真实 episode 终止（成功截断），Ĝ 给 value 做监督。γ=0.994、λ=0.95。</p>
+<div class="eq">Eq.(10)(11)  ρ_{t,j}(θ)=π_θ(y_{t,j}|c_{t,j})/π_old(y_{t,j}|c_{t,j});  L_π=−E_t[ (1/|J_t|)Σ_j min{ρÂ, clip(ρ,1±ε)Â} ]</div><p class="foot">物理：因为策略是自回归离散 token，可以精确算每个动作 token 的似然比；J_t 只保留实际执行的动作 token（mask prompt 与成功后未执行的）。</p>
+<div class="eq">Eq.(4)  ô_{t+1} ∼ p_φ(· | c_text, h_t, Enc(a_t))</div><p class="foot">物理：闭环推理每步：复合画布生成→拆成三视角→回给策略；只保留固定长度的最近历史以控制上下文与延迟。</p>
+</section>
+
+<section>
+  <h2>4. 核心代码（带物理意义注释）</h2>
+
+<p class="foot"><b>代码解读</b>：物理意义=让策略在「能画出来的未来」里练，再把能力带回真机；为什么=真机样本贵、仿真有 gap，而世界模型能按任务/场景扩容；必须在任务多样性、初始场景多样性、WM 保真度三轴同时加，否则 RL 会钻模型误差的空子；出处=§3（Eq.2–4）、§4（任务定义 Eq.5）、§5（Eq.6–11）、Appendix B.2（PPO 超参）；<b>依论文重建，非官方源码</b>；优势=评测在 228 个未见真机任务上、发现 WM 成功率与真机 r=0.99；代价=WM 推理贵（生成 4 步蒸馏后仍 ~4 s/chunk）、insertion 等精细任务相关性为负。</p>
+<h3>4.1 变量表</h3>
+<table>
+<tr><th>变量</th><th>形状/取值</th><th>物理意义</th></tr>
+<tr><td>o_t</td><td>head + 2 wrist 图像</td><td>t 时刻三视角观测</td></tr>
+<tr><td>a_t</td><td>14 个 query-value 动作</td><td>双臂 Δ(x,y,z,roll,pitch,yaw,gripper)，每动作 14 个 token 对</td></tr>
+<tr><td>g / h_t^π</td><td>文本 / 历史</td><td>任务指令 / 图像+过去动作块交替的历史</td></tr>
+<tr><td>p_φ</td><td>Omni，冻结</td><td>世界模型：预测下一观测（不是策略动作）</td></tr>
+<tr><td>T=(d_obj,d_act,d_con,d_rubric,S)</td><td>—</td><td>任务 = 对象/动作/约束/success rubric/初始场景集合 S</td></tr>
+<tr><td>S</td><td>N 个初始三视角观测</td><td>同一任务的不同初始场景；规模实验里每题 16 个</td></tr>
+<tr><td>V_ψ(u_t)</td><td>标量</td><td>离散 return bins 的期望值读出（u_t=(o_t,g)）</td></tr>
+<tr><td>d_t, γ, λ, ε</td><td>0/1; .994; .95; .2</td><td>终止标志 / 折扣 / GAE 迹 / PPO clip</td></tr>
+<tr><td>J_t</td><td>token 位置集合</td><td>第 t 次交互实际执行的动作 token 位置（prompt 与未执行动作被 mask）</td></tr>
+<tr><td>ρ_{t,j}</td><td>标量</td><td>当前/旧策略对第 j 个动作 token 的似然比</td></tr>
+</table>
+<h3>4.2 PPO 一步（重建）</h3>
+<pre><code># 输入：冻结世界模型 W、VLA 策略 π_θ、value V_ψ、VLM reward、任务池 {T}
+def ppo_round(tasks, W, pi_old, V, reward_vlm, gamma=0.994, lam=0.95, eps=0.2):
+    # ① 采样任务与初始场景（success-rate curriculum 保证每题都被采到）
+    batch = []
+    for T in curriculum_sample(tasks):
+        o = sample_initial_scene(T.S)
+        # ② 在 WM 里闭环滚动 16 次交互；每次策略出 4 动作 chunk，WM 生成下一组三视角
+        for t in range(16):
+            obs_tok = pi_old.encode_obs(o)                # 只 prefill 新视觉 token；KV 复用
+            a = pi_old.act_autoregressive(obs_tok, T.g)   # 4 个动作 × 14 个并行解码 query
+            o_next = W.generate(o, Enc(a))                 # Eq.4，WM 生成（不是真机）
+            batch.append(dict(u=(o, T.g), a=a, logp_old=logp(a), next_u=(o_next, T.g)))
+            o = o_next
+        # ③ VLM reward 判断 rollout 是否达成 success rubric；成功的截断到第一次成功处
+        r_T = reward_vlm(T.g, T.rubric, batch_rollout)     # 稀疏任务结局奖励
+    # ④ GAE + value 目标（value 是离散 return bins 的 next-token 分类）
+    for t in reversed(range(len(batch))):
+        delta = r_t + gamma * (1 - done_t) * V(batch[t+1].u) - V(batch[t].u)
+        adv_t = delta + gamma * lam * (1 - done_t) * adv_next   # Eq.9
+        return_t = adv_t + V(batch[t].u)                         # Ĝ_t
+    # ⑤ token 级 PPO：prompt 与「第一次成功后未执行的动作」不进 J_t
+    for t in batch:
+        norm_adv = normalize_over_valid_steps(adv_t)             # 跨所有 |J_t|&gt;0 的 step
+        for j in executed_action_tokens(t):
+            rho = exp(logp_theta(t.a[j] | ctx) - logp_old(t.a[j] | ctx))   # Eq.10
+            loss += -min(rho * norm_adv, clip(rho, 1-eps, 1+eps) * norm_adv) / len(J_t)  # Eq.11
+    update(pi_theta, loss); update(V, value_ce(V, return_t))    # Eq.7
+</code></pre>
+<p class="foot"><b>超参（Appendix B.2.1 表 5）</b>：每轮 rollout 预算 256/1,024/4,096/16,384 条轨迹（对应 16/64/256/1,024 任务）；episode horizon 16 次交互（每次一个 4 动作 chunk）；Adam β=.9/.95 ε=1e-8；策略 lr 2e-6，value lr 1e-5；weight decay 0/0.1；梯度裁剪 1.0；每轮 4 个 minibatch/模型、1 个 PPO epoch；γ=.994、λ=.95、ε_PPO=.2；采样温度 1.0、top-p 1.0、无 top-k。<b>世界模型训练</b>：17,000 次继续训练 + DMD（25→4 步）；AdamW，base lr 5e-5（DMD 1e-6）。</p>
+
+</section>
+
+<section>
+  <h2>5. 结果数字</h2>
+
+<table>
+<tr><th>设置</th><th>228 个未见真机任务成功率</th><th>说明</th></tr>
+<tr><td>SFT 基座</td><td>41.58%</td><td>同一 SFT checkpoint</td></tr>
+<tr><td>16 任务</td><td>48.60%</td><td>256 条轨迹/轮</td></tr>
+<tr><td>64 任务</td><td>58.33%</td><td>1,024 条/轮</td></tr>
+<tr><td>256 任务</td><td>66.23%</td><td>4,096 条/轮</td></tr>
+<tr><td><b>1,024 任务</b></td><td><b>70.70%</b></td><td>16,384 条/轮；每题 16 个初始场景，共 16,384 场景</td></tr>
+<tr><td>初始场景消融（towel grasp）</td><td>1 场景：WM 35.63% / 真机 20%；16 场景：71.25% / 55%</td><td>超过 16 后趋于平台（256 场景不再显著提升）</td></tr>
+<tr><td>WM 离线策略评估</td><td>5 个 checkpoint 的 WM 成功率 vs 真机：Pearson r=0.99</td><td>按技能：insertion r=−0.651、straighten 0.342、fold 0.364 最弱</td></tr>
+<tr><td>其他收益</td><td>成功任务完成时间 −40.5%；指令跟随错误减少</td><td>摘要 &amp; §6.4</td></tr>
+</table>
+
+</section>
+
+<section>
+  <h2>6. 坑与边界</h2>
+
+<ul>
+<li><b>WM 不是通用可靠评估器</b>：整体 r=0.99，但 insertion 是负相关（−0.651）。真机 insertion 会碰倒容器而 WM 常没预测到；straighten 会误以为物体已经摆正。</li>
+<li><b>初始场景多样性是隐藏的主轴</b>：单场景时 WM 训练成功接近 100%，但 held-out 场景 WM 仅 35.63%、真机 20%。没有场景多样性，任务数再多也可能是刷 WM 分数。</li>
+<li><b>1,024 任务/16,384 场景的构造是 agent 流水线</b>（场景编辑 + head→wrist 合成 + 静态/rollout 两轮 review），不是人工；复现门槛在流水线而非 PPO。</li>
+<li><b>只用 PPO 的 token 级比率</b>：动作被离散成文本 token 才可行；对连续动作的 flow VLA 不直接适用。</li>
+<li><b>训练任务与测试技能分布不同</b>：测试含 grasp-then-manipulate 组合，训练中 place/insert 等任务大多「已握好」；所以泛化结论要按组合任务看。</li>
+<li>无公开代码链接；项目页只有视频/图。WM 推理 3.97 s/chunk（已 DMD 到 4 步），比 Cosmos3 Nano（11.06 s）快但仍是瓶颈。</li>
+</ul>
+
+</section>
+
+<section>
+  <h2>7. 证据级别与入口</h2>
+
+<div class="warn">L2：arXiv:2612.35592v2 论文 PDF（§1–§7、Appendix A/B/C、表 1–5、图 6–8）。未找到公开代码；代码块为依论文重建。</div>
+<p class="foot">相关：<a href="rehearsal.html">Rehearsal / RIMPO（另一种世界模型 RL 配方）</a> ｜ <a href="reward-r1.html">Robotic Reward-R1（奖励模型）</a> ｜ <a href="wevo.html">WEVO（人形全身 VLA 的视频 WM RL）</a> ｜ <a href="index.html">Wiki 索引</a></p>
+
+</section>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DAPC 精读：Flow-VLA 强化学习里「一个优势、多个去噪步」的信用分配</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<header class="hero">
+  <h1>DAPC 精读：Flow-VLA 强化学习里「一个优势、多个去噪步」的信用分配</h1>
+  <p class="sub">环境只给每个 action chunk 一个优势 A～；K 个随机去噪步怎么分：Static 线性 ramp (τ+1)/K ／ Learned 用去噪 critic V_τ 做 τ-Bellman 残差修正</p>
+  <p class="meta">L2（正文 §3–§6 + Appendix A/B 实现细节；论文未给代码链接） · <a href="https://arxiv.org/abs/2612.30083">arXiv:2612.30083</a> · 2026-12-18 · Lang Qin 等 10 人（含 Axel Laborieux 等）· π0 / LIBERO · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+</header>
+<nav class="top">
+  <a href="index.html">索引</a>
+  <a href="sonic.html">SONIC</a>
+  <a href="groot.html">GR00T</a>
+  <a href="helix.html">Helix</a>
+  <a href="pi0.html">π0 / π0.5</a>
+  <a href="astra.html">ASTRA</a>
+  <a href="fast-wam.html">Fast-WAM</a>
+  <a href="giga-brain.html">GigaBrain RAMP</a>
+  <a href="vampo.html">VAMPO</a>
+  <a href="eva.html">EVA</a>
+  <a href="creflow.html">CreFlow</a>
+  <a href="worldvln.html">WorldVLN</a>
+  <a href="fact.html">FACT</a>
+  <a href="dreamavoid.html">DreamAvoid</a>
+  <a href="tau0-wm.html">τ0-WM</a>
+  <a href="data-loops.html">闭环数据</a>
+  <a href="rl-token.html">RL Token</a>
+  <a href="gigabrain-r0.html">GigaBrain-R0</a>
+  <a href="pivot.html">PIVOT/TRFO</a>
+  <a href="dapc.html">DAPC</a>
+  <a href="rehearsal.html">Rehearsal</a>
+  <a href="scale-wm-rl.html">Scaling WM-RL</a>
+  <a href="reward-r1.html">Reward-R1</a>
+  <a href="wevo.html">WEVO</a>
+  <a href="native-rua.html">Native-RUA</a>
+</nav>
+
+<section>
+  <h2>1. 定位与论文信息</h2>
+
+<table>
+<tr><th>项</th><th>值</th></tr>
+<tr><td>问题</td><td>flow-based VLA 生成一个 action chunk 要经过 K 个随机去噪步，但 RL 只给 chunk 一个优势。这个优势该记到哪一步？（单步 PPO 只用随机抽一步；pooled/chain PPO 把整条链当一个比率）</td></tr>
+<tr><td>核心主张</td><td>把「信用规则」拆成固定结构 + 可学残差：c_{t,τ} = w_τ A_t + r_{t,τ}。Static 取 w_τ=(τ+1)/K（越靠后的步越像最终动作）；Learned 取 αA+(1−α)(y_τ−V_τ)，V_τ 是在 (s, x^τ, τ) 上训练的带 τ 去噪 critic。二者都逐去噪步算 PPO 比率。</td></tr>
+<tr><td>作者 / 日期</td><td>Lang Qin, Jingwen Li, Xiang Wang, Juan Gabriel Kostelec, Christos Sourmpis, Axel Laborieux 等 · arXiv:2612.30083v1 · 2026-12-18</td></tr>
+<tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2612.30083">arXiv:2612.30083</a> · 未找到公开代码（论文无 github 链接）</td></tr>
+<tr><td>证据级别</td><td>L2：正文 §3 公式 (1)–(10)、§4 协议、§5 表、Appendix A/B；重建代码</td></tr>
+</table>
+<h3>Marr 三层</h3>
+<table>
+<tr><th>层级</th><th>内容</th></tr>
+<tr><td>L1 计算理论</td><td>把一个 chunk 的结局信用分配给「产生这个动作的多个随机去噪决策」。天然约束：去噪链是随机的、策略只有逐步转移密度而无整条动作的闭式似然；环境奖励只在 chunk 末端给一次。要减少的是「用随机一步代表整条链」的方差。</td></tr>
+<tr><td>L2 表征与算法</td><td>共同随机代理：每步比率 ρ_τ 与行为权重 β_τ；信用 c_τ = w_τ A + r_τ。Static：固定 ramp；Learned：去噪 critic V_τ(s,x^τ,τ) 的 τ-Bellman 残差 y_τ−V_τ；联合标准化后再做逐步截断 PPO。</td></tr>
+<tr><td>L3 实现</td><td>π0 / LIBERO；K=4 去噪步；执行 chunk=5；32 个训练环境、4 加速器、全局 batch 2048、micro 64、2 个 rollout epoch、4 个 PPO epoch、共 400 次外层更新；学后 α=0.5、γ_d=0.95、λ_a=0.1、m=0.01、双裁剪、行为过滤。</td></tr>
+</table>
+                
+</section>
+
+<section>
+  <h2>2. 流程图</h2>
+<div class="svgbox"><img src="dapc-flow.svg" alt="DAPC 去噪步信用分配流程图" style="max-width:100%"></div>
+</section>
+
+<section>
+  <h2>3. 关键公式与物理意义</h2>
+<div class="eq">Eq.(1)  x_t^{τ+1} = μ_{θ,τ}(s_t, x_t^τ) + ς_τ ε_τ,  ε_τ∼N(0,I), τ=0..K−1</div><p class="foot">物理：每个去噪步是一个随机转移；K 个转移共同决定最终 action chunk。评估时步间确定性，但初始潜仍采样。</p>
+<div class="eq">Eq.(2)  ρ_τ = exp(ℓ_{θ,τ} − ℓ_{p,τ}),  β_τ = exp(ℓ_{p,τ} − ℓ_{b,τ})</div><p class="foot">物理：ρ_τ=当前/近端策略的比率；β_τ=近端/行为策略的行为修正权重（保存坐标上的 log-density）。</p>
+<div class="eq">Eq.(3)  L = −E_t[ (1/|S|) Σ_{τ∈S} β_τ · q(ρ_τ, c̃_τ) ],  q(r,c) = min(rc, clip(r,1±ε)c)</div><p class="foot">物理：对「被评分的去噪步」取平均；c̃_τ 是标准化信用。方法差别在于把哪一步放进 S、怎么把多步比率合并、以及 c̃_τ 怎么算。</p>
+<div class="eq">Static:  c_{t,τ} = ((τ+1)/K)·A_t  (即 w_τ=(τ+1)/K, r=0)</div><p class="foot">物理：越晚的去噪步（越接近最终动作）分到越多的优势；K=4 时权重 = [0.25, 0.5, 0.75, 1]。</p>
+<div class="eq">Learned:  c_{t,τ} = α·A_t + (1−α)·(y_{t,τ} − V_{t,τ})</div><p class="foot">物理：A 给方向，去噪 critic 的残差给「这一步比从这步出发的平均未来好多少」。</p>
+<div class="eq">Eq.(5)  y_{t,τ} = γ_d V_{t,τ+1} + (1−γ_d)·Ĝ_t (τ&lt;K−1);  y_{t,K−1} = Ĝ_t</div><p class="foot">物理：沿去噪链的 Bellman 目标；Ĝ=A+B 是 rollout 时存下的回报目标，B 是时间值头沿去噪路径的平均基线。</p>
+<div class="eq">Eq.(6)  L_d = (1/K)Σ_τ H(V_τ − y_τ) + λ_a H(V_0 − B̂) + (1/(K−1))Σ_{τ&lt;K−1} [V_τ − V_{τ+1} + m]_+</div><p class="foot">物理：Huber 回归 + 「τ=0（纯噪声）的值贴住时间基线 B̂」的锚 + 去噪越往后价值不应变差的单调项（hinge）。</p>
+<div class="eq">Eq.(7)–(9)  c_τ = a_τ·A + z^g_τ + z^e_τ （a_τ=α+(1−α)(1−γ_d) 等）</div><p class="foot">物理：Learned 信用可精确分解为：解析 schedule + 基线差项 z^g + 链内 critic 变化项 z^e；说明它不是无偏优势，只是启发式代理。</p>
+</section>
+
+<section>
+  <h2>4. 核心代码（带物理意义注释）</h2>
+
+<p class="foot"><b>代码解读</b>：物理意义=把 chunk 的结局好坏按「哪一步去噪更关键」分配；为什么=只用随机一步（single-step）方差大，pooled 把整条链压成一个比率又失去细粒度信用；出处=§3.1 Eq.1–4、§3.2 Eq.5–9、Appendix B；<b>依论文重建，非官方源码</b>；优势=改动局限在信用/损失，接口与 PPO 相同；代价=Learned 多一个 critic 与 3 个超参，收益依赖任务。</p>
+<h3>4.1 变量表</h3>
+<table>
+<tr><th>变量</th><th>形状</th><th>物理意义</th></tr>
+<tr><td>s_t / x_t^τ</td><td>观测 / [H_a,d_a]</td><td>决策时的观测；第 τ 步去噪中的动作潜</td></tr>
+<tr><td>K</td><td>4</td><td>去噪步数</td></tr>
+<tr><td>A_t</td><td>标量</td><td>rollout 时存下的环境时间 GAE 优势</td></tr>
+<tr><td>B_t / Ĝ_t</td><td>标量</td><td>时间值头基线的 K 步平均 / 回报目标 A+B</td></tr>
+<tr><td>V_τ</td><td>标量</td><td>去噪 critic：在 (s, x^τ, τ) 上预测「从这里到最终动作的平均回报」</td></tr>
+<tr><td>y_τ</td><td>标量</td><td>τ-Bellman 目标（Eq.5）</td></tr>
+<tr><td>α, γ_d</td><td>0.5 / 0.95</td><td>混合系数 / 沿去噪链的折扣</td></tr>
+<tr><td>λ_a, m</td><td>0.1 / 0.01</td><td>锚损失权重 / 单调项的 margin</td></tr>
+<tr><td>w_τ</td><td>标量</td><td>Static 的步权重 (τ+1)/K</td></tr>
+<tr><td>ℓ_{θ,τ}, ℓ_{p,τ}, ℓ_{b,τ}</td><td>标量</td><td>当前 / 近端 / 行为策略在第 τ 步的 log-density</td></tr>
+<tr><td>ρ_τ, β_τ</td><td>标量</td><td>概率比 / 行为重要性修正</td></tr>
+<tr><td>c̃_τ</td><td>标量</td><td>联合标准化后的信用（Eq.4：跨样本×K×4 进程）</td></tr>
+</table>
+<h3>4.2 信用计算与损失（重建）</h3>
+<pre><code># 输入：已保存的 K 步去噪链、A_t/B_t/G_hat、当前策略、critic、rollout 数据
+# 输出：actor 损失 L_pi（critic 损失 L_d 另行反传）
+def dapc_credit(s, x_steps, A_t, G_hat, B_t, V, alpha=0.5, gamma_d=0.95, mode=&quot;learned&quot;):
+    # ① 去噪 critic 的 τ-Bellman 目标（Eq.5）——物理：越接近干净动作，越接近真实回报
+    y = [gamma_d * V(s, x_steps[tau+1], tau+1) + (1-gamma_d) * G_hat
+         for tau in range(K-1)] + [G_hat]   # 全部 detach
+    # ② 信用：Static=固定 ramp；Learned=A 方向 + critic 的 τ-残差
+    if mode == &quot;static&quot;:
+        raw = [(tau + 1) / K * A_t for tau in range(K)]      # Eq. §3.2
+    else:
+        raw = [alpha * A_t + (1 - alpha) * (y[tau] - V(s, x_steps[tau], tau))
+               for tau in range(K)]                            # Eq. §3.2
+    # ③ 联合标准化（Eq.4）：统计量用 loss mask 内的全部样本×K 步（行为过滤前）
+    c_tilde = (raw - mean(raw)) / (std(raw) + 1e-5)
+    return y, c_tilde
+
+def dapc_actor_loss(batch, pi, pi_old, critic, eps=0.2):
+    loss = 0.0
+    for tr in batch:
+        y, ctil = dapc_credit(tr.s, tr.x_steps, tr.A, tr.G_hat, tr.B, critic)
+        for tau in range(K):                              # ④ 每个去噪步都单独算比率
+            rho = exp(logp(pi, tr.x_steps[tau], tau, tr.s)
+                      - logp(pi_old, tr.x_steps[tau], tau, tr.s))   # Eq.2
+            beta = exp(logp(pi_old, tr.x_steps[tau], tau, tr.s)
+                       - tr.logp_behavior[tau])                       # 行为修正
+            loss += -beta * min(rho * ctil[tau], clip(rho, 1-eps, 1+eps) * ctil[tau])
+    return loss / (len(batch) * K)
+# critic 另算 L_d = Huber(V_τ, y_τ) 的均值 + λ_a·Huber(V_0, B_t) + 单调 hinge（Eq.6）
+</code></pre>
+<p class="foot">论文 Table 1 的对比：Single-step（随机抽一步，只用 A）、Gated（single-step+数据供给门控）、Chain PPO（K+1 项 pooled 比率）、Uniform（每步 A）、Pooled（pooled K 项）、Analytic（w_τ 用解析系数 a_τ）、DAPC-Static、DAPC-Learned。<b>负信用-dual clipping</b> 与 <b>行为权重过滤</b> 见 Appendix B；论文 §4 说明部分对照（如 Static vs Single-step 的数据到达量）并未完全对齐，他们用 Gated 对照并在 Object 上承认 count gate 失败。</p>
+
+</section>
+
+<section>
+  <h2>5. 结果数字</h2>
+
+<table>
+<tr><th>方法（均值 / 第 400 次更新）</th><th>Goal</th><th>Spatial</th><th>Object</th><th>Long</th></tr>
+<tr><td>Single-step PPO</td><td>82.1 / 86.8</td><td>86.5 / 92.8</td><td>—</td><td>—</td></tr>
+<tr><td>Chain PPO</td><td>86.3 / 90.8</td><td>88.9 / 92.8</td><td>—</td><td>—</td></tr>
+<tr><td>FlowNoise（局部适配的 π_RL）</td><td>70.3 / 78.4</td><td>92.0 / 95.6</td><td>97.6 / 97.6</td><td>50.9 / 41.6</td></tr>
+<tr><td><b>DAPC-Static</b></td><td><b>88.5 / 93.2</b></td><td><b>93.5 / 96.2</b></td><td>92.6 / 77.8</td><td>71.8 / 74.6</td></tr>
+<tr><td><b>DAPC-Learned</b></td><td>84.8 / 88.0</td><td>92.5 / 96.4</td><td><b>96.6 / 98.2</b></td><td><b>75.5 / 82.2</b></td></tr>
+</table>
+<ul>
+<li>Static 在与 Single-step 的「匹配更新」比较中 Goal +6.40pp、Spatial +7.00pp（8 个检查点均值差）；匹配接收数据时 Goal 只 near-close（+1.20pp），Spatial +3.60pp。</li>
+<li>Learned vs Static：Goal −3.70pp、Spatial −1.05pp（≈）、Object +3.98pp、Long +3.73pp（匹配更新）。</li>
+<li>摘要：Learned 在 Object 最后 100 次更新维持 98.2–99.0%；Static 掉到 77.8%；Long 82.2% vs 74.6%。</li>
+<li>论文结论限定：fixed schedule 已是强基线；learned 的收益因任务/预算而异；<b>没有哪一版处处最好</b>。</li>
+</ul>
+
+</section>
+
+<section>
+  <h2>6. 坑与边界</h2>
+
+<ul>
+<li><b>标准化会改变固定权重的含义</b>：Eq.(10) 显示即使 w_τ 全正，标准化后也会出现「步相关的偏移」甚至让某些步的信用变号（K=4 且 A 恒为 1 时 Static 归一化 ≈ [−1.342, −0.447, 0.447, 1.342]，Uniform 全 0）。所以「正权重」≠「正信用」。</li>
+<li><b>Learned 不是无偏优势</b>：z^g、z^e 的存在（Eq.7–9）意味着不能用「与 A 的回归斜率」证明它可忽略；论文本身用 Analytic 消融来检验残差项。</li>
+<li><b>预算对齐难</b>：不同速度的方法接收的数据量不同；作者用一个 Gated 对照对齐首次使用容器数，Object 上 count gate 失败，Object 的数字要谨慎。</li>
+<li>FlowNoise 是「共享预算下的本地适配」，不是对 π_RL 原文的复现（原文用 64 env / 8 rollout epochs / 500 epochs）。</li>
+<li>只在 π0/LIBERO 上、K=4；对更大 K、其他 flow VLA（π0.5 等）未验证。</li>
+<li>无公开代码链接；实现细节在 Appendix B（丢弃率、dual clip、behavior filter、数据容器大小 14–16 等）。</li>
+</ul>
+
+</section>
+
+<section>
+  <h2>7. 证据级别与入口</h2>
+
+<div class="warn">L2：arXiv:2612.30083v1（§3 Eq.1–10、§4 协议、§5 表 2–3、Appendix B 实现细节）。未找到公开代码，代码为依论文重建。</div>
+<p class="foot">相关：<a href="pivot.html">PIVOT / TRFO（另一种 flow 策略改进目标）</a> ｜ <a href="vampo.html">VAMPO（视频去噪器的 GRPO）</a> ｜ <a href="eva.html">EVA</a> ｜ <a href="index.html">Wiki 索引</a> ｜ <a href="../wam-rl-posttraining.html">博客：RL 后训练</a></p>
+
+</section>
+
+</div>
+</body>
+</html>

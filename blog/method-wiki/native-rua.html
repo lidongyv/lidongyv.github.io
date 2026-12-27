@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Native-RUA 精读：把 VLM 后训练成「写机器人代码」的 robot-use agent</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<style id="ldy-backbar-css">
+/* a bar in the flow at the very top: cannot be missed, whatever the page does */
+.ldy-topbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+ padding:9px 14px;background:#12141a;color:#eef1f6;border-bottom:1px solid rgba(255,255,255,.12);
+ font:13.5px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+ position:relative;z-index:2147483000}
+.ldy-topbar a{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;
+ color:#dfe7f5;text-decoration:none;font-weight:560;border:1px solid rgba(255,255,255,.14)}
+.ldy-topbar a:hover{background:rgba(255,255,255,.12);color:#fff}
+.ldy-topbar a.ldy-topbar__home{background:#2563eb;border-color:#2563eb;color:#fff}
+.ldy-topbar a.ldy-topbar__home:hover{background:#3b82f6}
+.ldy-topbar__hint{margin-left:auto;font-size:12px;color:#8b95a7}
+
+/* the same thing, floating, for long pages */
+.ldy-backbar{position:fixed;left:14px;bottom:14px;z-index:2147483000;display:flex;gap:6px;
+ font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.ldy-backbar a{display:inline-flex;align-items:center;gap:5px;padding:7px 12px;border-radius:999px;
+ color:#fff;text-decoration:none;background:rgba(18,20,26,.85);border:1px solid rgba(255,255,255,.16);
+ box-shadow:0 2px 12px rgba(0,0,0,.28);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+ font-weight:560;letter-spacing:.01em;transition:background .15s ease,transform .15s ease}
+.ldy-backbar a:hover{background:rgba(38,44,58,.95);transform:translateY(-1px)}
+.ldy-backbar a.ldy-backbar__home{background:rgba(37,99,235,.92)}
+.ldy-backbar a.ldy-backbar__home:hover{background:rgba(59,130,246,.98)}
+@media print{.ldy-backbar,.ldy-topbar{display:none}}
+</style>
+<div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
+<div class="wrap">
+<header class="hero">
+  <h1>Native-RUA 精读：把 VLM 后训练成「写机器人代码」的 robot-use agent</h1>
+  <p class="sub">Qwen3.5-9B + 冻结 ViT：CPT → SFT（恢复保真掩码 + 数字 W1 损失）→ 多轮在线 GRPO（guarded turn advantage）+ 自生成轨迹巩固 SFT</p>
+  <p class="meta">L2（正文 + Appendix；官方仓库 github.com/WZDTHU/NativeRUA 含 train_rl.sh / configs） · <a href="https://arxiv.org/abs/2612.28879">arXiv:2612.28879</a> · 2026-12-17 · Zidong Wang, Bolun Wang, Zile Wang 等 21 人 · Native-RUA-9B · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+</header>
+<nav class="top">
+  <a href="index.html">索引</a>
+  <a href="sonic.html">SONIC</a>
+  <a href="groot.html">GR00T</a>
+  <a href="helix.html">Helix</a>
+  <a href="pi0.html">π0 / π0.5</a>
+  <a href="astra.html">ASTRA</a>
+  <a href="fast-wam.html">Fast-WAM</a>
+  <a href="giga-brain.html">GigaBrain RAMP</a>
+  <a href="vampo.html">VAMPO</a>
+  <a href="eva.html">EVA</a>
+  <a href="creflow.html">CreFlow</a>
+  <a href="worldvln.html">WorldVLN</a>
+  <a href="fact.html">FACT</a>
+  <a href="dreamavoid.html">DreamAvoid</a>
+  <a href="tau0-wm.html">τ0-WM</a>
+  <a href="data-loops.html">闭环数据</a>
+  <a href="rl-token.html">RL Token</a>
+  <a href="gigabrain-r0.html">GigaBrain-R0</a>
+  <a href="pivot.html">PIVOT/TRFO</a>
+  <a href="dapc.html">DAPC</a>
+  <a href="rehearsal.html">Rehearsal</a>
+  <a href="scale-wm-rl.html">Scaling WM-RL</a>
+  <a href="reward-r1.html">Reward-R1</a>
+  <a href="wevo.html">WEVO</a>
+  <a href="native-rua.html">Native-RUA</a>
+</nav>
+
+<section>
+  <h2>1. 定位与论文信息</h2>
+
+<table>
+<tr><th>项</th><th>值</th></tr>
+<tr><td>问题</td><td>VLA/WAM 只学短时动作块；要「多轮纠错」通常得靠外挂感知/抓取模块或逐步动作。能否让一个开放权重 VLM 直接产出可执行的 Python 子目标，并用标定相机几何做精确 3D 运动？</td></tr>
+<tr><td>核心主张</td><td>Native-RUA：VLM 在 RGB 上定位 2D 目标 → 标定几何把点抬成 3D 锚点 → 生成为对象相对运动的 Python 代码 → 有守卫的执行器返回新观测 + 结构化回执；状态版本化记忆跨子目标保留锚点。训练 = CPT → SFT → 迭代在线 GRPO + 巩固 SFT。</td></tr>
+<tr><td>作者 / 日期</td><td>Zidong Wang, Bolun Wang, Zile Wang, Runjia Qian, ... Yangguang Li（21 人）· arXiv:2612.28879v1 · 2026-12-17</td></tr>
+<tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2612.28879">arXiv:2612.28879</a> · 官方仓库 <a href="https://github.com/WZDTHU/NativeRUA">WZDTHU/NativeRUA</a>（有 <code>scripts/train_rl.sh</code>、<code>scripts/train_sft.sh</code>、<code>configs/*.json</code>）· HF 模型合集 Good-Fellow/nativerua</td></tr>
+<tr><td>证据级别</td><td>L2：正文 §3.4、Appendix E/F（Eq.3、4、15–19、表 7）+ 仓库结构（已核对 README）</td></tr>
+</table>
+<h3>Marr 三层</h3>
+<table>
+<tr><th>层级</th><th>内容</th></tr>
+<tr><td>L1 计算理论</td><td>让机器人用自然语言指令做多步、可纠错的精细操作，并给出可检查的执行理由。天然约束：2D 像素感知没有度量信息，必须借助标定几何得到 3D；一步失败很常见，所以策略必须会检查、重试、回退；真实执行有后果，代码必须受控（沙箱、原语边界、异常回报）。</td></tr>
+<tr><td>L2 表征与算法</td><td>动作原语从「一步增量」改成「可执行 Python 子目标」：代码里带 2D 点→3D 锚的几何、对象相对位移、循环/条件；状态版本化记忆管理过期的 3D 锚点；RL 用多轮 GRPO 的 guarded turn-level advantage（豁免早期观察轮的负优势 + 负梯度总量上限）+ 自生成成功轨迹的巩固 SFT。</td></tr>
+<tr><td>L3 实现</td><td>Qwen3.5-9B（9.0B 可训参数，hidden 4096，32 层，24 Gated-DeltaNet 线性注意力 + 8 GQA，16 Q / 4 KV 头）；冻结 415.9M ViT（27 层，1152 维）；CPT 1 epoch（跨 benchmark 机器人代码 + 127k CoT VQA）；SFT 3/5 epochs；在线 RL 2/4/14 轮（RoboDojo/RoboTwin/LIBERO）；vLLM 异步 rollout；持久 Python 沙箱。</td></tr>
+</table>
+                
+</section>
+
+<section>
+  <h2>2. 流程图</h2>
+<div class="svgbox"><img src="native-rua-flow.svg" alt="Native-RUA 三阶段训练与执行流程图" style="max-width:100%"></div>
+</section>
+
+<section>
+  <h2>3. 关键公式与物理意义</h2>
+<div class="eq">Eq.(3)  L_SFT = −E_τ Σ_k m_k [ γ_r log π_θ(z_k | h_k) + log π_θ(c_k | h_k, z_k) ] + λ_num E_τ,t Σ_d p̃_θ,t(v_d)|v_d − v_t*|</div><p class="foot">物理：恢复保真掩码 m_k（异常/不可恢复的轮不进 loss）；区分推理 z 与代码 c 的权重 γ_r；数字 token 加一个数字级的 1D Wasserstein-1 正则——让「猜 4」比「猜 9」更接近真值 5。</p>
+<div class="eq">Eq.(4)  J_RL(θ)=E[ (1/G)Σ_i (1/L_i)Σ_k L_clip(θ; y_{i,k}, Ã_{i,k}) ] − β·D_KL(π_θ‖π_ref^(r)) − λ_anc·L_SFT(θ)</div><p class="foot">物理：每轮用当前 rollout 策略采 G 条多轮轨迹、按总输出长度 L_i 归一（短轨迹不被长轨迹稀释）；KL 锚到本轮参考；再加一项 SFT 锚防遗忘。</p>
+<div class="eq">F.1 Eq.(15)  Ā_{i,k} = 0 若 Â_i&lt;0 且 k ≤ k_exempt；否则 Â_i</div><p class="foot">物理：失败的轨迹往往前面的观察/定位是对的，只是后面接触失败；把最前面 k_exempt 个观察轮（k_exempt=1）的负优势清零，避免惩罚正确的定位与语法。</p>
+<div class="eq">F.1 Eq.(16)  S_+ / S_− = 组内正/负优势绝对值和;  γ_neg=min(1, α·S_+/max(S_−,ε));  Ã=Ā 若≥0，γ_neg·Ā 若&lt;0</div><p class="foot">物理：负优势总量被限制在正优势的 α 比例以内（α=0.18 RoboDojo / 0.45 RoboTwin / LIBERO clean-only），防止噪声负梯度压倒学习。</p>
+<div class="eq">F.2 Eq.(17)  ρ_{i,k,n}=π_θ(y|h,y_&lt;n)/π_θold(...);  w_{i,k,n}=sg[min(π_θold/π_rollout, c_max)]</div><p class="foot">物理：异步 rollout 引擎（vLLM）与训练器的分布有偏差，用截断重要性权重 w 修正（只在 RoboDojo 用：c_max=2.0）。</p>
+<div class="eq">F.2 Eq.(18)  ℓ_clip(ρ,A)=min(ρA, clip(ρ,1−ε_low,1+ε_high)A) 若 A≥0；max(min(ρA,clip(ρ)A), c_dual·A) 若 A&lt;0</div><p class="foot">物理：非对称 clip-higher：上界 1.28 比对下界 0.80 更宽（鼓励正 token 的探索）；dual-clip 的下限 c_dual=3.0 防止大负比率尖峰（仅 RoboDojo）。clip=(0.20,0.28)。</p>
+</section>
+
+<section>
+  <h2>4. 核心代码（带物理意义注释）</h2>
+
+<p class="foot"><b>代码解读</b>：物理意义=让 VLM 的「每一步为什么这么动」变成可执行、可检查、可修复的程序；为什么=短时动作块做不了多轮修正，而纯文本坐标又贵又不精确；代码 + 标定几何 + 守卫执行器能同时保留语义与度量精度；出处=§3.4、Appendix F.1–F.2（Eq.15–19）、表 7；<b>按论文重建（官方仓库有 train_rl.sh / configs，但本页未逐行读源码）</b>；优势=单 VLM 统一感知/计划/控制、可跨 benchmark、有真机双臂演示；代价=9B 模型、长上下文与推理成本、每个 benchmark 单独超参。</p>
+<h3>4.1 变量表</h3>
+<table>
+<tr><th>变量</th><th>形状/取值</th><th>物理意义</th></tr>
+<tr><td>y_{i,k}=(z_{i,k}, c_{i,k})</td><td>token 序列</td><td>第 i 条轨迹第 k 轮：先推理 z，再写代码 c</td></tr>
+<tr><td>K_i, L_i</td><td>int</td><td>该轨迹总轮数 / 总输出 token 数</td></tr>
+<tr><td>R_i</td><td>{0,1}</td><td>native evaluator 给的整条轨迹成功标签</td></tr>
+<tr><td>Â_i</td><td>标量</td><td>均值中心化的组优势 R_i − mean_j R_j（不除标准差）</td></tr>
+<tr><td>k_exempt</td><td>1</td><td>豁免负优势的初始观察轮数（RoboTwin/LIBERO 另含验证过的 pre-grasp）</td></tr>
+<tr><td>α</td><td>0.18 / 0.45</td><td>负优势总量上限比例（RoboDojo / RoboTwin）</td></tr>
+<tr><td>γ_neg</td><td>标量</td><td>负优势缩放因子（Eq.16）</td></tr>
+<tr><td>w_{i,k,n}</td><td>标量（sg）</td><td>rollout 引擎到训练的截断重要性权重（运行偏差修正）</td></tr>
+<tr><td>ε_low, ε_high</td><td>0.20 / 0.28</td><td>非对称 PPO clip 下/上界</td></tr>
+<tr><td>c_max, c_dual</td><td>2.0 / 3.0（RoboDojo）</td><td>rollout IS 截断 / 负优势 dual-clip 下限</td></tr>
+<tr><td>β, λ_anc</td><td>0–0.06 / .20–.30</td><td>KL 系数 / SFT 锚权重</td></tr>
+</table>
+<h3>4.2 在线 RL 的阶段 3（重建）</h3>
+<pre><code># 输入：Stage-2 参考模型 π_ref^(1)、模拟器（rollout engine 异步）、训练集状态
+# 输出：每轮的加固模型 π_ref^(r+1)（下一轮参考）
+def stage3(pi_ref, sim, R_rounds, G=8, k_exempt=1, alpha=0.45, eps_low=.20, eps_high=.28):
+    for r in range(1, R_rounds + 1):
+        pi_roll = serve_vllm(pi_ref)                        # 异步 rollout 引擎
+        # ① 采 G 条多轮轨迹：VLM 写 Python 子目标 → 沙箱/原语执行 → receipt 观测回填
+        trajs = [sim.run(pi_roll, s0, task) for _ in range(G)]
+        R = [traj.success for traj in trajs]
+        if sum(R) in (0, G): continue                       # 动态采样：全对/全错无梯度
+        A = [r - mean(R) for r in R]                        # 不除 std：防近满任务优势爆炸
+        # ② guarded turn-level advantage（Eq.15–16）
+        pos = sum(Ai for Ai in A if Ai &gt; 0)
+        neg = sum(abs(Ai) for Ai in A if Ai &lt; 0)
+        gamma_neg = min(1.0, alpha * pos / max(neg, 1e-8))
+        for i, tr in enumerate(trajs):
+            for k, turn in enumerate(tr.turns):
+                a_bar = 0.0 if (A[i] &lt; 0 and k &lt;= k_exempt) else A[i]
+                a_tilde = a_bar if a_bar &gt;= 0 else gamma_neg * a_bar
+                # ③ turn 内：逐 token 比率 + 行为权重 + 非对称 clip / dual clip
+                for n, tok in enumerate(turn.tokens):
+                    rho = exp(logp(pi, tok | turn.ctx) - logp(pi_ref, tok | turn.ctx))
+                    w = min(logp(pi_ref, tok) - logp(pi_roll, tok), 2.0) if used_IS else 1.0
+                    loss += -w * clip_obj(rho, a_tilde, eps_low, eps_high) / len(tr.tokens)
+        # ④ 优化：KL 到 π_ref^(r)，SFT 锚到 D_SFT^(r-1)（恢复保真掩码 + 数字 W1 损失）
+        update(pi, loss + beta * kl(pi, pi_ref) + lam_anc * sft_loss(pi, D_SFT))
+        # ⑤ 巩固：本轮「成功 + 零异常 + 轮数 ≤ K_concise」的新轨迹入 D_self，去重后并入 D_SFT
+        D_SFT = D_SFT | filter_success(tr for tr in trajs if tr.success and tr.turns_ok)
+        consolidate(pi, D_SFT)                              # 一小段 SFT，让新恢复行为进权重
+        pi_ref = copy(pi)                                  # 下一轮参考
+    return pi_ref
+</code></pre>
+<p class="foot"><b>Table 7 的配置（已核对）</b>：三套 benchmark 共用非对称 clip (0.20,0.28)；RoboDojo 无 KL（β=0）但启用 rollout 重要性修正 c_max=2.0 与 dual-clip c_dual=3.0；RoboTwin/LIBERO 有 KL (β∈[.055,.06]) 且 w≡1、无 dual-clip。R=2/4/14（RoboDojo/RoboTwin/LIBERO），G=8/6/8，global batch=128/64/48，学习率 1e-6/1.2e-6/1.2e-6，KL β=0/.055/.06→.055，锚 λ_anc=.30/.22/.20→.22，reasoning loss weight=1.0/.60/.60。每轮步数 10–16/48–62/~90。推理：temperature 0/0/1.0；最大轮数 80/40/40。</p>
+
+</section>
+
+<section>
+  <h2>5. 结果数字</h2>
+
+<table>
+<tr><th>基准</th><th>Native-RUA-9B 结果（原文）</th></tr>
+<tr><td>RoboDojo</td><td><b>51.3%</b> 成功率</td></tr>
+<tr><td>RoboTwin 2.0（随机化场景）</td><td><b>55.6%</b>（clean-only 训练后）</td></tr>
+<tr><td>LIBERO / LIBERO-PRO / LIBERO-Plus</td><td>三者平均 <b>84.4%</b></td></tr>
+<tr><td>真机</td><td>标定硬件上的双臂演示（Tianji Marvin M6）：运行时闭环可跑（论文 §4.3，定性）</td></tr>
+</table>
+<p class="foot">数据量（Stage 2，表 7）：RoboDojo 1,620 episode / 7,156 轮；RoboTwin 10,203 / 38,458 轮；LIBERO 6,410 / 29,189 轮。CPT：跨 benchmark 机器人代码 + 127k CoT VQA，1 epoch。</p>
+
+</section>
+
+<section>
+  <h2>6. 坑与边界</h2>
+
+<ul>
+<li><b>不是「VLA 动作策略」</b>：动作是生成的 Python 代码 + 机器人原语 + 标定几何；依赖 calibrated camera intrinsics/extrinsics 与持久沙箱。</li>
+<li><b>三套 benchmark 用不同配方</b>：是否 KL、是否有 rollout IS/dual-clip、是否 clean-only 负样本都不一样——不要混成一套超参。</li>
+<li>RL 超参敏感：k_exempt、负优势上限 α、clip-higher 上界都按 benchmark 调（表 7）。</li>
+<li><b>上下文成本</b>：32k prompt cap，LIBERO 平均 ~380 输出 token/轮、最多 40 轮；不是一次前向就结束。</li>
+<li>官方仓库有 train_rl.sh / configs，但本页没有逐行读源码；代码块是论文 Eq.15–19 的重建。仓库 README 说「没有外部 SAM3、depth 或冻结低层策略」。</li>
+<li>真机结果是演示性质（dual-arm，标定），不是大规模真机评测。</li>
+</ul>
+
+</section>
+
+<section>
+  <h2>7. 证据级别与入口</h2>
+
+<div class="warn">L2：arXiv:2612.28879v1（§3.4、Appendix E.1–F.2、表 7）；官方仓库 WZDTHU/NativeRUA（脚本/配置已列出，含 train_rl.sh）。</div>
+<p class="foot">相关：<a href="rl-token.html">RL Token</a> ｜ <a href="gigabrain-r0.html">GigaBrain-R0</a> ｜ <a href="index.html">Wiki 索引</a> ｜ <a href="../wam-rl-posttraining.html">博客：RL 后训练</a></p>
+
+</section>
+
+</div>
+</body>
+</html>

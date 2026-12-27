@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RL Token（RLT）精读：冻结 VLA 上的小型在线 RL 接口——及其 2026-12 家族</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<header class="hero">
+  <h1>RL Token（RLT）精读：冻结 VLA 上的小型在线 RL 接口——及其 2026-12 家族</h1>
+  <p class="sub">一个「[rl] token」的编码-解码瓶颈重建 VLA 嵌入 → 小 actor-critic 在 C=10 的动作块空间做局部修复（锚到 VLA 参考动作）</p>
+  <p class="meta">L2（论文正文 v2 + Appendix；未见官方代码） · <a href="https://arxiv.org/abs/2604.23073">arXiv:2604.23073</a> · 2026-04-24 / v2 2026-04-30 · Charles Xu, J. T. Springenberg, M. Equi, A. Amin, A. Esmail, S. Levine, L. Ke（Physical Intelligence）· 家族：Sight-RLT 2612.07033 · ARISE 2612.05720 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+</header>
+<nav class="top">
+  <a href="index.html">索引</a>
+  <a href="sonic.html">SONIC</a>
+  <a href="groot.html">GR00T</a>
+  <a href="helix.html">Helix</a>
+  <a href="pi0.html">π0 / π0.5</a>
+  <a href="astra.html">ASTRA</a>
+  <a href="fast-wam.html">Fast-WAM</a>
+  <a href="giga-brain.html">GigaBrain RAMP</a>
+  <a href="vampo.html">VAMPO</a>
+  <a href="eva.html">EVA</a>
+  <a href="creflow.html">CreFlow</a>
+  <a href="worldvln.html">WorldVLN</a>
+  <a href="fact.html">FACT</a>
+  <a href="dreamavoid.html">DreamAvoid</a>
+  <a href="tau0-wm.html">τ0-WM</a>
+  <a href="data-loops.html">闭环数据</a>
+  <a href="rl-token.html">RL Token</a>
+  <a href="gigabrain-r0.html">GigaBrain-R0</a>
+  <a href="pivot.html">PIVOT/TRFO</a>
+  <a href="dapc.html">DAPC</a>
+  <a href="rehearsal.html">Rehearsal</a>
+  <a href="scale-wm-rl.html">Scaling WM-RL</a>
+  <a href="reward-r1.html">Reward-R1</a>
+  <a href="wevo.html">WEVO</a>
+  <a href="native-rua.html">Native-RUA</a>
+</nav>
+
+<section>
+  <h2>1. 定位与论文信息</h2>
+
+<table>
+<tr><th>项</th><th>值</th></tr>
+<tr><td>问题</td><td>预训练 VLA 的通用操作能力很强，但精密接触任务（拧 M3 螺钉、穿扎带、插充电口/网口）需要几小时真机练习才能变快变稳；全量在线微调太贵、样本效率低。</td></tr>
+<tr><td>核心主张</td><td>给冻结 VLA 加一个可学的 <b>RL token</b>：用 encoder-decoder 重建 VLA 嵌入的瓶颈压出一个低维 readout；在线 RL 只训小 actor-critic，actor 以 VLA 的动作块为参考做局部修改并锚定到它。</td></tr>
+<tr><td>作者 / 日期</td><td>Charles Xu, Jost Tobias Springenberg, Michael Equi, Ali Amin, Adnan Esmail, Sergey Levine, Liyiming Ke（Physical Intelligence）· arXiv:2604.23073v1（2026-04-24）/ v2（04-30）· π0.6 base</td></tr>
+<tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2604.23073">arXiv:2604.23073</a> · <a href="https://pi.website/research/rlt">pi.website/research/rlt</a> · 未见官方代码/权重声明（PI 惯例）</td></tr>
+<tr><td>为什么现在讲它</td><td>2026-12 的多个在线 RL 工作（<a href="gigabrain-r0.html">GigaBrain-R0</a> 直接以 RLT 为最强基线：90.0% vs 98.0%）都以它为参照；同时它自己的家族在 12 月也有两个更新（Sight-RLT、ARISE）。</td></tr>
+<tr><td>证据级别</td><td>L2：正文 §IV（Eq.1–5、Algorithm 1）+ Appendix B/C 实现细节；无官方代码</td></tr>
+</table>
+<h3>Marr 三层</h3>
+<table>
+<tr><th>层级</th><th>内容</th></tr>
+<tr><td>L1 计算理论</td><td>用几小时真实交互把强先验 VLA 的「关键阶段」修好：更快、更稳、精度更高。天然约束：真机交互昂贵；VLA 表征高维、全量更新贵且样本低效；动作是连续高维 chunk；稀疏 +1 成功信号只在关键段末尾。</td></tr>
+<tr><td>L2 表征与算法</td><td>状态表征：瓶颈重建学出的 RL token z_rl；状态 x=(z_rl, 本体)。策略：小型高斯 actor 以参考块 ã 为条件输出 a_{1:C}，加 ‖a−ã‖² 的 KL 式正则与 50% reference dropout。评论家：两层 Q 集成的 off-policy TD（chunk 级 target），UTD=5。</td></tr>
+<tr><td>L3 实现</td><td>π0.6 冻结；RL token = 小 Transformer encoder（在原 token 序列后加 &lt;rl&gt; 学习嵌入）+ 自回归 decoder 重建 VLA 末层嵌入；actor/critic 是 2 层 256（或 3 层 512）MLP；critic 集成 2 个；chunk C=10，stride 2 采样；2000–10000 步 token/演示微调。</td></tr>
+</table>
+                
+</section>
+
+<section>
+  <h2>2. 流程图</h2>
+<div class="svgbox"><img src="rl-token-flow.svg" alt="RL Token 流程图" style="max-width:100%"></div>
+</section>
+
+<section>
+  <h2>3. 关键公式与物理意义</h2>
+<div class="eq">Eq.(1)  z_rl = g_φ([z_{1:M}, e_rl])_{M+1}</div><p class="foot">物理：在冻结 VLA 的末层 token 嵌入后加一个学习出来的 [rl] 嵌入，经小 encoder；[rl] 位置的输出就是 RL token——「给 RL 用的低维任务摘要」。</p>
+<div class="eq">Eq.(2)  L_ro = E_D[ Σ_i ‖h_φ(d_φ([z_rl, sg(z_{1:i-1})]))_i − sg(z_i) ‖² ]</div><p class="foot">物理：训练信号只有「从 z_rl 能不能重建原 VLA 嵌入」。自回归解码 + stop-gradient；这是重建瓶颈，不是对比学习。</p>
+<div class="eq">Eq.(3)  L_Q = E[( Q̂ − Q_ψ(x,a_{1:C}) )²],  Q̂=Σ_{t&#x27;=1}^{C} γ^{t&#x27;−1} r_{t&#x27;} + γ^C E_{a&#x27;~π_θ}[Q_{ψ&#x27;}(x&#x27;,a&#x27;)]</div><p class="foot">物理：chunk 级 off-policy TD：C 步奖励 + γ^C 乘 target critic 的下一状态期望 Q；x=(z_rl, s^p)。</p>
+<div class="eq">Eq.(4)  π_θ(a_{1:C} | x, ã_{1:C}) = N( μ_θ(x, ã_{1:C}), σ² I )</div><p class="foot">物理：actor 是高斯策略，输入包含「VLA 给的参考块」；参考块同时保留 VLA 多峰动作分布中的一种 mode。</p>
+<div class="eq">Eq.(5)  L_π(θ) = E[ −Q_ψ(x, a_{1:C}) + β ‖ a_{1:C} − ã_{1:C} ‖²₂ ],  ã ~ π_VLA(· | s, ℓ)</div><p class="foot">物理：一边最大化 Q，一边把动作拉回 VLA 参考——在线 RL 变成「围绕 VLA 的局部动作编辑」而不是全空间搜索。</p>
+<div class="eq">Reference-action dropout：随机 50% 的 batch 把 ã 置零</div><p class="foot">物理：防止 actor 只学会抄 VLA（尤其在 critic 还不准的时候）；迫使存在独立动作通路。推理时始终给参考。</p>
+</section>
+
+<section>
+  <h2>4. 核心代码（带物理意义注释）</h2>
+
+<p class="foot"><b>代码解读</b>：物理意义=用 VLA 自己「看懂任务」的表征喂给一个小脑去修动作；为什么=高维 VLA 在线更新太贵太低效，而随机 ResNet 特征又没有任务语义；出处=§IV Eq.1–5、Algorithm 1、Appendix B；<b>依论文重建，非官方源码</b>；优势=小网络 + 冻结 VLA + off-policy replay，几小时数据可见效；代价=每个任务要演示微调 + token 训练 + 关键阶段人工接管；无代码。</p>
+<h3>4.1 变量表</h3>
+<table>
+<tr><th>变量</th><th>形状/取值</th><th>物理意义</th></tr>
+<tr><td>z_{1:M}</td><td>[M, d_vla]</td><td>VLA 末层逐 token 嵌入（stop-grad）</td></tr>
+<tr><td>e_rl / z_rl</td><td>[d]</td><td>学习的 [rl] 嵌入 / 其位置的 encoder 输出（RL token）</td></tr>
+<tr><td>g_φ / d_φ / h_φ</td><td>小 Transformer / 自回归 decoder / 线性头</td><td>encoder / decoder / 输出投影</td></tr>
+<tr><td>x</td><td>(z_rl, s^p)</td><td>RL 状态 = RL token + 本体位置/速度</td></tr>
+<tr><td>ã_{1:C}</td><td>[C, d_a]</td><td>VLA 参考动作块（C=10）</td></tr>
+<tr><td>a_{1:C}</td><td>[C, d_a]</td><td>RL actor 输出的动作块</td></tr>
+<tr><td>Q_ψ / Q_{ψ'} / Q̂</td><td>标量</td><td>critic / target critic / TD 目标</td></tr>
+<tr><td>β</td><td>标量（论文未给数值）</td><td>BC 正则权重</td></tr>
+<tr><td>γ</td><td>标量（论文未给数值）</td><td>折扣</td></tr>
+<tr><td>UTD</td><td>5</td><td>每收集一步数据做多少次更新</td></tr>
+</table>
+<h3>4.2 训练与在线更新（重建）</h3>
+<pre><code># 阶段 1：离线演示 D 上：学 RL token（同时可微调 VLA）
+def train_rl_token(vla, enc, dec, head, D, alpha):
+    for (s, l, a_demo) in D:
+        z = vla.final_embeddings(s, l)                # [M,d_vla]，学 token 时视为常数
+        e = learned_embedding(&quot;&lt;rl&gt;&quot;)                 # [d]
+        z_rl = enc(cat([z, e]))[-1]                   # Eq.1；物理：把整段场景压成一个向量
+        loss_recon = 0.0
+        for i in range(len(z)):
+            pred = head(dec(cat([z_rl, stopgrad(z[:i])])))   # 自回归重建第 i 个
+            loss_recon += mse(pred, stopgrad(z[i]))
+        loss = loss_recon + alpha * vla.sft_loss(s, l, a_demo)   # alpha&gt;0 才动 VLA
+        update(enc, dec, head, vla, loss)
+    # 之后冻结 vla + enc + dec；在线只用 z_rl
+
+# 阶段 2：在线 off-policy actor-critic（Algorithm 1 精简）
+def rlt_loop(vla, rl_token, actor, q1, q2, q1_t, q2_t, replay, C=10, beta=0.0):
+    for each action chunk boundary t:
+        a_ref = vla.sample_chunk(s, lang)             # 物理：先让强 VLA 提一个动作块
+        z_rl = rl_token(s)
+        x = cat([z_rl, proprio(s)])                    # RL 状态
+        if warmup or intervention: a = a_ref  or  human_chunk
+        else:                      a = actor.sample(x, a_ref)     # Eq.4
+        store(replay, (x, a, a_ref, r, x_next))        # 只在「关键阶段」收集；成功 +1 稀疏奖励
+        # 从 replay 的中间步按 stride 2 也存 transition；每次 update 做 2 次 critic + 1 次 actor
+        for g in range(5):                              # UTD = 5
+            b = sample(replay)
+            a_next = actor.sample(b.x_next, b.a_ref_next)
+            y = discounted_sum(b.r, gamma, C) + gamma**C * min(q1_t(b.x_next, a_next),
+                                                                q2_t(b.x_next, a_next))
+            update(q1, q2, mse(y, q1(b.x, b.a)) + mse(y, q2(b.x, b.a)))
+            a_ref_in = b.a_ref if rand() &gt; 0.5 else zeros_like(b.a_ref)   # reference dropout 50%
+            a_hat = actor.sample(b.x, a_ref_in)
+            # 物理：既追高 Q，又不要离 VLA 的合理动作太远
+            update(actor, (-min(q1(b.x, a_hat), q2(b.x, a_hat))
+                           + beta * (a_hat - b.a_ref).pow(2).sum(dim=(1, 2)).mean()).mean())
+</code></pre>
+<p class="foot">论文 Appendix B：演示上 VLA + RL token 联合训 2,000–10,000 步；zip tie / Ethernet / charger 用 2 层 MLP(hidden 256)，screw 用 3 层 512；critic 用两个 Q 的集成并取 min 做 target；actor 输出 C=10 chunk、固定小标准差；每个第二控制步采一个 transition（≈25 样本/秒）；warmup 后学习；UTD=5；2 次 critic 更新 / 1 次 actor 更新。基座 π0.6，每任务 1–10h 遥操作示教；共 400–1000 episode、15 min–5h 真机数据。</p>
+
+</section>
+
+<section>
+  <h2>5. 结果数字</h2>
+
+<table>
+<tr><th>主张</th><th>论文数字</th></tr>
+<tr><td>关键段提速</td><td>四个任务上「关键阶段」速度最高 <b>3×</b>；charger / Ethernet 本身已可靠，RL 后关键阶段约 3× 更快</td></tr>
+<tr><td>全任务成功率</td><td>screwdriver 任务 <b>+40%</b>；zip tie <b>+60%</b>（完整任务评估）</td></tr>
+<tr><td>ablation（Ethernet 任务吞吐）</td><td>去掉 RL token → 吞吐 −50%；去掉 BC 正则（β=0）→ 最大单项下降；去掉 reference pass-through → 学得更慢、早期失败更多；C=1 单步版本无法可靠匹配基座</td></tr>
+<tr><td>对比</td><td>HIL-SERL / Probe-Learn-Distill 单步方法在 Ethernet 长程稀疏任务上学不动；DAgger / DSRL 成功率相当但速度提升少；RLT 速度快于人类遥操作示教（部分 episode）</td></tr>
+</table>
+<h3>5.1 2026-12 的 RL Token 家族（延伸）</h3>
+<table>
+<tr><th>工作</th><th>一句话</th><th>数字（摘要）</th></tr>
+<tr><td><a href="https://arxiv.org/abs/2612.07033">Sight-RLT</a>（2026-12-04，2612.07033）</td><td>不训 readout：对冻结 VLA 的 hidden 做 mean-pooling（Hidden Pooling），再用演示动作学 token-wise attention（Action-Q），actor/critic 里做 context-conditioned late fusion；提出 ManiSkill-Fine 套件。</td><td>相对 RLT：seen init +22.3%、unseen init +26.7%（ManiSkill / ManiSkill-Fine）</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2612.05720">ARISE</a>（2026-12-03，2612.05720）</td><td>指出公开 RLInf 实现的 RLT 会 critic hacking / 能力继承失败；五招：Split-Path Clipping、Critic LayerNorm、Residual Actor、Success Anchors、Chunk-Level gSDE。</td><td>Letter Ensemble 78% 成功用 560 episode（RLInf-RLT 需 1,200）；RoboDojo Build Tower 74% vs RLT actor 0%（冻结 VLA 60%）</td></tr>
+<tr><td>GigaBrain-R0</td><td>把同样的「冻结 VLA + 小 actor–critic + 参考动作」思路做成 HIL/AIL 框架（进度分支池化特征替代 RL token）。</td><td>5 任务均值 98.0% vs RL Token 90.0%（N=10/任务）</td></tr>
+</table>
+
+</section>
+
+<section>
+  <h2>6. 坑与边界</h2>
+
+<ul>
+<li><b>只做「关键阶段」</b>：先让 VLA 执行非关键部分，人到点再把控制交给 RL 策略；这个 handover 是工作流的一部分，不是全自主。</li>
+<li>没有官方代码/权重；但论文给到较细的网络（2×256 / 3×512 MLP）与算法。</li>
+<li>β、γ 的数值与 RL token 的维度等未在正文给出（Appendix 未列全）；不要臆造。</li>
+<li>critic 集成 2 个、2 次 critic 更新 / 1 次 actor 更新、UTD 5——低数据 regime 的稳定性靠这些。</li>
+<li>后作 ARISE 的结论直接指出 RLT 实现脆弱（critic LayerNorm 去掉就 0%）；复现时以 ARISE 的修补为参考。</li>
+<li>RL token 是「重建」信号学出来的；Sight-RLT 说明简单 hidden pooling 也能用作 readout——重建不是必须。</li>
+</ul>
+
+</section>
+
+<section>
+  <h2>7. 证据级别与入口</h2>
+
+<div class="warn">L2：arXiv:2604.23073v2（§IV Eq.1–5、Algorithm 1、Appendix B/C）。无官方代码；代码块为依论文重建。</div>
+<p class="foot">相关：<a href="gigabrain-r0.html">GigaBrain-R0</a> ｜ <a href="pivot.html">PIVOT</a> ｜ <a href="index.html">Wiki 索引</a> ｜ <a href="../wam-rl-posttraining.html">博客：RL 后训练</a></p>
+
+</section>
+
+</div>
+</body>
+</html>

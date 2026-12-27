@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rehearsal 精读：可扩展的 world-model RL（Saros + rubric 奖励 + RIMPO）</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<header class="hero">
+  <h1>Rehearsal 精读：可扩展的 world-model RL（Saros + rubric 奖励 + RIMPO）</h1>
+  <p class="sub">5,000h 多本体行动条件世界模型 Saros · 片段级 rubric 奖励 · 短时 branched rollout + 关键起点 + rubric-PPO（无 value bootstrap）</p>
+  <p class="meta">L2（论文正文；未找到公开代码） · <a href="https://arxiv.org/abs/2612.34257">arXiv:2612.34257</a> · 2026-12-21 · Haoxiang Ren, Yifei Sheng, Haonan Wang 等 · 含 Saros / RIMPO · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+</header>
+<nav class="top">
+  <a href="index.html">索引</a>
+  <a href="sonic.html">SONIC</a>
+  <a href="groot.html">GR00T</a>
+  <a href="helix.html">Helix</a>
+  <a href="pi0.html">π0 / π0.5</a>
+  <a href="astra.html">ASTRA</a>
+  <a href="fast-wam.html">Fast-WAM</a>
+  <a href="giga-brain.html">GigaBrain RAMP</a>
+  <a href="vampo.html">VAMPO</a>
+  <a href="eva.html">EVA</a>
+  <a href="creflow.html">CreFlow</a>
+  <a href="worldvln.html">WorldVLN</a>
+  <a href="fact.html">FACT</a>
+  <a href="dreamavoid.html">DreamAvoid</a>
+  <a href="tau0-wm.html">τ0-WM</a>
+  <a href="data-loops.html">闭环数据</a>
+  <a href="rl-token.html">RL Token</a>
+  <a href="gigabrain-r0.html">GigaBrain-R0</a>
+  <a href="pivot.html">PIVOT/TRFO</a>
+  <a href="dapc.html">DAPC</a>
+  <a href="rehearsal.html">Rehearsal</a>
+  <a href="scale-wm-rl.html">Scaling WM-RL</a>
+  <a href="reward-r1.html">Reward-R1</a>
+  <a href="wevo.html">WEVO</a>
+  <a href="native-rua.html">Native-RUA</a>
+</nav>
+
+<section>
+  <h2>1. 定位与论文信息</h2>
+
+<table>
+<tr><th>项</th><th>值</th></tr>
+<tr><td>问题</td><td>world-model RL 想用「想象交互」扩展 VLA 后训练，但长时想象会累积误差；稀疏任务成功又让失败分支得不到信号；而且多个世界模型/奖励/策略组合缺少统一、高效的基础设施。</td></tr>
+<tr><td>核心主张</td><td>三层：<b>Rehearsal</b>（模块化+分布式的 MBRL 框架）· <b>Saros</b>（5,000h 多本体、行动条件、多视角+状态的视频世界模型）· <b>RIMPO</b>（短分支 rollout + 关键决策起点 + rubric 打分当 branch return 的 PPO，不做价值 bootstrap）。</td></tr>
+<tr><td>作者 / 日期</td><td>Haoxiang Ren, Yifei Sheng, Haonan Wang, Runjie Xu, Nan Tang, Botao Zhang 等 · arXiv:2612.34257v1 · 2026-12-21</td></tr>
+<tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2612.34257">arXiv:2612.34257</a> · 论文只引用 <a href="https://github.com/THUDM/slime">THUDM/slime</a> 作为框架思路来源；<b>未找到 Rehearsal/Saros 公开代码链接</b>（2026-12-27 查）</td></tr>
+<tr><td>证据级别</td><td>L2：正文 §2–§5（Eq.1–4）+ §6 表格；无官方代码，代码块为依论文重建</td></tr>
+</table>
+<h3>Marr 三层</h3>
+<table>
+<tr><th>层级</th><th>内容</th></tr>
+<tr><td>L1 计算理论</td><td>把大量离线机器人经验变成可扩展的策略改进，而不必每次更新都上真机。天然约束：想象越长误差越滚雪球；成功奖励太稀疏，短分支内往往等不到任务完成；多本体/多相机/不同时长要求世界模型能接受异构输入。</td></tr>
+<tr><td>L2 表征与算法</td><td>把「一条短想象分支」当作一个被评估的片段：rubric 对片段内可观察的任务进展与执行质量打分（不是任务完成），得到 R_σ；critic 预测起点分数当 baseline，A_σ=R_σ−V_ψ(x_{σ,0})；分支内所有动作块共享这个优势，做 clipped PPO（逐 step 的 Flow-GRPO 似然比）。</td></tr>
+<tr><td>L3 实现</td><td>Saros 基于 Wan2.2-TI2V-5B；动作=相对 EEF 平移/旋转 + 夹爪 + 基座/躯干速度；全局 cross-attn + 时间局部调制（零初始化门）；每视角独立 VAE 潜 + 同一 3D RoPE + 各自 prompt；Rehearsal 用 SGLang 同时服务 WM 与 reward、并发轨迹动态 batching、视频帧留在生成节点；94.2% 扩展效率。</td></tr>
+</table>
+                
+</section>
+
+<section>
+  <h2>2. 流程图</h2>
+<div class="svgbox"><img src="rehearsal-flow.svg" alt="Rehearsal / Saros / RIMPO 流程图" style="max-width:100%"></div>
+</section>
+
+<section>
+  <h2>3. 关键公式与物理意义</h2>
+<div class="eq">Eq.(1)  {(m_i, s_i)}_{i=1}^{K_q} = f_φ(q, R_q, O_σ)</div><p class="foot">物理：VLM 判官看任务指令 q、固定 rubric R_q 和片段多视角观测 O_σ；m_i=准则是否适用，s_i=按 scoring anchor 打的满足度分。</p>
+<div class="eq">Eq.(2)  r_φ(σ, q) = Σ_i w_i m_i s_i / Σ_i w_i m_i</div><p class="foot">物理：只对「适用」的准则做加权平均；不适用的准则被剔除而不是算失败（比如没进行到抓取就不评「抓取稳定性」）。</p>
+<div class="eq">Eq.(3)  A_σ = R_σ − V_ψ(x_{σ,0})</div><p class="foot">物理：R_σ=r_φ(σ,q) 是整条短分支的 return；V_ψ 只看分支起始上下文 x_{σ,0} 预测分数，作为 baseline；分支内所有 chunk 共享 A_σ。</p>
+<div class="eq">Eq.(4)  L(θ) = E_{σ,j}[ min( ρ_{σ,j}(θ) Â_σ, clip(ρ_{σ,j}(θ), 1−ε, 1+ε) Â_σ ) ]</div><p class="foot">物理：每个分支 σ 内的第 j 个动作块做 PPO；ρ 的似然比按 Flow-GRPO 的方式对 flow 步骤算；Â 是 batch 内标准化后的 A_σ。</p>
+<div class="eq">设计对比：不做 value bootstrap（短分支末端没有 V），而用 critic 只当起始 baseline</div><p class="foot">物理：因为分支短、reward 是片段级的稠密质量分；把不确定性限制在「短推演 + 片段评分」内。</p>
+</section>
+
+<section>
+  <h2>4. 核心代码（带物理意义注释）</h2>
+
+<p class="foot"><b>代码解读</b>：物理意义=在想象里「重放」关键决策点的另一种走法，看 rubric 分数告诉你哪条分支更好；为什么=长时想象误差大、稀疏成功没信号；短分支 + 片段评分把「误差累积」和「奖励稀疏」两个问题拆开；出处=§4 Eq.1–2、§5 Eq.3–4；<b>依论文重建，非官方源码</b>；优势=不依赖任务成功即可学、可复用离线经验；代价=rubric 需要生成+审核、critic 是纯起点 baseline、世界模型保真度决定上限。</p>
+<h3>4.1 变量表</h3>
+<table>
+<tr><th>变量</th><th>形状</th><th>物理意义</th></tr>
+<tr><td>q</td><td>文本</td><td>任务指令</td></tr>
+<tr><td>R_q</td><td>K_q 条准则</td><td>固定 rubric：task criteria + quality criteria（含适用条件、评分锚点）</td></tr>
+<tr><td>O_σ</td><td>多视角片段</td><td>短分支的多视角观测序列</td></tr>
+<tr><td>m_i, s_i</td><td>{0,1} / 序数</td><td>准则 i 是否适用 / 满足度分</td></tr>
+<tr><td>w_i</td><td>标量</td><td>准则权重（每任务固定，跨分支共享）</td></tr>
+<tr><td>r_φ(σ,q)</td><td>标量</td><td>片段奖励（rubric 分）＝R_σ</td></tr>
+<tr><td>x_{σ,0}</td><td>上下文</td><td>分支起始上下文（起始观测 + 任务指令）</td></tr>
+<tr><td>V_ψ</td><td>标量</td><td>critic：预测从 x_{σ,0} 出发的片段分数</td></tr>
+<tr><td>A_σ, Â_σ</td><td>标量</td><td>分支优势 / batch 标准化后的优势</td></tr>
+<tr><td>ρ_{σ,j}</td><td>标量</td><td>第 j 个动作块的新/旧策略似然比</td></tr>
+<tr><td>ε</td><td>标量</td><td>PPO clip（论文未给数值）</td></tr>
+</table>
+<h3>4.2 RIMPO 一步（重建）</h3>
+<pre><code># 输入：策略 π、世界模型 W、rubric 判官 f_φ、critic V_ψ、离线轨迹池
+def rimpo_step(pi, W, f_phi, V_psi, offline):
+    # ① 从预先筛好的「关键决策帧」里取起始状态（分支起点）
+    x0 = sample_keyframe_states(offline)                  # 物理：只在关键决策点花想象预算
+    # ② 从 x0 出发的 short-horizon 分支：每个 chunk 由策略出动作、WM 预测下一多视角观测
+    traj = rollout(pi, W, x0, n_chunks=short_horizon)     # σ
+    # ③ 整条分支当作一个「执行片段」让 rubric 判官打分（逐准则 → 适用掩码加权）
+    mi, si = f_phi(q, R_q, traj.obs)                      # Eq.1
+    R = (w * mi * si).sum() / (w * mi).sum()              # Eq.2；物理：只算适用的准则
+    # ④ baseline：critic 只看起点，A_σ 在分支内共享
+    A = R - V_psi(traj.x0).detach()                       # Eq.3
+    A_norm = (A - A.mean()) / (A.std() + 1e-8)            # batch 内标准化
+    # ⑤ clipped PPO：分支内每个 chunk 的 Flow-GRPO 似然比
+    loss = 0.0
+    for j, chunk in enumerate(traj.chunks):
+        rho = flow_gpro_likelihood_ratio(pi, traj.old_logp[j], chunk)   # ρ_{σ,j}
+        loss += -min(rho * A_norm, clamp(rho, 1-eps, 1+eps) * A_norm)
+    update(pi, loss.mean()); update(V_psi, mse(V_psi(traj.x0), R))
+</code></pre>
+<p class="foot">论文未给：ε、short_horizon 的具体 chunk 数、critic 结构/学习率、rubric 的完整准则清单与权重数值、keyframe 数量。§4.1 只说明 rubric 由 rubric-generation agent 生成、validation agent + 人审；离线固定每任务一份 rubric。§6.1 给出离线轨迹：RoboCasa 2,500 条（50 任务×50 episode）、RoboDojo 4,200 条。</p>
+
+</section>
+
+<section>
+  <h2>5. 结果数字</h2>
+
+<table>
+<tr><th>项</th><th>数字（原文）</th></tr>
+<tr><td>RoboCasa Overall（SFT → RIMPO）</td><td>39.4 → <b>59.7</b>；Atomic 74.0、Composite 51.7</td></tr>
+<tr><td>RoboDojo（SFT → RIMPO）</td><td>overall success 9.3 → 14.1；Score 16.0 → 23.2；Long-Horizon 20.5、Generalization 13.3、Precision 8.8</td></tr>
+<tr><td>对照（RoboCasa Overall）</td><td>RECAP 39.8、WMPO 48.5、WoVR 51.2、VLA-MBPO 57.0、RIMPO 59.7</td></tr>
+<tr><td>rubric 判官准确率</td><td>仿真 91.8% / 真机 96.7%（GPT-6 Astra high 90.3/95.6；Qwen3.8-27B 76.3/81.2）</td></tr>
+<tr><td>Saros 预测质量</td><td>仿真 PSNR 26.99 / SSIM 0.8576 / LPIPS 0.0790 / nRMSE 0.0383；真机 25.74 / 0.8081 / 0.1242 / 0.1523</td></tr>
+<tr><td>规模化（2,000h、200 真机任务、3 本体）</td><td>平均成功率 62.3% → <b>87.4%</b>；全量数据上 RIMPO 与 SFT 差距 25.1pp（数据越多差距越大）</td></tr>
+<tr><td>工程吞吐</td><td>4→256 GPU 扩展效率 94.2%；端到端比 RLinf 快 2.30×</td></tr>
+</table>
+
+</section>
+
+<section>
+  <h2>6. 坑与边界</h2>
+
+<ul>
+<li><b>无公开代码</b>；Rehearsal 是框架名（与 slime 思路一致），Saros 是 WM，RIMPO 是算法——三个词别混。</li>
+<li><b>rubric 是「适用性」不是「满足」</b>：m_i 由上下文条件决定，而不是看准则是否达成；把不适用当失败会错误惩罚早期片段。</li>
+<li><b>短分支没有末端 bootstrap</b>：A_σ 完全来自 rubric 片段分；分支末端是否达到子技能不在回报里。</li>
+<li><b>rubric 需要人工审核</b>；生成 rubric 的 agent 与「验证 agent + 人审」是离线流程。</li>
+<li>2,000h 规模化实验用的是专家 + 非专家混合的私有数据（200 任务、3 本体）；不要把 62.3→87.4 与 RoboCasa 的 39.4→59.7 混比。</li>
+<li>Table 3 显示 WM 预测保真度与下游 RL 收益并非一一对应（Cosmos3-Edge 预测指标超过 GigaWorld-1 Pro，但下游更差）。</li>
+</ul>
+
+</section>
+
+<section>
+  <h2>7. 证据级别与入口</h2>
+
+<div class="warn">L2：arXiv:2612.34257v1 正文 §2–§6（Eq.1–4、表 1–5、图 7）。未找到公开代码；代码为依论文重建。</div>
+<p class="foot">相关：<a href="scale-wm-rl.html">Scaling RL in World Models（同样做想象 RL 的规模化）</a> ｜ <a href="wevo.html">WEVO（视频 WM + 人形 VLA）</a> ｜ <a href="reward-r1.html">Robotic Reward-R1（把判官换成 GRPO 训练的奖励模型）</a> ｜ <a href="index.html">Wiki 索引</a></p>
+
+</section>
+
+</div>
+</body>
+</html>

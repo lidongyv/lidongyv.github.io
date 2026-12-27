@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GigaBrain-R0 精读：冻结 VLA 上的在线 actor–critic 与递归自我改进</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<style id="ldy-backbar-css">
+/* a bar in the flow at the very top: cannot be missed, whatever the page does */
+.ldy-topbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+ padding:9px 14px;background:#12141a;color:#eef1f6;border-bottom:1px solid rgba(255,255,255,.12);
+ font:13.5px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+ position:relative;z-index:2147483000}
+.ldy-topbar a{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;
+ color:#dfe7f5;text-decoration:none;font-weight:560;border:1px solid rgba(255,255,255,.14)}
+.ldy-topbar a:hover{background:rgba(255,255,255,.12);color:#fff}
+.ldy-topbar a.ldy-topbar__home{background:#2563eb;border-color:#2563eb;color:#fff}
+.ldy-topbar a.ldy-topbar__home:hover{background:#3b82f6}
+.ldy-topbar__hint{margin-left:auto;font-size:12px;color:#8b95a7}
+
+/* the same thing, floating, for long pages */
+.ldy-backbar{position:fixed;left:14px;bottom:14px;z-index:2147483000;display:flex;gap:6px;
+ font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.ldy-backbar a{display:inline-flex;align-items:center;gap:5px;padding:7px 12px;border-radius:999px;
+ color:#fff;text-decoration:none;background:rgba(18,20,26,.85);border:1px solid rgba(255,255,255,.16);
+ box-shadow:0 2px 12px rgba(0,0,0,.28);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+ font-weight:560;letter-spacing:.01em;transition:background .15s ease,transform .15s ease}
+.ldy-backbar a:hover{background:rgba(38,44,58,.95);transform:translateY(-1px)}
+.ldy-backbar a.ldy-backbar__home{background:rgba(37,99,235,.92)}
+.ldy-backbar a.ldy-backbar__home:hover{background:rgba(59,130,246,.98)}
+@media print{.ldy-backbar,.ldy-topbar{display:none}}
+</style>
+<div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
+<div class="wrap">
+<header class="hero">
+  <h1>GigaBrain-R0 精读：冻结 VLA 上的在线 actor–critic 与递归自我改进</h1>
+  <p class="sub">HIL / AIL 双监督 · 进度分支的池化特征 z_t 作 RL 状态 · 门控残差 actor + twin critics · 训练期 RTC 续写已提交动作</p>
+  <p class="meta">L2（论文正文；截至 2026-12-27 代码未发布） · <a href="https://arxiv.org/abs/2612.26856">arXiv:2612.26856</a> · 2026-12-16 · GigaBrain Team（13 人）· 项目页 gigaai.cc/blog/gigabrain-r0 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+</header>
+<nav class="top">
+  <a href="index.html">索引</a>
+  <a href="sonic.html">SONIC</a>
+  <a href="groot.html">GR00T</a>
+  <a href="helix.html">Helix</a>
+  <a href="pi0.html">π0 / π0.5</a>
+  <a href="astra.html">ASTRA</a>
+  <a href="fast-wam.html">Fast-WAM</a>
+  <a href="giga-brain.html">GigaBrain RAMP</a>
+  <a href="vampo.html">VAMPO</a>
+  <a href="eva.html">EVA</a>
+  <a href="creflow.html">CreFlow</a>
+  <a href="worldvln.html">WorldVLN</a>
+  <a href="fact.html">FACT</a>
+  <a href="dreamavoid.html">DreamAvoid</a>
+  <a href="tau0-wm.html">τ0-WM</a>
+  <a href="data-loops.html">闭环数据</a>
+  <a href="rl-token.html">RL Token</a>
+  <a href="gigabrain-r0.html">GigaBrain-R0</a>
+  <a href="pivot.html">PIVOT/TRFO</a>
+  <a href="dapc.html">DAPC</a>
+  <a href="rehearsal.html">Rehearsal</a>
+  <a href="scale-wm-rl.html">Scaling WM-RL</a>
+  <a href="reward-r1.html">Reward-R1</a>
+  <a href="wevo.html">WEVO</a>
+  <a href="native-rua.html">Native-RUA</a>
+</nav>
+
+<section>
+  <h2>1. 定位与论文信息</h2>
+
+<table>
+<tr><th>项</th><th>值</th></tr>
+<tr><td>问题</td><td>精细操作（插头插入、装轴承、插吸管、装箱、扎带穿孔）在部署时要适应位姿/接触/执行误差；真机在线 RL 怎样才能又稳又省样本地改进？</td></tr>
+<tr><td>核心主张</td><td>离线准备得到「动作 + 任务进度」双监督的 VLA；在线阶段<b>冻结 VLA 与进度分支</b>，只更新一个轻量 actor（残差）与 twin critics；监督者（人 或 固定 GPT-6 Astra）负责判结果、复位场景与处理异常。</td></tr>
+<tr><td>作者 / 日期</td><td>GigaBrain Team（Angen Ye, Guan Huang, Hengyu Zhong 等 13 人）· arXiv:2612.26856v1 · 2026-12-16</td></tr>
+<tr><td>链接</td><td><a href="https://arxiv.org/abs/2612.26856">arXiv:2612.26856</a> · <a href="https://gigaai.cc/blog/gigabrain-r0">项目页</a> · 代码链接（论文给出 github.com/open-gigaai/giga-brain-r0）：<b>截至 2026-12-27 返回 404，论文写 “Training code will be released”</b></td></tr>
+<tr><td>证据级别</td><td>L2：论文 §3–§4 正文、公式 (1)–(8)、表 1–3；无官方代码，本站代码为<b>依论文重建</b>（逐段标注出处）。</td></tr>
+<tr><td>与本文博客的关系</td><td>前作 <a href="giga-brain.html">GigaBrain RAMP（arXiv:2602.12099）</a> 是离线 KL-RL 闭式解 + HILR 数据采集；R0 不是 RAMP 的放大，而是把「在线」做实的另一条线：冻结 VLA + 进度特征 + 轻量 actor–critic。R0 的对比基线正是 <a href="rl-token.html">RL Token</a>（均值 90.0% vs R0 98.0%）。</td></tr>
+</table>
+<h3>Marr 三层</h3>
+<table>
+<tr><th>层级</th><th>内容</th></tr>
+<tr><td>L1 计算理论</td><td>从稀疏结局与少量真实交互里改进精细接触动作。天然约束：真机试错贵、VLA 先验很强但细节不到位、动作块按已提交前缀执行不能突变；目标是在<b>不破坏先验</b>的前提下提高成功率与节拍。成功判据是任务标准的二值完成（不是进度阈值）。</td></tr>
+<tr><td>L2 表征与算法</td><td>进度头 attention-pool 出的 z_t=Pool_ψ(H_t,M_t) 作 RL 状态；冻结门 c_t 决定是否允许残差；actor 只在归一化动作空间的「未提交后缀窗口」加残差；twin critics + n 步 TD；训练期 RTC 用带时间向量 τ 的流匹配损失教模型续写已提交前缀。</td></tr>
+<tr><td>L3 实现</td><td>GigaBrain-0.7 基座；256 个进度 bin 的软标签交叉熵；gate 是单层/小型二分类器（论文未给结构）；actor/critic 为小网络（论文未给大小）；GPT-6 Astra 固定且只做判断与调用复位原语；HIL 由人给纠正动作；AIL 由固定监督者驱动完整 RSI 循环。</td></tr>
+</table>
+                
+</section>
+
+<section>
+  <h2>2. 流程图</h2>
+<div class="svgbox"><img src="gigabrain-r0-flow.svg" alt="GigaBrain-R0 在线 actor–critic 与 RTC 流程图" style="max-width:100%"></div><p class="foot">读法：上面 2 步是离线；中间 4 步是在线回合内；最后一行是 RTC 的训练损失（它训练的是 VLA 的 action head，发生在离线准备阶段）。</p>
+</section>
+
+<section>
+  <h2>3. 关键公式与物理意义</h2>
+<div class="eq">Eq.(1)  L_offline = L_action + λ_p · L_progress</div><p class="foot">物理：动作监督建立操作先验；进度监督让网络学到「还剩多远」的可复用特征，供在线 actor/critic 当状态用。</p>
+<div class="eq">Eq.(2)  L_progress = −(1/N) Σ_n Σ_b y_{n,b} log q_{n,b},  b=1..256</div><p class="foot">物理：把连续进度变成相邻两个 bin 的软标签；q 是进度头 softmax。进度估计=bin 中心的概率加权均值。</p>
+<div class="eq">Eq.(3)  z_t = Pool_ψ(H_t, M_t)</div><p class="foot">物理：H_t 是 VLA prefix 特征、M_t 是 padding mask；attention-pool 在离线时随进度监督学出，在线时冻结，作为 actor 与 critics 共用的任务表征。</p>
+<div class="eq">Eq.(4)  A_exec = (1 − c_t)·A⁰_t + c_t·Ã_t,  c_t ∈ {0,1}</div><p class="foot">物理：c_t 是冻结 gate 的二值输出：0 用 VLA 原动作，1 用加残差后的候选；两者都保留已提交给执行器的前缀（不能改已经动了的部分）。</p>
+<div class="eq">Eq.(5)  J(φ) = E_ξ [ Σ_{t=0}^{T-1} γ^t r_t ]</div><p class="foot">物理：按推理决策周期 γ 折扣；r_t 是该 transition 内累计的奖励（由人/监督者的结局标签映射而来）。</p>
+<div class="eq">Eq.(6)(7)  若 j&lt;d：X_j^τ = A_j；若 d≤j&lt;H：X_j^τ = (1−τ)A_j + τ ε_j</div><p class="foot">物理：RTC 的「数据→噪声」参数化：前缀 j&lt;d 是已经提交的动作（保持干净），后缀是待生成的续写；τ=0 为数据，τ=1 为纯噪声。</p>
+<div class="eq">Eq.(8)  L_action = L_RTC = E[ MSE_{j≥d, valid}( v_θ,j(X^τ, o, ℓ, τ_vec), ε_j − A_j ) ]</div><p class="foot">物理：只监督后缀：网络学「给定已提交前缀，续写该往哪走」；τ_vec 的每个位置 =0（前缀）或 τ（后缀），位置信息不混。</p>
+<p class="foot">论文未给：λ_p、γ、n 步长度、actor/critic 学习率与网络宽度、gate 阈值、各任务奖励数值映射（只给出「按任务标准映射」）。不要把这些超参当默认值。</p>
+
+</section>
+
+<section>
+  <h2>4. 核心代码（带物理意义注释）</h2>
+
+<p class="foot"><b>代码解读</b>：物理意义=在冻结先验旁边学一个「小脑」；为什么=全量在线微调贵且会遗忘，进度特征把任务进展暴露给 RL 头；出处=论文 §3.3（Eq.1–2）、§3.4（Eq.3–5）、§3.5（Eq.6–8）；<b>依论文重建，非官方源码</b>；优势=小网络+冻结 VLA，易部署；代价=要离线进度标注 + gate 标注，仍需真机交互与监督者。</p>
+
+<h3>4.1 离线：联合训练动作与进度头</h3>
+<table>
+<tr><th>变量</th><th>形状</th><th>物理意义</th></tr>
+<tr><td>obs / lang</td><td>图像 + 指令 token</td><td>当前观测与任务语言</td></tr>
+<tr><td>H</td><td>[T, d_model]</td><td>VLA prefix 的逐 token 特征（动作条件 + 观测/指令上下文）</td></tr>
+<tr><td>M</td><td>[T] bool</td><td>padding mask：哪些位置是有效 token</td></tr>
+<tr><td>action</td><td>[H_a, d_a]</td><td>成功示教的动作块</td></tr>
+<tr><td>progress</td><td>标量 ∈[0,1]</td><td>成功示教内的归一化帧位置（剔除人工干预时间段）</td></tr>
+<tr><td>y</td><td>[256]</td><td>连续 progress 在两个相邻 bin 上的软标签，其余 bin=0</td></tr>
+<tr><td>q</td><td>[256]</td><td>进度头 softmax 输出</td></tr>
+<tr><td>λ_p</td><td>标量</td><td>进度损失权重（论文未给数值）</td></tr>
+</table>
+<pre><code># 输入：成功示教 (obs, lang, action, progress)；输出：离线联合损失标量
+def offline_step(vla, progress_head, demo, lam_p):
+    # ① 动作分支：RTC 条件化的流匹配（Eq.8，见 4.2）
+    H, M = vla.prefix(demo.obs, demo.lang)        # [T,d_model]；[T]
+    L_action = vla.rtc_loss(demo.obs, demo.lang, demo.action)   # 物理：学「给已提交前缀续写动作」
+    # ② 进度分支：只看成功轨迹的有效帧
+    q = progress_head.attn_pool(H, M).softmax(-1)  # [N,256]；注意池化前的特征将留给在线 RL
+    y = soft_two_bin(demo.progress, bins=256)      # 物理：进度落在哪 = 任务完成了多少
+    L_progress = -(y * (q + 1e-8).log()).sum(-1).mean()   # Eq.2
+    return L_action + lam_p * L_progress           # Eq.1；物理：既学动作也学「还剩多远」
+</code></pre>
+<p class="foot">实现细节：进度头 = attention-pool（学习的池化 ψ）→ 预测层；<b>池化后的向量</b>被 online actor/critic 复用；预测分布本身只用于监控。另有 gate 分类器用「人工标注的 actor 可激活区间」训练（区间内=1，外=0），在线冻结，阈值论文未给。</p>
+
+<h3>4.2 在线：进度特征上的门控 actor–critic（重建）</h3>
+<table>
+<tr><th>变量</th><th>形状</th><th>物理意义</th></tr>
+<tr><td>z</td><td>[d_z]</td><td>进度头池化特征 z_t；RL 对任务的压缩状态</td></tr>
+<tr><td>s_p</td><td>[d_p]</td><td>机器人本体状态（关节/夹爪等）</td></tr>
+<tr><td>A⁰</td><td>[H_a, d_a]</td><td>VLA 基础动作块（已做命令后处理）</td></tr>
+<tr><td>Ã</td><td>[H_a, d_a]</td><td>actor 加残差后的候选块（同样过程序处理）</td></tr>
+<tr><td>c</td><td>{0,1}</td><td>冻结 gate 的二值输出</td></tr>
+<tr><td>n</td><td>int</td><td>n 步 TD 的步数（论文未给）</td></tr>
+<tr><td>r_k, γ</td><td>标量</td><td>第 k 步累计奖励；折扣</td></tr>
+<tr><td>Q1,Q2 / Q1⁻,Q2⁻</td><td>标量</td><td>twin critics / 目标 critics</td></tr>
+<tr><td>λ_reg</td><td>标量</td><td>动作正则权重（论文未给）</td></tr>
+</table>
+<pre><code># 输入：冻结 VLA+进度头、可训 actor、twin critics、replay 批次；输出：critic 与 actor 的损失
+def online_step(vla, progress_head, actor, q1, q2, q1_t, q2_t, gate, buf,
+                gamma, n, lam_reg):
+    b = buf.sample()
+    z = progress_head.pool_features(b.H, b.M)             # Eq.3：冻结特征
+    s = cat([z, b.proprio])                                # 物理：任务进度 + 本体状态 = RL 状态
+    # ① VLA 出基础块；actor 只对已提交前缀之后的窗口输出归一化残差
+    A0 = postprocess(vla.act(b.obs, b.lang))              # [H_a,d_a]
+    dA = actor(s, b.proprio, A0, b.committed_mask)        # 仅窗口内非零
+    At = insert_residual(A0, dA, after=b.committed)       # 同形状候选
+    c = gate(s)                                            # 冻结 [1]；门关闭不学 actor
+    A_exec = (1 - c) * A0 + c * At                         # Eq.4
+    # ② twin critics：状态 = z + 本体 + 归一化执行窗 + 已提交前缀及其有效掩码
+    x = critic_state(s, A_exec, b.committed, b.committed_mask)
+    # ③ n 步 TD 目标：bootstrap 只用 target critics（不调用 target actor、不重新过 gate）
+    k = min(n, b.steps_to_end)
+    ret = sum(gamma**i * b.reward[i] for i in range(k))
+    y = ret + gamma**k * min(q1_t.next(x_next), q2_t.next(x_next))
+    # ④ 只让 gate=1 的样本把梯度回传给 actor；其余样本仍学 critic
+    Lq = ((q1(x) - y).pow(2) + (q2(x) - y).pow(2)).mean()
+    La = (-(c * min(q1(x), q2(x))).mean()
+          + lam_reg * ((At - A0) * b.committed_mask).pow(2).mean())
+    return Lq, La
+</code></pre>
+<p class="foot">注：论文只给到 Eq.5 的期望回报目标与「TD3 风格 + 延迟 actor 更新 + twin critics + 多步回报 + 用记录的基础动作窗 bootstrap + actor 上加动作正则」的文字描述；上式逐行对应 §3.4 的文字，<b>不是官方 loss 公式</b>。论文未给 actor/critic 的结构、层数、学习率、batch、UTD、λ_reg、n、γ。</p>
+
+<h3>4.3 训练期 RTC 损失（Eq.6–8）</h3>
+<pre><code># 输入：动作块 A [H,d_a]、观测/指令、随机 d&lt;H、τ~U(0,1)、ε~N(0,I)；输出：标量损失
+def rtc_loss(vla, obs, lang, A):
+    H = A.shape[0]
+    d = randint(1, H - 1)                                    # 物理：前缀是从示教中切出的「已提交」段
+    tau = rand(())
+    eps = randn_like(A)
+    X = cat([A[:d], (1 - tau) * A[d:] + tau * eps[d:]], 0)   # Eq.6–7（数据→噪声）
+    tau_vec = cat([zeros(d), full((H - d,), tau)])           # 前缀 0，后缀 τ
+    v = vla.flow(X, tau_vec, obs, lang)                      # [H,d_a]
+    return mse(v[d:], eps[d:] - A[d:])                       # Eq.8；只算有效后缀
+</code></pre>
+<p class="foot">在线执行时，下一轮推理的 prefix 取「仍在等待执行的已提交命令」——包括 actor 改过的那部分；机器人实际运动只通过观测进入，不替换命令序列（§3.5）。</p>
+
+</section>
+
+<section>
+  <h2>5. 结果数字</h2>
+
+<table>
+<tr><th>实验</th><th>数字（原文）</th><th>出处</th></tr>
+<tr><td>最终成功率（5 任务，N=10 评估）</td><td>GigaBrain-R0 均值 <b>98.0%</b>（100/100/90/100/100）；DAgger 80.0、HIL-SERL 14.0、Probe-Learn-Distill 38.0、DSRL 86.0、RL Token 90.0（RL Token 的 100/90/90/90/80）</td><td>§4.2 表 1</td></tr>
+<tr><td>在线学习轨迹</td><td>首次达到「连续 10 次成功」的 episode：plug 27、bearing 37、straw 41、box packing 46、zip-tie 49</td><td>§4.2 图 3 文字</td></tr>
+<tr><td>训练期 RTC 消融</td><td>同步执行均值 80%（90/75/65/85/85）→ RTC 均值约 100%（100/100/90/100/100）</td><td>§4.5 表 3</td></tr>
+<tr><td>AIL（固定 GPT-6 Astra）判奖</td><td>6 个任务准确率 97.75–100%，假成功 0–2.5%；单次判奖 p95 延迟 12–16 s</td><td>§4.3 表 2(a)</td></tr>
+<tr><td>AIL 复位协调</td><td>首次通过成功率 80–90%，预算内成功 90–95%；平均重试 0.15–0.35 次；平均 duration 225–429 s</td><td>§4.3 表 2(b)</td></tr>
+</table>
+<p class="foot">任务：AgileX PiPER（plug）、PiPER-X（box packing / zip-tie / straw）、Maker H01（bearing）。首段「learning curve」是训练期统计，表 1 是单独评估；两者不要混。</p>
+
+</section>
+
+<section>
+  <h2>6. 坑与边界</h2>
+
+<ul>
+<li><b>RSI 不是「模型改自己代码」</b>：论文 §3.1 明确「recursive self-improvement 指交互→更新→再交互的重复循环，不需要改监督者或生成新的学习代码」，被更新的只有 actor + critics；监督者 GPT-6 Astra 固定。</li>
+<li><b>进度 ≠ 成功</b>：成功判定走任务显式标准；进度估计只在轨迹里给稠密监控/特征，论文 §4.4 还展示失败轨迹上进度可能上升。</li>
+<li><b>无官方代码</b>（2026-12-27 查 404）；上面的 actor/critic 伪代码是文字重建，别当实现照抄。</li>
+<li><b>超参缺口大</b>：λ_p、γ、n、λ_reg、actor/critic 宽度与学习率、gate 阈值全部未给。</li>
+<li><b>AIL 慢</b>：判奖 &gt;10 s、复位 &gt;200 s（论文原话），且部分异常状态处理不了；HIL 更快但离不开人。</li>
+<li><b>评估样本小</b>：主表每任务 N=10 次评估；论文自述 future work 要量化组件级增益与重复运行可靠性。</li>
+</ul>
+
+</section>
+
+<section>
+  <h2>7. 证据级别与入口</h2>
+
+<div class="warn">L2：arXiv:2612.26856v1 正文（§3–§4，Eq.1–8，表 1–3）。代码仓库链接 404（截至 2026-12-27）；代码块为依论文重建。</div>
+<p class="foot">相关：<a href="giga-brain.html">GigaBrain RAMP（离线 KL-RL）</a> ｜ <a href="rl-token.html">RL Token（在线小 actor–critic 的来源）</a> ｜ <a href="index.html">Wiki 索引</a> ｜ <a href="../wam-rl-posttraining.html">博客：RL 后训练</a></p>
+
+</section>
+
+</div>
+</body>
+</html>
