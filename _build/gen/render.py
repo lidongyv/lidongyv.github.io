@@ -5,6 +5,7 @@ import html
 import json
 import os
 import re
+import datetime
 
 from urllib.parse import quote
 
@@ -420,6 +421,48 @@ def render_home(lang, posts):
                 plain(t(PROFILE["lede"], lang)), "index.html", body, active="home", jsonld=jsonld)
 
 
+def _strip_html(text):
+    return html.unescape(" ".join(re.sub(r"<[^>]+>", " ", text).split()))
+
+
+def _method_wiki_rows(lang):
+    """Individual method-wiki deep reads, listed like standalone blog posts."""
+    folder = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "projects", "method-wiki")
+    rows = []
+    if not os.path.isdir(folder):
+        return rows
+    for fn in sorted(os.listdir(folder)):
+        if not fn.endswith(".html") or fn == "index.html":
+            continue
+        path = os.path.join(folder, fn)
+        try:
+            raw = open(path, encoding="utf-8").read()
+        except OSError:
+            continue
+        m = re.search(r"<h1[^>]*>(.*?)</h1>", raw, re.S | re.I)
+        title = _strip_html(m.group(1)) if m else fn[:-5]
+        m = re.search(r'<p class="sub"[^>]*>(.*?)</p>', raw, re.S | re.I)
+        summary = _strip_html(m.group(1)) if m else ""
+        base = title.split("精读", 1)[0].strip(" ：:") or fn[:-5]
+        try:
+            st = os.stat(path)
+            date = datetime.date.fromtimestamp(min(st.st_ctime, st.st_mtime)).isoformat()
+        except OSError:
+            date = ""
+        rows.append({
+            "date": date,
+            "href": "/blog/method-wiki/%s" % fn,
+            "title": title if lang == "zh" else base + " — method deep read",
+            "summary": summary if lang == "zh" else
+            "Deep read of %s: paper, formulas, code, and implementation notes." % base,
+            "tags": "RL / 精读 / 方法精读" if lang == "zh" else "RL / Deep reads / Methods",
+            "minutes": None,
+            "badge": "Wiki" if lang == "zh" else "中文",
+            "private": False,
+        })
+    return rows
+
+
 def _blog_rows(lang, posts, include_design=True):
     """Normalise markdown posts and design subsites into one list of rows."""
     rows = []
@@ -453,6 +496,7 @@ def _blog_rows(lang, posts, include_design=True):
                 "badge": "站" if lang == "zh" else ("中 / EN" if d.get("bilingual") else "中文"),
                 "private": bool(d.get("private")),
             })
+        rows.extend(_method_wiki_rows(lang))
     rows.sort(key=lambda r: r["date"], reverse=True)
     return rows
 
@@ -1010,13 +1054,17 @@ def render_tag_index(lang, posts, tg):
     <p class="muted small">{eyebrow}</p>
     {head}
     <p class="muted">{desc}</p>
+    {search}
     {listing}
+    <p class="muted small" id="blog-empty" hidden>{empty}</p>
     <p class="muted" style="margin-top:22px"><a href="{back}">{back_text}</a></p>
   </div>
 </section>
 """.format(
         eyebrow=esc(eyebrow), head=section_head(lang, tg, level=1), desc=esc(desc_text),
-        listing=listing, back=esc(url(lang, "blog/")), back_text=esc(back_text))
+        search=search_box(lang), listing=listing,
+        empty=esc("没有匹配的条目。" if lang == "zh" else "Nothing matches."),
+        back=esc(url(lang, "blog/")), back_text=esc(back_text))
     zh2en, en2zh = _tag_alt_pairs(posts)
     alt = (zh2en if lang == "zh" else en2zh).get(tg)
     if alt:
