@@ -9,6 +9,11 @@ tags_en: ["RL", "Infrastructure", "Post-training", "Agent", "VLA", "WAM", "World
 toc: "true"
 ---
 
+> **缩写表（正文首次出现以此为准）**
+> - **任务 / 模型**：**VLA**（Vision-Language-Action，视觉-语言-动作）、**WAM**（World-Action Model，世界-动作模型）、**LLM**（Large Language Model，大语言模型）、**VLM**（Vision-Language Model，视觉-语言模型）、**SFT**（Supervised Fine-Tuning，监督微调）、**RL**（Reinforcement Learning，强化学习）、**IDM**（Inverse Dynamics Model，逆动力学模型）、**LTL**（Linear Temporal Logic，线性时序逻辑）、**NLL**（Negative Log-Likelihood，负对数似然）、**LoRA**（Low-Rank Adaptation，低秩适配）、**MDP**（Markov Decision Process，马尔可夫决策过程）、**OOD**（Out-of-Distribution，分布外）、**RLHF**（Reinforcement Learning from Human Feedback，基于人类反馈的强化学习）、**DPO**（Direct Preference Optimization，直接偏好优化）、**VAE**（Variational Autoencoder，变分自编码器）、**LSTM**（Long Short-Term Memory，长短期记忆网络）。
+> - **算法 / 训练**：**GRPO**（Group Relative Policy Optimization，组相对策略优化）、**PPO**（Proximal Policy Optimization，近端策略优化）、**GAE**（Generalized Advantage Estimation，广义优势估计）、**KL**（Kullback–Leibler divergence，KL 散度）、**CISPO**（Clipped Importance Sampling Policy Optimization，裁剪重要性采样策略优化）、**DAPO**（Decoupled Clip and Dynamic Sampling Policy Optimization，解耦裁剪与动态采样策略优化）、**VAPO**（Value-based Augmented Proximal Policy Optimization，基于价值的增强近端策略优化）、**OPD**（On-Policy Distillation，在策略蒸馏）、**MOPD**（Multi-Teacher On-Policy Distillation，多教师在策略蒸馏）、**GRM**（Generative Reward Model，生成式奖励模型）、**QAT**（Quantization-Aware Training，量化感知训练）、**FP4/FP8/FP32**（4/8/32-bit floating point，4/8/32 位浮点）、**MoE**（Mixture-of-Experts，混合专家）、**MBRL**（Model-Based Reinforcement Learning，基于模型的强化学习）、**RLVR**（Reinforcement Learning with Verifiable Rewards，可验证奖励的强化学习）、**SDE**（Stochastic Differential Equation，随机微分方程）、**CPT**（Continual Pre-Training，持续预训练）、**ADR**（Automatic Domain Randomization，自动域随机化）、**DAG**（Directed Acyclic Graph，有向无环图）、**VPM**（Video Prediction Model，视频预测模型）、**FFN**（Feed-Forward Network，前馈网络）。
+> - **Infra / 并行**：**Infra**（Infrastructure，基础设施）、**KV**（Key-Value cache，键值缓存）、**MTP**（Multi-Token Prediction，多 token 预测）、**DMD**（Distribution Matching Distillation，分布匹配蒸馏）、**EPLB**（Expert Parallelism Load Balancing，专家并行负载均衡）、**RAR**（Rollout Anchor Replay，rollout 锚点回放）、**WAL**（Write-Ahead Log，预写日志）、**DSec**（DeepSeek Elastic Compute，DeepSeek 弹性计算）、**FSDP**（Fully Sharded Data Parallel，全分片数据并行）、**ZeRO**（Zero Redundancy Optimizer，零冗余优化器）、**TP/PP/EP/CP/DP**（Tensor/Pipeline/Expert/Context/Data Parallelism，张量/流水线/专家/上下文/数据并行）、**P/D**（Prefill/Decode，预填充/解码）、**EPD**（Encoder-Prefill-Decode，编码器-预填充-解码）、**MLP**（Multi-Layer Perceptron，多层感知机）、**FIFO**（First-In-First-Out，先进先出）、**SRS**（Streaming Rollout System，流式 rollout 系统）、**SPMD**（Single Program, Multiple Data，单程序多数据）、**HBM**（High Bandwidth Memory，高带宽内存）、**RDMA**（Remote Direct Memory Access，远程直接内存访问）、**EROFS**（Enhanced Read-Only File System，增强只读文件系统）、**WBC**（Whole-Body Control，全身控制）、**HIL / AIL**（Human-in-the-Loop / AI-in-the-Loop，人在回路 / 模型在回路）、**UTD**（Update-To-Data ratio，更新/数据比）。
+
 > 阅读约定：每段代码前有 **输入/输出（物理意义）** 与 **变量表**；代码内用 `① ② ③` 标步骤，每步带「物理：…」注释；用到公式时给出公式 + 公式的物理意义。`[论文 §X]`=小节，`[代码 path]`=官方仓库文件；无源码的标「依论文重建」。
 
 > **2026-12-28 合稿**：本页现在是一篇完整的 RL 博客，不再有单独的 Infra 文章。**Part I（§§0–8）** 是 VLA/WAM 的 RL 后训练与闭环；**Part II（§§9–23）** 是 LLM 公司的大规模 RL 与 Infra——MiniMax、DeepSeek、Qwen、Kimi、Seed、**OpenAI、xAI** 与开源框架；**§24** 深挖 VLA/WAM × 世界模型的闭环 RL 与 Infra；**§25** 是全文四问总表，**§26** 是参考。原「如何做大规模并行 RL」的实施路线已移除，改为 **§22 的关键里程碑**。
@@ -32,8 +37,8 @@ toc: "true"
 **Part I（VLA/WAM 后训练）先看这五句：**
 
 - VLA/WAM 的 SFT 有四个硬伤：**分布漂移**、**长程复合误差**、**执行性 gap**、**指令接地差**。RL 后训练针对它们，而不是「再多采点数据」。
-- 奖励几乎不直接来自真机执行，而是五种代理：**世界模型价值 / IDM 动作平滑 / LTL 逻辑验证 / 专家潜距离 / 稀疏 episode 成功**。
-- 算法两大族：**GRPO**（组归一化优势，无 critic）与 **KL-RL 闭式解 → 加权 NLL**（advantage-conditioned）。
+- 奖励几乎不直接来自真机执行，而是五种代理：**世界模型价值 / IDM（Inverse Dynamics Model，逆动力学模型）动作平滑 / LTL（Linear Temporal Logic，线性时序逻辑）逻辑验证 / 专家潜距离 / 稀疏 episode 成功**。
+- 算法两大族：**GRPO**（组归一化优势，无 critic）与 **KL-RL 闭式解 → 加权 NLL（Negative Log-Likelihood，负对数似然）**（advantage-conditioned）。
 - 闭环训练六类，其中三类有官方代码：FACT、DreamAvoid、τ0-WM。
 - **2026-12 更新**：在线 RL 转向「冻结 VLA + 小 actor-critic」（GigaBrain-R0 5 任务均值 98.0% vs RL Token 90.0%）；flow VLA 的 RL 开始处理去噪步信用（DAPC）与无似然比的信任域（PIVOT/TRFO）；world-model RL 规模化（Rehearsal 62.3→87.4%；Scaling WM-RL 41.58→70.70%）；奖励模型可跨套件迁移（Robotic Reward-R1）；agentic 路线把动作写成可执行代码（Native-RUA）。详见 §8。
 
@@ -47,6 +52,26 @@ toc: "true"
 | 长程复合 | 单步像、多步崩 | 段级/子任务级奖励，或世界模型长程评分 |
 | 执行性 gap | 未来像、动作抖/越限 | IDM 解码后按运动学约束给奖励（EVA） |
 | 指令接地差 | 靠画面捷径 | 语言教练/视觉目标重标注（CoachSI） |
+
+### 1.1 四个失败模式具体指什么（例子）
+
+| 失败模式 | 核心 | 典型例子 | 常见后果 |
+|---|---|---|---|
+| **分布漂移** | 策略自己走出来的状态分布，和训练数据里的状态分布不一样 | 训练数据里杯子总在桌面中央、夹爪一开始就对准；部署时杯子偏了 2 cm、夹爪闭合晚了一点，机器人进入「杯子歪、快掉」这种演示数据里没出现过的状态，下一步动作更差 | 小偏差进入 OOD 状态；误差越滚越大 |
+| **长程复合误差** | 单步误差小，但沿时间累积；长任务里最终成败又很难归因到前面某一步 | 任务分「抓杯 → 搬运 → 放到盘子」三段，每段 90% 成功，整体只有 0.9³≈73%；单看每一步都像专家，最后杯子却滑落或放偏 | 长任务成功率下降；稀疏终点奖励难做 credit assignment |
+| **执行性 gap** | 预测/决策语义上对，但动作层执行不出来，或动作不满足运动学/动力学约束 | 模型预测「夹爪夹住杯子并稳稳放到盘子上」，画面也像对的；但动作块出现大幅度手腕翻转、关节速度超限或高频抖动，实际会把杯子碰倒或到不了目标 | 「未来像、动作抖、越限」：预测和可执行动作之间有 gap |
+| **指令接地差** | 语言没有真正绑定到对象、属性或空间关系，策略靠画面捷径得分 | 训练集里「把红杯子放到左边盘子」总是红杯子在左、蓝杯子在右；模型学到「抓左边那个」。测试时红杯子放右边，模型抓了左边的蓝杯子 | 换对象、颜色、位置、顺序或说法就失败；看起来会做任务，其实没理解指令 |
+
+用同一个任务把四者串起来：任务是「把红杯子放到左边盘子里」。
+
+- **指令接地差**：任务还没开始就错了——模型抓到蓝杯子，因为它学的是「抓左边那个」；
+- **执行性 gap**：它确实知道要抓红杯子，但预测的动作序列抖动或超出关节限位，手没有真正执行出想要的动作；
+- **分布漂移**：动作大体正确，但初始位姿有一点偏移，夹爪错过了训练数据中的标准状态，之后越走越偏；
+- **长程复合误差**：每一步都「差不多对」，但抓取、搬运、放置每个阶段都积累一点误差，到放置时杯子滑落或位置偏了。
+
+对应到后训练方法：分布漂移用策略自己的状态采数据（[DAgger](/blog/method-wiki/dagger.html) / [HILR](/blog/method-wiki/hilr.html)）；长程复合用段级奖励、价值函数或世界模型长程评分（如 [Rehearsal](/blog/method-wiki/rehearsal.html)）；执行性 gap 用 IDM 解码加运动学约束奖励（[EVA](/blog/method-wiki/eva.html)）；指令接地差用语言教练/视觉目标重标注（[CoachSI](/blog/method-wiki/coachsi.html)）。
+
+一句话记法：**分布漂移 = 没见过的状态；长程复合 = 一步错一点、多步崩；执行性 gap = 想对了但动作做不到；指令接地差 = 没听懂/没看对，做错对象或目标。**
 
 ---
 
