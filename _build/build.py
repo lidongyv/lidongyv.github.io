@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import datetime
+from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -321,6 +322,9 @@ def main():
         made.append(w(url(lang, "opensource.html").lstrip("/"), R.render_opensource(lang)))
         made.append(w(url(lang, "blog/index.html").lstrip("/"), R.render_blog_index(lang, posts)))
         made.append(w(url(lang, "blog/private/index.html").lstrip("/"), R.render_private_blog(lang, posts)))
+        for tg in R.public_tags(lang, posts):
+            rel = ("blog/" if lang == "zh" else "en/blog/") + "tag/%s/index.html" % tg
+            made.append(w(rel, R.render_tag_index(lang, posts, tg)))
         made.append(w(url(lang, "about.html").lstrip("/"), R.render_about(lang)))
         # Post bodies are written in Chinese only; /en/blog/ links straight to them
         # instead of duplicating the same content under a second URL.
@@ -348,6 +352,8 @@ def main():
         pages.append((lang, "opensource.html", "0.8"))
         pages.append((lang, "about.html", "0.8"))
         pages.append((lang, "blog/index.html", "0.7"))
+        for tg in R.public_tags(lang, posts):
+            pages.append((lang, "blog/tag/%s/" % quote(tg, safe=""), "0.3"))
         if lang == "zh":
             for p in posts:
                 pages.append((lang, "blog/%s.html" % p["slug"], "0.6"))

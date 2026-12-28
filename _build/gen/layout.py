@@ -129,7 +129,8 @@ def ui(key, lang):
 # --------------------------------------------------------------------------
 # Page shell
 # --------------------------------------------------------------------------
-def head(lang, title, desc, path, alt_lang, og_image, extra_head="", jsonld=None, noindex=False):
+def head(lang, title, desc, path, alt_lang, og_image, extra_head="", jsonld=None, noindex=False,
+         alternatives=None):
     canonical = abs_url(lang, path)
     alt = abs_url(alt_lang, path)
     metas = [
@@ -140,9 +141,6 @@ def head(lang, title, desc, path, alt_lang, og_image, extra_head="", jsonld=None
         '<meta name="description" content="%s">' % esc(desc),
         '<meta name="author" content="Lidong Yu">',
         '<link rel="canonical" href="%s">' % esc(canonical),
-        '<link rel="alternate" hreflang="zh-CN" href="%s">' % esc(abs_url("zh", path)),
-        '<link rel="alternate" hreflang="en" href="%s">' % esc(abs_url("en", path)),
-        '<link rel="alternate" hreflang="x-default" href="%s">' % esc(abs_url("zh", path)),
         '<meta property="og:type" content="website">',
         '<meta property="og:site_name" content="%s">' % esc(SITE_NAME),
         '<meta property="og:title" content="%s">' % esc(title),
@@ -162,6 +160,14 @@ def head(lang, title, desc, path, alt_lang, og_image, extra_head="", jsonld=None
             '<meta property="og:image:height" content="630">',
             '<meta name="twitter:image" content="%s">' % esc(SITE_URL + og_image),
         ]
+    if alternatives is None:
+        alternatives = [
+            ("zh-CN", abs_url("zh", path)),
+            ("en", abs_url("en", path)),
+            ("x-default", abs_url("zh", path)),
+        ]
+    for hreflang, href in alternatives:
+        metas.append('<link rel="alternate" hreflang="%s" href="%s">' % (esc(hreflang), esc(href)))
     if noindex:
         metas.append('<meta name="robots" content="noindex">')
     icon_svg = (
@@ -286,7 +292,8 @@ def footer(lang):
 
 
 def page(lang, title, desc, path, body, active="", og_image="/assets/og/og-default.png",
-         extra_head="", jsonld=None, noindex=False, show_progress=False, alt_path=None):
+         extra_head="", jsonld=None, noindex=False, show_progress=False, alt_path=None,
+         alternatives=None):
     alt_lang = "en" if lang == "zh" else "zh"
     progress = '<div class="reading-bar" aria-hidden="true"></div>' if show_progress else ""
     return """<!DOCTYPE html>
@@ -308,7 +315,8 @@ def page(lang, title, desc, path, body, active="", og_image="/assets/og/og-defau
 """.format(
         hl="zh-CN" if lang == "zh" else "en",
         alt=url(alt_lang, path),
-        head=head(lang, title, desc, path, alt_lang, og_image, extra_head, jsonld, noindex),
+        head=head(lang, title, desc, path, alt_lang, og_image, extra_head, jsonld, noindex,
+                  alternatives=alternatives),
         progress=progress,
         skip=esc(ui("skip", lang)),
         header=header(lang, active, alt_lang, alt_path),

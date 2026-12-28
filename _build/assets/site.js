@@ -243,23 +243,6 @@
         state.q = ''; apply(false); writeUrl();
       });
     }
-    tagChips.forEach(function (chip) {
-      chip.addEventListener('click', function () {
-        var v = chip.getAttribute('data-tag-filter') || '';
-        state.tag = (state.tag === v) ? '' : v;
-        apply(true);
-        writeUrl();
-      });
-    });
-    doc.querySelectorAll('.tag--link').forEach(function (a) {
-      a.addEventListener('click', function (e) {
-        e.preventDefault();
-        state.tag = a.getAttribute('data-tag') || '';
-        apply(true);
-        writeUrl();
-      });
-    });
-
     readUrl();
     apply(false);
   }

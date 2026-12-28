@@ -17,7 +17,7 @@ from .data_career import CAREER
 from .data_works import PAPERS, MANUSCRIPTS, PATENTS, PROJECT_PAGES, PROJECTS_INTRO
 from .data_repos import REPOS, REPO_GROUPS, FINANCE, FORKS
 from .data_design import DESIGN
-from .layout import t, esc, url, icon, icon_solid, ui, page
+from .layout import t, esc, url, icon, icon_solid, ui, page, abs_url
 
 GITHUB_REPO = "https://github.com/lidongyv/"
 
@@ -461,23 +461,64 @@ def _row_tags(r):
     return [x.strip() for x in r["tags"].split("/") if x.strip()]
 
 
+def _tag_href(lang, tg):
+    """Public URL of a tag page (Chinese tag names are percent-encoded)."""
+    return url(lang, "blog/tag/%s/" % quote(tg, safe=""))
+
+
+def _tag_rows(lang, posts, tg):
+    return [r for r in _blog_rows(lang, posts)
+            if not r.get("private") and tg in _row_tags(r)]
+
+
+def public_tags(lang, posts):
+    """Public tags in display order (count desc, then name)."""
+    counts = {}
+    for r in _blog_rows(lang, posts):
+        if r.get("private"):
+            continue
+        for tg in _row_tags(r):
+            counts[tg] = counts.get(tg, 0) + 1
+    return [tg for tg, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
+def _tag_alt_pairs(posts):
+    """Chinese <-> English tag names, used for tag-page hreflang links."""
+    zh2en = {"精读": "Deep reads"}
+    en2zh = {"Deep reads": "精读"}
+
+    def add(zs, es):
+        if not zs or not es or len(zs) != len(es):
+            return
+        for z, e in zip(zs, es):
+            if z and e:
+                zh2en.setdefault(z, e)
+                en2zh.setdefault(e, z)
+
+    for p in posts:
+        add(p.get("tags") or [], p.get("tags_en") or [])
+    for d in DESIGN:
+        add(d.get("tags") or [], d.get("tags_en") or [])
+    return zh2en, en2zh
+
+
 def tag_bar(lang, rows, private_rows=None):
-    """Every tag on the page, with a count, as filter chips."""
+    """Every tag on the page, with a count, linked to its own tag page."""
     counts = {}
     for r in rows:
         for tg in _row_tags(r):
             counts[tg] = counts.get(tg, 0) + 1
     ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
-    chips = ['<button class="chip" type="button" data-tag-filter="" aria-pressed="true">%s<span class="count">%d</span></button>'
-             % (esc("全部" if lang == "zh" else "All"), len(rows))]
+    chips = ['<a class="chip" href="%s">%s<span class="count">%d</span></a>'
+             % (esc(url(lang, "blog/")), esc("全部" if lang == "zh" else "All"), len(rows))]
     if private_rows:
         label = _private_label(lang)
         hint = "只我可见（私密博客，需要密码）" if lang == "zh" else "Only me (private blog, password required)"
         chips.append('<a class="chip chip--private" href="%s" aria-label="%s" title="%s">%s<span>%s</span></a>'
                      % (esc(url(lang, "blog/private/")), esc(hint), esc(hint), icon("lock"), esc(label)))
     for tg, n in ordered:
-        chips.append('<button class="chip" type="button" data-tag-filter="%s" aria-pressed="false">%s<span class="count">%d</span></button>'
-                     % (esc(tg), esc(tg), n))
+        chips.append('<a class="chip" href="%s">%s<span class="count">%d</span></a>'
+                     % (esc(_tag_href(lang, tg)), esc(tg), n))
     return '<div class="filters tag-filters" role="group" aria-label="%s">%s</div>' % (
         esc("按标签筛选" if lang == "zh" else "Filter by tag"), "".join(chips))
 
@@ -501,8 +542,8 @@ def _blog_item_html(lang, r, filterable=False):
     note = '<span class="tag tag--mono">%s</span>' % esc(r["badge"]) if r["badge"] else ""
     if filterable:
         tag_html = "".join(
-            '<a class="tag tag--link" href="?tag=%s" data-tag="%s">%s</a>'
-            % (esc(quote(tg)), esc(tg), esc(tg)) for tg in tags)
+            '<a class="tag tag--link" href="%s">%s</a>'
+            % (esc(_tag_href(lang, tg)), esc(tg)) for tg in tags)
     else:
         tag_html = "<span>%s</span>" % esc(r["tags"])
     meta = [note, tag_html]
@@ -941,17 +982,90 @@ def render_opensource(lang):
                 "opensource.html", body, active="opensource")
 
 
+def render_tag_index(lang, posts, tg):
+    """Standalone page for one tag, linked from the blog's tag chips."""
+    rows = _tag_rows(lang, posts, tg)
+    items = [_blog_item_html(lang, r, filterable=True) for r in rows]
+    if items:
+        listing = '<div class="post-list">%s</div>' % "".join(items)
+    else:
+        listing = '<p class="muted">%s</p>' % esc(ui("empty_blog", lang))
+    if lang == "zh":
+        if tg == "精读":
+            desc_text = "论文与方法精读合集，共 %d 篇。" % len(rows)
+        else:
+            desc_text = "标签「%s」下的页面，共 %d 篇。" % (tg, len(rows))
+        back_text = "← 返回博客，查看全部标签"
+        eyebrow = "标签页"
+    else:
+        if tg == "Deep reads":
+            desc_text = "Paper and method deep reads, %d pages." % len(rows)
+        else:
+            desc_text = "Pages tagged “%s”: %d." % (tg, len(rows))
+        back_text = "← Back to the blog and all tags"
+        eyebrow = "Tag"
+    body = """
+<section class="section">
+  <div class="wrap wrap--narrow">
+    <p class="muted small">{eyebrow}</p>
+    {head}
+    <p class="muted">{desc}</p>
+    {listing}
+    <p class="muted" style="margin-top:22px"><a href="{back}">{back_text}</a></p>
+  </div>
+</section>
+""".format(
+        eyebrow=esc(eyebrow), head=section_head(lang, tg, level=1), desc=esc(desc_text),
+        listing=listing, back=esc(url(lang, "blog/")), back_text=esc(back_text))
+    zh2en, en2zh = _tag_alt_pairs(posts)
+    alt = (zh2en if lang == "zh" else en2zh).get(tg)
+    if alt:
+        zh_tg = tg if lang == "zh" else alt
+        en_tg = alt if lang == "zh" else tg
+        zh_path = "blog/tag/%s/" % quote(zh_tg, safe="")
+        en_path = "blog/tag/%s/" % quote(en_tg, safe="")
+        alternatives = [
+            ("zh-CN", abs_url("zh", zh_path)),
+            ("en", abs_url("en", en_path)),
+            ("x-default", abs_url("zh", zh_path)),
+        ]
+        alt_path = en_path if lang == "zh" else zh_path
+    else:
+        alternatives = []
+        alt_path = "blog/"
+    return page(lang, "%s · %s" % (tg, ui("blog_title", lang)),
+                "标签页：%s" % tg if lang == "zh" else "Tag page: %s" % tg,
+                "blog/tag/%s/" % quote(tg, safe=""), body, active="blog",
+                alt_path=alt_path, alternatives=alternatives)
+
+
 def render_blog_index(lang, posts):
     note = ""
     if lang != "zh":
         note = ('<p class="muted small" style="margin-bottom:24px">'
                 'The three posts below are written in English. The research sites are written in Chinese; '
                 'each one opens with a short English summary.</p>')
+    deep_tag = "精读" if lang == "zh" else "Deep reads"
+    deep_count = len(_tag_rows(lang, posts, deep_tag))
+    if deep_count:
+        if lang == "zh":
+            feature = ('<div class="notice" style="margin-bottom:20px">'
+                       '<div class="notice__title">精读</div><div>论文与方法精读合集已整理成独立标签页：'
+                       '<a href="%s">精读页（%d 篇）</a>。</div></div>') % (
+                           esc(_tag_href(lang, deep_tag)), deep_count)
+        else:
+            feature = ('<div class="notice" style="margin-bottom:20px">'
+                       '<div class="notice__title">Deep reads</div><div>Paper and method deep reads now have a '
+                       'standalone tag page: <a href="%s">Deep reads (%d pages)</a>.</div></div>') % (
+                           esc(_tag_href(lang, deep_tag)), deep_count)
+    else:
+        feature = ""
     body = """
 <section class="section">
   <div class="wrap wrap--narrow">
     {head}
     {note}
+    {feature}
     {search}
     {list}
     <div class="notice" style="margin-top:20px">
@@ -963,6 +1077,7 @@ def render_blog_index(lang, posts):
 """.format(
         head=section_head(lang, "博客" if lang == "zh" else "Blog", level=1),
         note=note,
+        feature=feature,
         search=search_box(lang),
         list=blog_list_html(lang, posts, filterable=True),
         rss_note=esc("订阅：" if lang == "zh" else "Subscribe: "),

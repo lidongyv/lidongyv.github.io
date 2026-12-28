@@ -105,7 +105,8 @@ class Checker(HTMLParser):
 
 def main():
     files = []
-    for pattern in ("*.html", "en/*.html", "blog/*.html", "en/blog/*.html"):
+    for pattern in ("*.html", "en/*.html", "blog/*.html", "en/blog/*.html",
+                    "blog/tag/*/index.html", "en/blog/tag/*/index.html"):
         files += glob.glob(os.path.join(STAGE, pattern))
         files += glob.glob(os.path.join(ROOT, pattern))
     seen = set()

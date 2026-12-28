@@ -111,12 +111,13 @@ blog/<slug>/              生成物：注入顶部导航、脱敏、图片转 We
 
 ### 新增一篇博客
 
-在 `_build/posts/` 新建 `<slug>.md`，开头写 front matter（**不要写 `date`**，构建时按文件最早存在时间生成）：
+在 `_build/posts/` 新建 `<slug>.md`，开头写 front matter：
 
 ```markdown
 ---
 title: 中文标题
 title_en: English title
+date: "2026-12-28"        # 首次可不写；更新旧文必须显式改为本次发布日期
 tags: VLA, 世界模型
 summary: 一句话中文摘要。
 summary_en: One-line English summary.
@@ -127,6 +128,15 @@ summary_en: One-line English summary.
 
 英文版另存 `<slug>.en.md`（纯正文，无需 front matter），会发布到 `/en/blog/<slug>.html`，语言切换直达对译版。
 然后 `publish.cmd`，会自动出现在列表、搜索、标签、RSS 和 sitemap 里。
+
+**日期**：front matter 有 `date` 时以它为准；没有时取 `min(ctime, mtime)`（最早存在时间），所以**更新旧文不会自动刷新索引日期**。改旧文时务必把 `date` 改成本次发布日期，并核对 `/blog/` 对应卡片的 `<time datetime>`。
+
+### 标签页与精读页
+
+- 每个公开 tag 自动生成独立页：`/blog/tag/<tag>/`、`/en/blog/tag/<tag>/`。首页 tag chip 与卡片上的 tag 直接链接到标签页，不再用 `?tag=` 前端筛选。
+- 长文的 tag 写在 front matter 的 `tags` / `tags_en`；项目/阅读站的 tag 写在 `_build/gen/data_design.py` 的 `tags` / `tags_en`。生成逻辑在 `render.py` 的 `public_tags` / `render_tag_index`，`build.py` 调用。
+- 论文/方法精读页在具体 tag 外再加 `精读`（英文 `Deep reads`）；博客首页顶部有「精读」notice 直达 `/blog/tag/精读/`。
+- `check.py` 会把 `blog/tag/*/index.html` 与 `en/blog/tag/*/index.html` 纳入检查；**不要手改 `blog/tag/` 下的生成物**。
 
 ### 新增一篇论文
 
