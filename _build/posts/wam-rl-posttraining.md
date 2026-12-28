@@ -9,14 +9,9 @@ tags_en: ["RL", "Infrastructure", "Post-training", "Agent", "VLA", "WAM", "World
 toc: "true"
 ---
 
-> **缩写表（正文首次出现以此为准）**
-> - **任务 / 模型**：**VLA**（Vision-Language-Action，视觉-语言-动作）、**WAM**（World-Action Model，世界-动作模型）、**LLM**（Large Language Model，大语言模型）、**VLM**（Vision-Language Model，视觉-语言模型）、**SFT**（Supervised Fine-Tuning，监督微调）、**RL**（Reinforcement Learning，强化学习）、**IDM**（Inverse Dynamics Model，逆动力学模型）、**LTL**（Linear Temporal Logic，线性时序逻辑）、**NLL**（Negative Log-Likelihood，负对数似然）、**LoRA**（Low-Rank Adaptation，低秩适配）、**MDP**（Markov Decision Process，马尔可夫决策过程）、**OOD**（Out-of-Distribution，分布外）、**RLHF**（Reinforcement Learning from Human Feedback，基于人类反馈的强化学习）、**DPO**（Direct Preference Optimization，直接偏好优化）、**VAE**（Variational Autoencoder，变分自编码器）、**LSTM**（Long Short-Term Memory，长短期记忆网络）。
-> - **算法 / 训练**：**GRPO**（Group Relative Policy Optimization，组相对策略优化）、**PPO**（Proximal Policy Optimization，近端策略优化）、**GAE**（Generalized Advantage Estimation，广义优势估计）、**KL**（Kullback–Leibler divergence，KL 散度）、**CISPO**（Clipped Importance Sampling Policy Optimization，裁剪重要性采样策略优化）、**DAPO**（Decoupled Clip and Dynamic Sampling Policy Optimization，解耦裁剪与动态采样策略优化）、**VAPO**（Value-based Augmented Proximal Policy Optimization，基于价值的增强近端策略优化）、**OPD**（On-Policy Distillation，在策略蒸馏）、**MOPD**（Multi-Teacher On-Policy Distillation，多教师在策略蒸馏）、**GRM**（Generative Reward Model，生成式奖励模型）、**QAT**（Quantization-Aware Training，量化感知训练）、**FP4/FP8/FP32**（4/8/32-bit floating point，4/8/32 位浮点）、**MoE**（Mixture-of-Experts，混合专家）、**MBRL**（Model-Based Reinforcement Learning，基于模型的强化学习）、**RLVR**（Reinforcement Learning with Verifiable Rewards，可验证奖励的强化学习）、**SDE**（Stochastic Differential Equation，随机微分方程）、**CPT**（Continual Pre-Training，持续预训练）、**ADR**（Automatic Domain Randomization，自动域随机化）、**DAG**（Directed Acyclic Graph，有向无环图）、**VPM**（Video Prediction Model，视频预测模型）、**FFN**（Feed-Forward Network，前馈网络）。
-> - **Infra / 并行**：**Infra**（Infrastructure，基础设施）、**KV**（Key-Value cache，键值缓存）、**MTP**（Multi-Token Prediction，多 token 预测）、**DMD**（Distribution Matching Distillation，分布匹配蒸馏）、**EPLB**（Expert Parallelism Load Balancing，专家并行负载均衡）、**RAR**（Rollout Anchor Replay，rollout 锚点回放）、**WAL**（Write-Ahead Log，预写日志）、**DSec**（DeepSeek Elastic Compute，DeepSeek 弹性计算）、**FSDP**（Fully Sharded Data Parallel，全分片数据并行）、**ZeRO**（Zero Redundancy Optimizer，零冗余优化器）、**TP/PP/EP/CP/DP**（Tensor/Pipeline/Expert/Context/Data Parallelism，张量/流水线/专家/上下文/数据并行）、**P/D**（Prefill/Decode，预填充/解码）、**EPD**（Encoder-Prefill-Decode，编码器-预填充-解码）、**MLP**（Multi-Layer Perceptron，多层感知机）、**FIFO**（First-In-First-Out，先进先出）、**SRS**（Streaming Rollout System，流式 rollout 系统）、**SPMD**（Single Program, Multiple Data，单程序多数据）、**HBM**（High Bandwidth Memory，高带宽内存）、**RDMA**（Remote Direct Memory Access，远程直接内存访问）、**EROFS**（Enhanced Read-Only File System，增强只读文件系统）、**WBC**（Whole-Body Control，全身控制）、**HIL / AIL**（Human-in-the-Loop / AI-in-the-Loop，人在回路 / 模型在回路）、**UTD**（Update-To-Data ratio，更新/数据比）。
-
 > 阅读约定：每段代码前有 **输入/输出（物理意义）** 与 **变量表**；代码内用 `① ② ③` 标步骤，每步带「物理：…」注释；用到公式时给出公式 + 公式的物理意义。`[论文 §X]`=小节，`[代码 path]`=官方仓库文件；无源码的标「依论文重建」。
 
-> **2026-12-28 合稿**：本页现在是一篇完整的 RL 博客，不再有单独的 Infra 文章。**Part I（§§0–8）** 是 VLA/WAM 的 RL 后训练与闭环；**Part II（§§9–23）** 是 LLM 公司的大规模 RL 与 Infra——MiniMax、DeepSeek、Qwen、Kimi、Seed、**OpenAI、xAI** 与开源框架；**§24** 深挖 VLA/WAM × 世界模型的闭环 RL 与 Infra；**§25** 是全文四问总表，**§26** 是参考。原「如何做大规模并行 RL」的实施路线已移除，改为 **§22 的关键里程碑**。
+> **2026-12-28 合稿**：本页现在是一篇完整的 RL（Reinforcement Learning，强化学习）博客，不再有单独的 Infra（Infrastructure，基础设施）文章。**Part I（§§0–8）** 是 VLA（Vision-Language-Action，视觉-语言-动作）/WAM（World-Action Model，世界-动作模型）的 RL 后训练与闭环；**Part II（§§9–23）** 是 LLM（Large Language Model，大语言模型）公司的大规模 RL 与 Infra——MiniMax、DeepSeek、Qwen、Kimi、Seed、**OpenAI、xAI** 与开源框架；**§24** 深挖 VLA/WAM × 世界模型的闭环 RL 与 Infra；**§25** 是全文四问总表，**§26** 是参考。原「如何做大规模并行 RL」的实施路线已移除，改为 **§22 的关键里程碑**。
 
 ---
 
@@ -29,16 +24,16 @@ toc: "true"
 **Part II（LLM RL 与 Infra）先看这五句：**
 
 - 规模化 RL 的第一瓶颈是 **rollout 的吞吐、长尾和训练步时**，不是单 step 的梯度吞吐；infra 的核心组合是「训推同源/解耦 + 有界异步 + 预测式调度 + 高速权重同步 + 容错」。
-- **MiniMax Forge V2** 是目前公开材料里最完整的万卡 Agent RL 样本：3T 参数、1M 上下文、动态 P/D 配比（比固定 +51%）、长尾专用引擎（长尾推理 −60%）、Checkpoint Service（3T 权重热切换 <10 s）、bit-wise 训推一致（87.50/97.25/95.64%）。
+- **MiniMax Forge V2** 是目前公开材料里最完整的万卡 Agent RL 样本：3T 参数、1M 上下文、动态 P/D（Prefill/Decode，预填充/解码）配比（比固定 +51%）、长尾专用引擎（长尾推理 −60%）、Checkpoint Service（3T 权重热切换 <10 s）、bit-wise 训推一致（87.50/97.25/95.64%）。
 - **OpenAI** 公开的重点是「RL on CoT / agentic RL + 离线训练世界」：o1/GPT-5/GPT-6 用 RL 训练推理与 computer use；所有前沿 RL run 都在 offline world 里，配 microVM、网络隔离、Control Room 和 safety case。**xAI** 的重点是「预训练规模的 RL」：Colossus 200k GPU、Grok 4 的 6× 算力效率、Grok 4.5 数万 GB300 上跑数小时异步 agentic rollout。两者的训练器细节公开程度都低于 MiniMax。
-- **环境、reward、数据飞轮就是 infra**：10 万级 agent scaffolds、10 万并发 agent 任务、单集群数十万沙箱、LLM-as-judge/GRM/rubric、前代模型再生 SFT 数据——这些与 GPU 同样决定 RL 的有效产能。
+- **环境、reward、数据飞轮就是 infra**：10 万级 agent scaffolds、10 万并发 agent 任务、单集群数十万沙箱、LLM-as-judge/GRM（Generative Reward Model，生成式奖励模型）/rubric、前代模型再生 SFT（Supervised Fine-Tuning，监督微调）数据——这些与 GPU 同样决定 RL 的有效产能。
 - **具身是世界模型当环境，不是「另一个 LLM RL」**：WoVR / World-VLA-Loop / Scaling WM-RL 把 VLA 放进想象 rollout 里，用 KIR/PACE、SANS、任务×场景扩展来解决 WM 幻觉与分布漂移；§24 给出方案分类与 RLinf/RLinf-VLA 的 infra 数字。LLM RL 的调度/异步/环境/奖励经验可以迁移，但 **WM 的保真度本身就是模型的一部分**，不能拿「想象成功率」当真机能力。
 
 **Part I（VLA/WAM 后训练）先看这五句：**
 
-- VLA/WAM 的 SFT 有四个硬伤：**分布漂移**、**长程复合误差**、**执行性 gap**、**指令接地差**。RL 后训练针对它们，而不是「再多采点数据」。
+- VLA/WAM 的 SFT（Supervised Fine-Tuning，监督微调）有四个硬伤：**分布漂移**、**长程复合误差**、**执行性 gap**、**指令接地差**。RL 后训练针对它们，而不是「再多采点数据」。
 - 奖励几乎不直接来自真机执行，而是五种代理：**世界模型价值 / IDM（Inverse Dynamics Model，逆动力学模型）动作平滑 / LTL（Linear Temporal Logic，线性时序逻辑）逻辑验证 / 专家潜距离 / 稀疏 episode 成功**。
-- 算法两大族：**GRPO**（组归一化优势，无 critic）与 **KL-RL 闭式解 → 加权 NLL（Negative Log-Likelihood，负对数似然）**（advantage-conditioned）。
+- 算法两大族：**GRPO**（Group Relative Policy Optimization，组相对策略优化；组归一化优势、无 critic）与 **KL（Kullback–Leibler divergence，KL 散度）-RL 闭式解 → 加权 NLL（Negative Log-Likelihood，负对数似然）**（advantage-conditioned）。
 - 闭环训练六类，其中三类有官方代码：FACT、DreamAvoid、τ0-WM。
 - **2026-12 更新**：在线 RL 转向「冻结 VLA + 小 actor-critic」（GigaBrain-R0 5 任务均值 98.0% vs RL Token 90.0%）；flow VLA 的 RL 开始处理去噪步信用（DAPC）与无似然比的信任域（PIVOT/TRFO）；world-model RL 规模化（Rehearsal 62.3→87.4%；Scaling WM-RL 41.58→70.70%）；奖励模型可跨套件迁移（Robotic Reward-R1）；agentic 路线把动作写成可执行代码（Native-RUA）。详见 §8。
 
@@ -57,7 +52,7 @@ toc: "true"
 
 | 失败模式 | 核心 | 典型例子 | 常见后果 |
 |---|---|---|---|
-| **分布漂移** | 策略自己走出来的状态分布，和训练数据里的状态分布不一样 | 训练数据里杯子总在桌面中央、夹爪一开始就对准；部署时杯子偏了 2 cm、夹爪闭合晚了一点，机器人进入「杯子歪、快掉」这种演示数据里没出现过的状态，下一步动作更差 | 小偏差进入 OOD 状态；误差越滚越大 |
+| **分布漂移** | 策略自己走出来的状态分布，和训练数据里的状态分布不一样 | 训练数据里杯子总在桌面中央、夹爪一开始就对准；部署时杯子偏了 2 cm、夹爪闭合晚了一点，机器人进入「杯子歪、快掉」这种演示数据里没出现过的状态，下一步动作更差 | 小偏差进入 OOD（Out-of-Distribution，分布外）状态；误差越滚越大 |
 | **长程复合误差** | 单步误差小，但沿时间累积；长任务里最终成败又很难归因到前面某一步 | 任务分「抓杯 → 搬运 → 放到盘子」三段，每段 90% 成功，整体只有 0.9³≈73%；单看每一步都像专家，最后杯子却滑落或放偏 | 长任务成功率下降；稀疏终点奖励难做 credit assignment |
 | **执行性 gap** | 预测/决策语义上对，但动作层执行不出来，或动作不满足运动学/动力学约束 | 模型预测「夹爪夹住杯子并稳稳放到盘子上」，画面也像对的；但动作块出现大幅度手腕翻转、关节速度超限或高频抖动，实际会把杯子碰倒或到不了目标 | 「未来像、动作抖、越限」：预测和可执行动作之间有 gap |
 | **指令接地差** | 语言没有真正绑定到对象、属性或空间关系，策略靠画面捷径得分 | 训练集里「把红杯子放到左边盘子」总是红杯子在左、蓝杯子在右；模型学到「抓左边那个」。测试时红杯子放右边，模型抓了左边的蓝杯子 | 换对象、颜色、位置、顺序或说法就失败；看起来会做任务，其实没理解指令 |
@@ -89,7 +84,7 @@ toc: "true"
 |---|---|
 | 物理意义 | 世界模型学「动作作用后世界怎么变」；价值头学「还剩多少步能成功」；策略学「在 I=1（这步更好）的条件下更像专家」。 |
 | 为什么 | 真机奖励极稀疏，策略梯度方差大；KL-RL 闭式解可改写成两项 NLL，变成「带优势条件的模仿」，稳定且无需 critic。 |
-| 出处 | 论文 §3.2.1–3.2.2（Eq.2/3/5/6/7/8）；**无官方代码，依论文重建**；谱系：RLHF/DPO → RECAP（特例）。 |
+| 出处 | 论文 §3.2.1–3.2.2（Eq.2/3/5/6/7/8）；**无官方代码，依论文重建**；谱系：RLHF（Reinforcement Learning from Human Feedback，基于人类反馈的强化学习）/DPO（Direct Preference Optimization，直接偏好优化） → RECAP（特例）。 |
 | 优势与代价 | 优势：离线日志可用、无 critic；代价：依赖价值精度，β/γ/n/ε/α 未给。 |
 
 **变量表**
@@ -101,7 +96,7 @@ toc: "true"
 | `a_t` | `[H_a,d_a]` | 动作块（H_a 步，d_a 维） |
 | `l` | token ids | 语言指令 |
 | `success` | bool | episode 是否成功（遥操作日志） |
-| `z_t` | `[H′,W′,C′]` | 当前帧 VAE 时空潜 |
+| `z_t` | `[H′,W′,C′]` | 当前帧 VAE（Variational Autoencoder，变分自编码器）时空潜 |
 | `z_future` | `[H′,W′,C′]` | 未来帧潜（`t+12/24/36/48`，仅训练） |
 | `v_t` | 标量 | 价值≈负期望剩余步数 |
 | `Ψ(·)` | 广播投影 | 把标量/低维向量复制到空间维（spatial tiling） |
@@ -183,7 +178,7 @@ def policy_loss(pi, ep, s_t, A, eps_thr, alpha):
 
 > 精读（流程图 / 公式 / 代码 / 物理意义）：[方法精读 Wiki · VAMPO](/blog/method-wiki/vampo.html)
 
-**输入 / 输出（物理）**：输入=专家视频（SVD VAE 潜 `[B,F,C,H,W]`）+ SFT 后的视频预测器 VPM；输出=后训练 VPM（动作侧冻结）。
+**输入 / 输出（物理）**：输入=专家视频（SVD VAE 潜 `[B,F,C,H,W]`）+ SFT 后的视频预测器 VPM（Video Prediction Model，视频预测模型）；输出=后训练 VPM（动作侧冻结）。
 
 **变量表**
 
@@ -191,7 +186,7 @@ def policy_loss(pi, ep, s_t, A, eps_thr, alpha):
 |---|---|---|
 | `z0` | `[B,F,C,H,W]` | 初始噪声（F 帧未来） |
 | `traj` | `[G,B,F,C,H,W]` | G 条「想象出的未来」 |
-| `logp` | `[B,C]` | 首步 SDE 的对数概率（策略梯度用） |
+| `logp` | `[B,C]` | 首步 SDE（Stochastic Differential Equation，随机微分方程）的对数概率（策略梯度用） |
 | `r` | `[B,G,F]` | 逐帧奖励：−L1+cosine |
 | `adv` | `[B,G,F]` | 组归一化优势 |
 
@@ -239,7 +234,7 @@ def grpo_update(vpm, trajs, logps, expert_latents, clip=0.2):
 
 > 精读（流程图 / 公式 / 代码 / 物理意义）：[方法精读 Wiki · EVA](/blog/method-wiki/eva.html)
 
-**输入 / 输出（物理）**：输入=生成视频 + 冻结 IDM；输出=生成器 LoRA 的梯度。
+**输入 / 输出（物理）**：输入=生成视频 + 冻结 IDM；输出=生成器 LoRA（Low-Rank Adaptation，低秩适配）的梯度。
 
 **变量表**
 
@@ -473,7 +468,7 @@ def fact_infer(obs, instruction, N=1):
     return cands[argmax(scores)]                                 # Eq.10
 ```
 
-**实现细节**：Wan2.2-5B 初始化；动作 FFN `2e-4`、骨干 `2e-5`；`H=48`；未来帧偏移 `[0,H/4,H/2,3H/4,H]`；20 步 flow-Euler。
+**实现细节**：Wan2.2-5B 初始化；动作 FFN（Feed-Forward Network，前馈网络） `2e-4`、骨干 `2e-5`；`H=48`；未来帧偏移 `[0,H/4,H/2,3H/4,H]`；20 步 flow-Euler。
 
 ### 3.4 DreamAvoid：混合数据价值模型 + 触发式 dreaming（**官方代码**）
 
@@ -543,7 +538,7 @@ def play(obs, state, N_proposals=8):
 
 > 精读（流程图 / 公式 / 代码 / 物理意义）：[方法精读 Wiki · CoachSI](/blog/method-wiki/coachsi.html)
 
-**输入 / 输出（物理）**：输入=冻结 VLM、成功轨迹、原任务指令；输出=带「下一步该做什么」标签的轨迹。
+**输入 / 输出（物理）**：输入=冻结 VLM（Vision-Language Model，视觉-语言模型）、成功轨迹、原任务指令；输出=带「下一步该做什么」标签的轨迹。
 
 | 变量 | 形状 | 物理意义 |
 |---|---|---|
@@ -642,7 +637,7 @@ loss = -torch.min(ratio*adv, torch.clamp(ratio, 1-c, 1+c)*adv).mean()
 | 2 | flow VLA 的 RL 目标 | 两个正面回答：没有似然比 → 用流匹配损失比做信任域；一个 chunk 一个优势 → 分给 K 个去噪步 | PIVOT 4 个双臂任务 3 轮单调升（Zip Tie 49→86%）；DAPC Object 98.2–99.0% vs Static 77.8% |
 | 3 | world-model RL 规模化 | 短分支 + 关键起点 + 可信奖励；任务/场景规模就是泛化 | Rehearsal 2,000h → 200 真机任务 **62.3→87.4%**；Scaling WM-RL **41.58→70.70%**（228 未见任务）；WEVO **23.3→75.0%** |
 | 4 | 奖励模型独立一层 | 从「套件内分类器」换成可迁移的 VLM 裁判；怎么喂帧比怎么推理更关键 | Reward-R1 零样本成功检测 87.5 / 93.8 / 71.9%；未构造 clip 时只召回 9% 成功 |
-| 5 | RL 教师 → on-policy 蒸馏 | 稀疏奖励的 RL 与稠密的教师信号动态混合；小模型反超教师 | ReOPD 1B 学生超 4B 教师、推理快 2.1×；MF-OPD +19.3%（仿真）/ +36.7%（真机） |
+| 5 | RL 教师 → on-policy 蒸馏（OPD，On-Policy Distillation，在策略蒸馏） | 稀疏奖励的 RL 与稠密的教师信号动态混合；小模型反超教师 | ReOPD 1B 学生超 4B 教师、推理快 2.1×；MF-OPD +19.3%（仿真）/ +36.7%（真机） |
 | 6 | Agentic / 偏好 / 探索 | 动作从 action chunk 变成「可执行代码 + 执行回执」；偏好树与结构化探索补数据效率 | Native-RUA RoboDojo 51.3%；ADAPT 分支成功率造偏好；PACE-GRPO 三轴扰动 |
 
 ### 8.2 精读 9 篇：速查表
@@ -650,25 +645,25 @@ loss = -torch.min(ratio*adv, torch.clamp(ratio, 1-c, 1+c)*adv).mean()
 | 工作（点名字进 wiki） | 一句话做法 | 关键数字 |
 |---|---|---|
 | [**RL Token**（04-24 / 2604.23073；12 月家族 Sight-RLT 2612.07033、ARISE 2612.05720）](https://lidongyv.github.io/blog/method-wiki/rl-token.html) | 冻结 π0.6；encoder-decoder 重建瓶颈学 `[rl]` token；小 actor-critic 在 C=10 chunk 上局部修 VLA 动作 | 关键段速度最高 3×；全任务成功率 +40%（screw）/ +60%（zip tie）；去 token → 吞吐 −50% |
-| [**GigaBrain-R0**（12-16 / 2612.26856）](https://lidongyv.github.io/blog/method-wiki/gigabrain-r0.html) | 冻结 VLA + 进度分支；进度特征 z_t 喂 actor/critic；冻结 gate 选残差块；HIL 或固定 GPT-6 Astra 的 AIL | 5 任务均值 98.0%（N=10）；首次 10 连成功 27–49 episodes；RTC 消融 80→98% |
+| [**GigaBrain-R0**（12-16 / 2612.26856）](https://lidongyv.github.io/blog/method-wiki/gigabrain-r0.html) | 冻结 VLA + 进度分支；进度特征 z_t 喂 actor/critic；冻结 gate 选残差块；HIL（Human-in-the-Loop，人在回路）或固定 GPT-6 Astra 的 AIL（AI-in-the-Loop，模型在回路） | 5 任务均值 98.0%（N=10）；首次 10 连成功 27–49 episodes；RTC（Real-Time Chunking，实时分块）消融 80→98% |
 | [**PIVOT / TRFO**（12-08 / 2612.13002）](https://lidongyv.github.io/blog/method-wiki/pivot.html) | 示教 + 纠正 + 自主 rollout → 512-bin 分布式价值 → 带符号优势流匹配：正优势加权模仿，负优势信任域拒斥 | Zip Tie 49→86%、Paper Box 60→82%、Sachet 32→76%、Laundry 56.2→70.9 items/h |
 | [**DAPC**（12-18 / 2612.30083）](https://lidongyv.github.io/blog/method-wiki/dapc.html) | 一个 chunk 优势分给 K 个去噪步：Static `(τ+1)/K`；Learned 用去噪 critic 的 τ-Bellman 残差 | π0 / LIBERO；Object 上 Learned 98.2–99.0% vs Static 77.8%；Long 82.2% vs 74.6% |
-| [**Rehearsal / Saros / RIMPO**（12-21 / 2612.34257）](https://lidongyv.github.io/blog/method-wiki/rehearsal.html) | 5,000h 多本体视频世界模型；rubric 给短想象分支打分；critic 只当起点 baseline，做 clipped PPO | RoboCasa 39.4→59.7；RoboDojo 9.3→14.1；2,000h 经验 62.3→87.4%（200 任务）；94.2% 扩展效率 |
-| [**Scaling RL in World Models**（12-21 / 2612.35592 v2 12-23）](https://lidongyv.github.io/blog/method-wiki/scale-wm-rl.html) | Omni 世界模型 + agent 自动造 1,024 任务 / 16,384 场景 + 自回归 MoE VLA 的 PPO | 228 未见真机任务 41.58→70.70%；WM 与真机 r=0.99；insertion r=−0.651 |
+| [**Rehearsal / Saros / RIMPO**（12-21 / 2612.34257）](https://lidongyv.github.io/blog/method-wiki/rehearsal.html) | 5,000h 多本体视频世界模型；rubric 给短想象分支打分；critic 只当起点 baseline，做 clipped PPO（Proximal Policy Optimization，近端策略优化） | RoboCasa 39.4→59.7；RoboDojo 9.3→14.1；2,000h 经验 62.3→87.4%（200 任务）；94.2% 扩展效率 |
+| [**Scaling RL in World Models**（12-21 / 2612.35592 v2 12-23）](https://lidongyv.github.io/blog/method-wiki/scale-wm-rl.html) | Omni 世界模型 + agent 自动造 1,024 任务 / 16,384 场景 + 自回归 MoE（Mixture-of-Experts，混合专家）VLA 的 PPO | 228 未见真机任务 41.58→70.70%；WM 与真机 r=0.99；insertion r=−0.651 |
 | [**Robotic Reward-R1**（12-11 / 2612.19314 v2 12-16）](https://lidongyv.github.io/blog/method-wiki/reward-r1.html) | Qwen3-VL 8B：SFT 预热 + GRPO（G=8）→ 先 CoT 再 5 级进度分 | RoboArena MAE .992→.694；零样本成功检测 87.5/93.8/71.9%；clip 33 帧@512px 召回 83% |
-| [**WEVO**（11-18 / 2611.25251）](https://lidongyv.github.io/blog/method-wiki/wevo.html) | 人形全身 VLA：GR00T N1.7 + SONIC–MuJoCo WBC + DreamDojo 视频 WM；SARM 进度增量奖励；DICE-RL | 真机 23.3→75.0%；Real RL 48.3%；Sim RL 10.0%；DICE-RL vs AWR 75.0 vs 71.7 |
-| [**Native-RUA**（12-17 / 2612.28879）](https://lidongyv.github.io/blog/method-wiki/native-rua.html) | Qwen3.5-9B 写可执行 Python 子目标（2D→标定 3D 锚→原语→回执）；CPT→SFT→多轮在线 GRPO + 巩固 SFT | RoboDojo 51.3%；RoboTwin 2.0 随机化 55.6%；LIBERO 三套平均 84.4%；官方仓库 |
+| [**WEVO**（11-18 / 2611.25251）](https://lidongyv.github.io/blog/method-wiki/wevo.html) | 人形全身 VLA：GR00T N1.7 + SONIC–MuJoCo WBC（Whole-Body Control，全身控制） + DreamDojo 视频 WM；SARM 进度增量奖励；DICE-RL | 真机 23.3→75.0%；Real RL 48.3%；Sim RL 10.0%；DICE-RL vs AWR 75.0 vs 71.7 |
+| [**Native-RUA**（12-17 / 2612.28879）](https://lidongyv.github.io/blog/method-wiki/native-rua.html) | Qwen3.5-9B 写可执行 Python 子目标（2D→标定 3D 锚→原语→回执）；CPT（Continual Pre-Training，持续预训练）→SFT→多轮在线 GRPO + 巩固 SFT | RoboDojo 51.3%；RoboTwin 2.0 随机化 55.6%；LIBERO 三套平均 84.4%；官方仓库 |
 
 ### 8.3 实现规格对照：复现先看这张表
 
 | 方法 | 基座 / 训练对象 | 数据（论文给的） | 核心损失 / 优化 | 关键超参（论文给的） | 代码 |
 |---|---|---|---|---|---|
-| RL Token | π0.6 冻结；只训小 actor-critic（+ 离线 `[rl]` token） | 每任务 1–10h 示教；400–1,000 episodes / 15min–5h 在线 | TD3 式 off-policy actor-critic：`−Q+β‖a−ã‖²`；50% reference dropout；2 个 Q 集成 | C=10；UTD=5；2 critic/actor 更新；stride 2（≈25 样本/秒）；2 层 MLP 256 / 3 层 512 | 未公开 |
+| RL Token | π0.6 冻结；只训小 actor-critic（+ 离线 `[rl]` token） | 每任务 1–10h 示教；400–1,000 episodes / 15min–5h 在线 | TD3 式 off-policy actor-critic：`−Q+β‖a−ã‖²`；50% reference dropout；2 个 Q 集成 | C=10；UTD（Update-To-Data ratio，更新/数据比）=5；2 critic/actor 更新；stride 2（≈25 样本/秒）；2 层 MLP（Multi-Layer Perceptron，多层感知机）256 / 3 层 512 | 未公开 |
 | GigaBrain-R0 | GigaBrain-0.7 冻结 + 冻结进度头；只训残差 actor + twin critics | 成功示教（量未给）；在线 warmup | RTC 流匹配离线；在线 TD3 风格：多步回报 + 用基础 VLA 命令窗 bootstrap；gate=0 不回传 actor | 256 进度 bin；门控 c_t∈{0,1}；H_a、γ、n、λ 未给；N=10/任务 | 仓库 404 |
-| PIVOT / TRFO | π0.5；value = 共享 prefix KV 的 Gemma decoder + e_V；只训 value + action expert | 每任务 353–842 episodes / 5.2–8.6h | 502-bin 类别 CE + 两 bin 投影；TRFO：`sg(w)·ℓ_θ`，正 `w=Â`，负 `w=Â·max(0,1−ℓ_θ/(ηℓ_ref+ε))` | H=40；γ=.998；η=1.1；α=.2；b∈[−5,5]；K=512；Polyak .005；UTD≈1@30Hz；σ=15；lr 2.5e-5；约 40k 步/轮 | 无 |
+| PIVOT / TRFO | π0.5；value = 共享 prefix KV（Key-Value cache，键值缓存）的 Gemma decoder + e_V；只训 value + action expert | 每任务 353–842 episodes / 5.2–8.6h | 502-bin 类别 CE + 两 bin 投影；TRFO：`sg(w)·ℓ_θ`，正 `w=Â`，负 `w=Â·max(0,1−ℓ_θ/(ηℓ_ref+ε))` | H=40；γ=.998；η=1.1；α=.2；b∈[−5,5]；K=512；Polyak .005；UTD≈1@30Hz；σ=15；lr 2.5e-5；约 40k 步/轮 | 无 |
 | DAPC | π0（SFT）；去噪 critic + temporal value head | LIBERO（32 env；固定 reset 池） | 逐步 PPO：`ρ_τ=exp(ℓ_θ,τ−ℓ_p,τ)`，`β_τ=exp(ℓ_p,τ−ℓ_b,τ)`；信用 `c_τ=w_τA` 或 `αA+(1−α)(y_τ−V_τ)` | K=4；chunk 5；batch 2048（micro 64）；2 rollout epochs × 4 PPO epochs × 400 更新；lr 5e-6/1e-4；PPO ε=.2；γ=.99；λ=.95 | 无 |
 | Rehearsal / RIMPO | Wan2.2-TI2V-5B → Saros；VLM rubric 判官；VLA 策略 | CPT 5,000h；评测 RoboCasa 2,500 / RoboDojo 4,200 轨迹；规模化 2,000h / 200 真机任务 | rubric 适用掩码加权平均当分支 return；A_σ=R_σ−V_ψ(x_{σ,0})；branch 内共享 A；Flow-GRPO 似然比的 clipped PPO | 短分支长度、ε、lr、batch、critic 结构**未给**；SGLang 服务 WM+reward | 无 |
-| Scaling WM-RL | Omni 统一多模态 WM（冻结）；MoE VLM → 自回归 VLA | WM：Mecka 2,613h + UMI 4,417h（成功+失败）+ 真机 2,525h；RL：1,024 任务 / 16,384 场景 | 离散 return bins 的 CE + 标量读出；GAE(γ=.994, λ=.95)；token 级 PPO：`min(ρÂ, clip(ρ)Â)`，只在实际执行动作 token | rollout 256→16,384 轨迹/轮；horizon 16 交互×4 动作；policy lr 2e-6，value 1e-5；ε=.2；WM 17,000 步 + DMD 25→4 步 | 无 |
+| Scaling WM-RL | Omni 统一多模态 WM（冻结）；MoE VLM → 自回归 VLA | WM：Mecka 2,613h + UMI 4,417h（成功+失败）+ 真机 2,525h；RL：1,024 任务 / 16,384 场景 | 离散 return bins 的 CE + 标量读出；GAE（Generalized Advantage Estimation，广义优势估计）(γ=.994, λ=.95)；token 级 PPO：`min(ρÂ, clip(ρ)Â)`，只在实际执行动作 token | rollout 256→16,384 轨迹/轮；horizon 16 交互×4 动作；policy lr 2e-6，value 1e-5；ε=.2；WM 17,000 步 + DMD（Distribution Matching Distillation，分布匹配蒸馏）25→4 步 | 无 |
 | Robotic Reward-R1 | Qwen3-VL 8B；SFT 预热 → GRPO | 45,072 episode–score 对（OXE + RoboArena）；Bench 2,831 episode | 奖励=answer 分是否正确；组内标准化优势；KL β=.04；终端奖励 `r_T=(r̂−1)/4` | G=8；128 episodes/步；lr 1e-6 cosine；ε=.2；clip 33 帧@512px、2fps；下游 20 步 GRPO ×2 seeds | 权重 HF，无训练代码 |
 | WEVO | GR00T N1.7（视觉语言冻结，flow action head）；DreamDojo 2B_G1_post-train + SARM；DICE-RL 等 | 200 合成示教/任务；20 真机（10 成 10 败）/任务；play data 11h；2,000h 未用于 WEVO | DICE-RL：残差 actor + 20 成员 critic 集成；`y=r^D+γmin Q_j⁻+.5R^mc`；ReinFlow/AWR 对照 | VLA H=40 执行 24@20Hz；WBC 50Hz，q∈R^43；WM 10fps、12 帧、ρ=2；SARM d=768；15 轮×32 eps×10³ 更新；8×H100≈12h/任务 | 无 |
 | Native-RUA | Qwen3.5-9B（9.0B 可训）+ 415.9M ViT 冻结；动作=Python 子目标 | CPT 1 epoch + 127k CoT VQA；SFT 1,620/10,203/6,410 eps（三基准） | SFT：恢复保真掩码 + 数字级 W1；RL：多轮 GRPO，guarded turn advantage，非对称 clip (.20,.28)，KL 锚，巩固 SFT | R=2/4/14；G=8/6/8；batch 128/64/48；lr 1e-6/1.2e-6；IS cap 2.0、dual-clip 3.0（仅 RoboDojo） | **官方仓库 WZDTHU/NativeRUA** |
@@ -713,7 +708,7 @@ loss = -torch.min(ratio*adv, torch.clamp(ratio, 1-c, 1+c)*adv).mean()
 - **Rehearsal rubric**：任务准则（sub-skill 进展/效果）+ 质量准则（对齐、稳定、平滑）；准则「是否适用」由上下文条件决定，不适用不罚；权重跨分支固定；生成有 rubric agent + 验证 agent + 人审。
 - **VLM judge 防 reward hacking（2612.33811）**：oracle judge 下小惩罚就能压制 hacking；让 VLM 输出分数（非二值）+ 给上下文和工具；用 frontier judge 的判决训小任务专用 judge，成本 <1/100。
 - **ESC（2612.09598）**：把可验证的中间里程碑在完成时刻给奖励，对失败轨迹的「部分成功」也给信用；LIBERO-Long π0.5 +6.8%、RoboTwin 2.0 平均 +6.0%。
-- **ReFocus（2611.32639）**：把任务拆成 DAG 的子任务、用 DAG progress reward 诊断瓶颈；在瓶颈段开「自适应练习窗」做局部 RL；LIBERO-Long 97.8%、RoboCasa365 51.3%（π0.5: 90.6 / 39.3）；真机 BreadBaker 95% vs 30%。
+- **ReFocus（2611.32639）**：把任务拆成 DAG（Directed Acyclic Graph，有向无环图）的子任务、用 DAG progress reward 诊断瓶颈；在瓶颈段开「自适应练习窗」做局部 RL；LIBERO-Long 97.8%、RoboCasa365 51.3%（π0.5: 90.6 / 39.3）；真机 BreadBaker 95% vs 30%。
 - **ForceSteer（2612.37085）**：接触密集任务的力反馈——力/力矩历史 + 自回归噪声分块 + 力自适应柔顺控制 + 惩罚过力/力波动/急动的奖励。
 
 ### 8.8 主线 E/F：蒸馏、agentic RL、偏好与探索
@@ -766,15 +761,15 @@ loss = -torch.min(ratio*adv, torch.clamp(ratio, 1-c, 1+c)*adv).mean()
 1. **瓶颈在 rollout，不在梯度**。大规模 RL 里 GPU 时间主要花在「生成轨迹」：NVIDIA 的 Qwen3.5-397B GRPO 记录里，64 GPU 配置下一条 rollout 约 140 s，其中 decode 占一半以上，工具调用只占 ~5%。训练步在等最慢的轨迹。
 2. **训练步长决定 rollout 的延迟预算**。不是「推理越快越好」，而是「让 trainer 不等」：NVIDIA 用 trainer step time 反推每条 rollout 的 latency budget，并把 staleness 限制在 **最多 4 个训练步**（最多 5×512 条在途），据此选 prefill/decode 布局。
 3. **大模型公司的共同结构 = 训推解耦（或共卡混合）+ 异步 + 有界 off-policy + 预测式调度 + 权重高速同步 + 容错**。不同公司只是在「共卡 vs 分离」「同步 vs 异步」这条轴上选不同的折中点。
-4. **MiniMax 的 Forge V1（M2.5 时代，2026-02）**：把 Agent 与训练解耦成「Agent Side / Middleware（Gateway + Data Pool）/ Training & Inference Side」；**Windowed FIFO**（只看队列前 W=0.3N，窗口内乱序取、窗口边界严格阻塞）平衡吞吐与分布一致性；**Prefix-Tree Merging** 报告 **40× 训练加速**；混合 PD + 全局 L3 KV Cache；CISPO 算法；接入 **10 万+** 真实 Agent 脚手架、最长 200k 上下文、日处理数百万样本。
-5. **MiniMax 的 Forge V2（M4，2026-12）**：**3T 参数、1M 上下文、万卡集群**、每天几十组 Domain-Expert RL / MOPD 实验；**Predictive Rollout Scheduling**（每 5 s 用 AFlow 的 session 表预测剩余工具耗时/输出长度 → 预测式 P/D 配比）比固定配比 +51%、比滞后式 +13%；**Semi-Async** 只留少量节点跑 **Fast MegaEngine** 处理长尾（长尾推理耗时 −60%，rollout 端到端 1.2–1.3×）；**Checkpoint Service** + 专家热切换把 3T 权重切换压到 **10 s 以下**。
+4. **MiniMax 的 Forge V1（M2.5 时代，2026-02）**：把 Agent 与训练解耦成「Agent Side / Middleware（Gateway + Data Pool）/ Training & Inference Side」；**Windowed FIFO（First-In-First-Out，先进先出）**（只看队列前 W=0.3N，窗口内乱序取、窗口边界严格阻塞）平衡吞吐与分布一致性；**Prefix-Tree Merging** 报告 **40× 训练加速**；混合 PD + 全局 L3 KV Cache；CISPO（Clipped Importance Sampling Policy Optimization，裁剪重要性采样策略优化）算法；接入 **10 万+** 真实 Agent 脚手架、最长 200k 上下文、日处理数百万样本。
+5. **MiniMax 的 Forge V2（M4，2026-12）**：**3T 参数、1M 上下文、万卡集群**、每天几十组 Domain-Expert RL / MOPD（Multi-Teacher On-Policy Distillation，多教师在策略蒸馏）实验；**Predictive Rollout Scheduling**（每 5 s 用 AFlow 的 session 表预测剩余工具耗时/输出长度 → 预测式 P/D 配比）比固定配比 +51%、比滞后式 +13%；**Semi-Async** 只留少量节点跑 **Fast MegaEngine** 处理长尾（长尾推理耗时 −60%，rollout 端到端 1.2–1.3×）；**Checkpoint Service** + 专家热切换把 3T 权重切换压到 **10 s 以下**。
 6. **M4 的算法配方只用几行**：单领域 Expert RL 用 **CISPO**（对重要性权重单侧裁剪并 stop-gradient，只拿它缩放策略梯度，按组内总 token 数归一化）；MOPD 把 advantage 换成「冻结专家 vs 学生」的 clipped logprob gap；**不做 reward、97%+ token 转成有效梯度**；**Staged Horizon Expansion** 先 32K 再扩长，用 <40% 算力追平或超过全长的专家。
-7. **低精度 RL 的坑在「小更新被量化格点吞掉」**：M4 的 FP4（E2M1，含 0 只有 8 个非负档位）下，小学习率的单步更新小于半格 → 用高精度 SFT master weights 起训 + **Stochastic Rounding**；AdamW 的 ε 从 1e-15 调到 ~1e-7，Muon 动量 0.95→0.80，压住 on-policy 的残差漂移与 MOPD 过冲。
-8. **训推数值一致是「第一性原理」级问题**：MiniMax 把 **bit-wise 对齐**做成常态配置（训练 / 推理 / 端到端效率 87.50% / 97.25% / 95.64%）；DeepSeek V3.2 用无偏 KL、off-policy sequence masking、**Keep Routing**、**Keep Sampling Mask**；Kimi K2.5 用 token-level log-ratio 掩码；Qwen3.5 用 FP8 端到端 + rollout router replay；2026 年还有 CIS（logit 位移校准的重要性采样）与 IsoExec（跨引擎按位一致的执行系统）。
-9. **DeepSeek 走的是另一条路**：V3.2 用 GRPO + 6 个领域专家蒸馏 + 混合 RL，**后训练算力超过预训练的 10%**；V4 把 mixed RL 换成 **OPD**（全词表 on-policy 蒸馏，teacher 权重分片存中央存储、只缓存最后一层 hidden、按 teacher 排序派发、TileLang 算 exact KL），并引入 **FP4 QAT**、**token 粒度的 rollout WAL**、**百万 token 上下文的 RL 数据装载**与 **DSec 沙箱**。
+7. **低精度 RL 的坑在「小更新被量化格点吞掉」**：M4 的 FP4（4-bit floating point，4 位浮点；E2M1，含 0 只有 8 个非负档位）下，小学习率的单步更新小于半格 → 用高精度 SFT master weights 起训 + **Stochastic Rounding**；AdamW 的 ε 从 1e-15 调到 ~1e-7，Muon 动量 0.95→0.80，压住 on-policy 的残差漂移与 MOPD 过冲。
+8. **训推数值一致是「第一性原理」级问题**：MiniMax 把 **bit-wise 对齐**做成常态配置（训练 / 推理 / 端到端效率 87.50% / 97.25% / 95.64%）；DeepSeek V3.2 用无偏 KL、off-policy sequence masking、**Keep Routing**、**Keep Sampling Mask**；Kimi K2.5 用 token-level log-ratio 掩码；Qwen3.5 用 FP8（8-bit floating point，8 位浮点）端到端 + rollout router replay；2026 年还有 CIS（logit 位移校准的重要性采样）与 IsoExec（跨引擎按位一致的执行系统）。
+9. **DeepSeek 走的是另一条路**：V3.2 用 GRPO + 6 个领域专家蒸馏 + 混合 RL，**后训练算力超过预训练的 10%**；V4 把 mixed RL 换成 **OPD（On-Policy Distillation，在策略蒸馏）**（全词表 on-policy 蒸馏，teacher 权重分片存中央存储、只缓存最后一层 hidden、按 teacher 排序派发、TileLang 算 exact KL），并引入 **FP4 QAT（Quantization-Aware Training，量化感知训练）**、**token 粒度的 rollout WAL（Write-Ahead Log，预写日志）**、**百万 token 上下文的 RL 数据装载**与 **DSec（DeepSeek Elastic Compute，DeepSeek 弹性计算）沙箱**。
 10. **Qwen / Kimi / Seed 的抓手各不相同**：Qwen3 用「大 batch + 每 prompt 多 rollout + off-policy + 熵控制」把 GRPO 稳定在 170 步内（AIME24 70.1→85.1）；Qwen3.5 的异步 RL 框架全解耦（3–5× 端到端提速、支持百万级 agent 脚手架）；Kimi K2.5 把 **100,000 并发 Agent 任务**放进 Rollout Manager（协程 + partial rollout + token-in-token-out）；Seed1.5-Thinking 用 **Streaming Rollout System** 把 on/off-policy 比例参数化并做序列长度负载均衡（KARP）。
 11. **大模型公司的共同结论**：大规模 RL 是「吞吐 × 样本效率 × 稳定性 × 正确性」的系统工程 —— MiniMax 的 Forge V1 把它写成 `Effective Agent Training Yield = Throughput(A) × Sample Efficiency(A)`，约束是方差与收敛；M4 博客说「很多看似算法的问题，拆到底往往是数值偏置或长尾噪声」。
-12. **扩展时先变的是「延迟预算」与「staleness 预算」。**8 卡可共卡同步；64 卡级通常会遇到 rollout/训练比例与 prefix cache 的问题；512 卡级以上会遇到长尾、partial rollout 与调度问题；千–万卡级才真正需要预测式调度、Checkpoint Service、EPLB、FP4/FP8、可抢占备机池与沙箱。
+12. **扩展时先变的是「延迟预算」与「staleness 预算」。**8 卡可共卡同步；64 卡级通常会遇到 rollout/训练比例与 prefix cache 的问题；512 卡级以上会遇到长尾、partial rollout 与调度问题；千–万卡级才真正需要预测式调度、Checkpoint Service、EPLB（Expert Parallelism Load Balancing，专家并行负载均衡）、FP4/FP8、可抢占备机池与沙箱。
 
 ## 10. 先把问题定清楚（Marr L1）
 
@@ -801,6 +796,8 @@ NVIDIA 在 MLPerf Training v6.1 的 Qwen3.5 397B GRPO 记录里给了一张很�
 所以 RL 的「推理优化」不是单纯把 tokens/s 拉满：推理太快会等训练，太慢会拖训练；真正要优化的是**每步训练时间**，且必须把「数据新鲜度（on-policyness）」和「数值正确性（logprob 一致）」一起算进去。
 
 ## 11. 参考架构：一张图看全
+
+> 图中 **TP/PP/EP/CP/DP** 分别指 Tensor / Pipeline / Expert / Context / Data Parallelism（张量 / 流水线 / 专家 / 上下文 / 数据并行）。
 
 ```text
   ┌────────────┐    任务/提示/判分器      ┌─────────────────────────────────────────┐
@@ -844,9 +841,9 @@ NVIDIA 在 MLPerf Training v6.1 的 Qwen3.5 397B GRPO 记录里给了一张很�
 |---|---|---|
 | Agent / sandbox 层 | MiniMax **AFlow**、DeepSeek **DSec**、Kimi **Rollout Manager**、NVIDIA **NeMo Gym** / ProRL Agent、Google **GKE Agent Substrate** | 100k 级并发沙箱/任务；标准化交互协议；状态保存与恢复；与训练调度联动 |
 | 推理引擎 | vLLM、SGLang、TensorRT-LLM、MiniMax **Fast MegaEngine**、DeepSeek rollout 引擎 | P/D 分离、Prefix cache、投机解码、EP/DP/TP、多轮锁、partial rollout |
-| 训练引擎 | Megatron-LM、FSDP、DeepSpeed、NeMo RL、veRL、AReaL | TP/PP/EP/CP、重计算、显存 offload、FP8/FP4、MoE 路由一致 |
-| 调度 | MiniMax **Predictive Rollout Scheduling** / **Windowed FIFO**、AReaL rollout controller、Seed1.5 **SRS**、NVIDIA **latency-budget** | staleness、长尾、P/D 配比、on/off-policy 比例、延迟预算 |
-| 权重同步 | HybridFlow **3D-HybridEngine**、**Checkpoint Service**、NeMo RL **nccl_reshard**、PipelineRL in-flight updates | reshard、zero-redundancy、RDMA、delta、原地热切换、不中断生成 |
+| 训练引擎 | Megatron-LM、FSDP（Fully Sharded Data Parallel，全分片数据并行）、DeepSpeed、NeMo RL、veRL、AReaL | TP/PP/EP/CP、重计算、显存 offload、FP8/FP4、MoE 路由一致 |
+| 调度 | MiniMax **Predictive Rollout Scheduling** / **Windowed FIFO**、AReaL rollout controller、Seed1.5 **SRS（Streaming Rollout System，流式 rollout 系统）**、NVIDIA **latency-budget** | staleness、长尾、P/D 配比、on/off-policy 比例、延迟预算 |
+| 权重同步 | HybridFlow **3D-HybridEngine**、**Checkpoint Service**、NeMo RL **nccl_reshard**、PipelineRL in-flight updates | reshard、zero-redundancy、RDMA（Remote Direct Memory Access，远程直接内存访问）、delta、原地热切换、不中断生成 |
 | 数据/缓冲 | Forge **Data Pool**、AReaL replay buffer、DeepSeek WAL | token 级持久化、预抢占恢复、partial rollout 续写 |
 | 奖励/验证 | GRM（DeepSeek V4 / Kimi K2.5）、rubric、rule-based、sandbox verifier | 便宜、抗 hack、可迁移、多 rubric |
 
@@ -860,8 +857,8 @@ NVIDIA 在 MLPerf Training v6.1 的 Qwen3.5 397B GRPO 记录里给了一张很�
 |---|---|---|---|
 | MiniMax-M1 | 2025-06 | 456B MoE（45.9B active）· **512×H800 · 3 周 · 租金 $534,700** | 混合注意力（Lightning Attention）把长 CoT 的 RL 成本压下来；**CISPO** |
 | Forge V1（M2.5） | 2026-02 | 10 万+ agent scaffolds · 200k 上下文 · 日处理数百万样本 | 三角色解耦；Windowed FIFO；Prefix-Tree Merging（40×）；hybrid PD + L3 KV Cache；CISPO；复合奖励 |
-| M2 系列（M2→M2.7） | 2026-05→07 | 229.9B total / 9.8B active、256 experts、192K context、MTP | Agent-native RL system（Forge）；窗口 FIFO；prefix tree merging；推理 kernel co-design；M2.7 自进化 |
-| Forge V2 / M4 | 2026-12 | **3T 参数、1M 上下文、万卡集群**；每天几十组 RL/MOPD 实验 | 预测式调度；Semi-Async + Fast MegaEngine；Checkpoint Service + 专家热切换；bit-wise 训推一致；Tree-MSA；Rollout-Driven EPLB；DSpark + RAR |
+| M2 系列（M2→M2.7） | 2026-05→07 | 229.9B total / 9.8B active、256 experts、192K context、MTP（Multi-Token Prediction，多 token 预测） | Agent-native RL system（Forge）；窗口 FIFO；prefix tree merging；推理 kernel co-design；M2.7 自进化 |
+| Forge V2 / M4 | 2026-12 | **3T 参数、1M 上下文、万卡集群**；每天几十组 RL/MOPD 实验 | 预测式调度；Semi-Async + Fast MegaEngine；Checkpoint Service + 专家热切换；bit-wise 训推一致；Tree-MSA；Rollout-Driven EPLB；DSpark + RAR（Rollout Anchor Replay，rollout 锚点回放） |
 | M4 MOPD | 2026-12 | 28 个领域 expert 合入同一 student | CISPO + MOPD + Staged Horizon Expansion + FP4 QAT recipe |
 
 ### 12.2 Forge V1：先把「能不能训」跑通（架构与调度）
@@ -932,7 +929,7 @@ Forge V2 的目标是「**3T 参数、1M 上下文、万卡集群**」下，每�
 
 #### 12.3.7 DSpark 联合训练与 Rollout Anchor Replay（RAR）
 
-- 推理用轻量 draft 模型 DSpark 做投机解码；策略漂移会让冻结 draft 的接受长度（EAL）从 4.42 掉到 4.23（Coding RL 上前后 10 步均值）。直接联合训 DSpark 压不住。
+- 推理用轻量 draft 模型 DSpark 做投机解码；策略漂移会让冻结 draft 的接受长度（EAL，Expected Acceptance Length，期望接受长度）从 4.42 掉到 4.23（Coding RL 上前后 10 步均值）。直接联合训 DSpark 压不住。
 - 发现：**拒绝发生在主模型高熵位置**，这些被拒位置成为下一轮 draft 的起点（anchor）→ 实际 anchor 分布不是均匀的；全序列均匀采样会采到大量「本来接受率就高」的低熵 anchor。
 - **RAR**：rollout 时记下真实 anchor 位置，训练时只在这些位置采样 → EAL 全程稳在 **4.4–4.6**。
 
@@ -944,7 +941,7 @@ Forge V2 的目标是「**3T 参数、1M 上下文、万卡集群**」下，每�
 #### 12.3.9 容错与稳定性（万卡下每天几十组实验）
 
 - **每个 iter 异步快照**：iter 结束把模型+优化器状态异步落盘（与权重同步、rollout 并行，不在关键路径）→ 崩溃最多回退 1 个 iter；落盘确认后释放内存副本，通过动态挂载把**这部分内存给 rollout 当 L3 KV Cache 池**。
-- **HBM 常驻权重**：每次同步完权重把「显存物理句柄」交给本机轻量 holder 进程（只持引用、不拷贝）；推理实例崩溃后新实例取回句柄约 **7 s** 原地恢复；跨机则从 Checkpoint Service 内存平面拉。全程最大 <1 分钟；沙箱连接不断，在途请求带前缀迁移续写。
+- **HBM（High Bandwidth Memory，高带宽内存）常驻权重**：每次同步完权重把「显存物理句柄」交给本机轻量 holder 进程（只持引用、不拷贝）；推理实例崩溃后新实例取回句柄约 **7 s** 原地恢复；跨机则从 Checkpoint Service 内存平面拉。全程最大 <1 分钟；沙箱连接不断，在途请求带前缀迁移续写。
 - **按故障类型分级**：偶发故障（进程崩溃）原地重启 worker；ECC/网卡等硬件故障从备机池调新节点替换，任务无需整体重启。
 - **可抢占备机池**：备机平时作为低优先级 Rollout 节点干活 + 贡献 DRAM/SSD 扩充全局存储池；被高优任务抢占时把在途请求路由走并保存轨迹；顶替故障机时从 Checkpoint Service 拉最新权重+训练状态，秒级换机。
 
@@ -990,7 +987,7 @@ CISPO 的目标（原文 Eq.）：
 #### 12.4.3 FP4 / 低精度 RL 的坑与 recipe
 
 - M4 从 **1M 上下文 mid-training 起开启 QAT**，SFT 与 RL 全程与线上推理同一套量化：MoE 路由专家 + MSA2 indexer 的 Q/K 用 **分块缩放 FP4**（E2M1；每 token 激活 66B、总参数 2.74T、每层 1 个 shared expert + 384 routed experts）；注意力投影、shared expert、MSA2 主分支用 FP8；反向传播用反量化操作数跑 BF16 GEMM；推理/rollout 直接用 native FP4 权重。
-- **坑**：小学习率下 FP32 master weights 单步更新常小于 FP4 半格宽；若从已量化权重冷启动，384 个路由专家的 4-bit 码字前几十步几乎不跳格 → 早期涨分慢、entropy/PPL 不动。**两个修正**：(a) 从**高精度 SFT master weights** 起训保留亚格点余量；(b) 同步 FP4 权重时用 **Stochastic Rounding**，让微小更新在期望上无偏地传到 rollout。
+- **坑**：小学习率下 FP32（32-bit floating point，32 位浮点）master weights 单步更新常小于 FP4 半格宽；若从已量化权重冷启动，384 个路由专家的 4-bit 码字前几十步几乎不跳格 → 早期涨分慢、entropy/PPL 不动。**两个修正**：(a) 从**高精度 SFT master weights** 起训保留亚格点余量；(b) 同步 FP4 权重时用 **Stochastic Rounding**，让微小更新在期望上无偏地传到 rollout。
 - **优化器调整**：二维主干矩阵用 **Muon**，Embedding/Norm/LM Head 用 **AdamW**。on-policy policy gradient 对未采样词表的 softmax 残差极弱，原 AdamW ε≈1e-15 会把残差放大成满额步长 → 词表/Norm 漂移、重复循环；**ε 调到约 1e-7**。Muon 默认动量 β=0.95 在 Semi-Async MOPD 的动态分布下惯性过大 → **β 降到 0.80**（含 Nesterov lookahead 后单步梯度占 74% 方差能量）；稳态专家-学生 logprob gap 从 −0.060 收敛到 −0.048。
 - **回退案例**：MOPD 训出死循环模型时，只回退 `lm_head` 里相对起点 L2 位移最大的 **5,000 行 rare token 权重**（不动主干），通用办公/工具交互死循环率与 OOD 掉分几乎恢复——说明「稀疏词表残差放大」是真实的 infra 层数值问题，而非纯算法问题。
 
@@ -1016,7 +1013,7 @@ DeepSeek-V3.2 的 post-training 管线：**specialist distillation + mixed RL** 
 > V4 的 §5.2 明确说「post-training infrastructure is built upon the scalable framework developed for DeepSeek-V3.2」；§5.1 说 V4 把 mixed RL 阶段整个换成 **OPD**（On-Policy Distillation），specialist 阶段仍用 GRPO。
 
 1. **FP4 Quantization-Aware Training（QAT）**：MoE 专家权重（GPU 显存大头）+ CSA indexer 的 QK 路用 MXFP4；index score 从 FP32 降到 BF16（top-k selector 2× 加速、保留 99.7% KV 召回）。FP4→FP8 反量化「无损」是因为 E4M3 比 E2M1 多 2 个指数位，子块 scale 比例被 FP8 动态范围吸收；整个 QAT 可复用 FP8 训练框架。训练时用 fp32 master → fp4 → dequant fp8 做前向/反向（STE）；**rollout 阶段直接用 native FP4**（与线上部署一致）。
-2. **大规模 Full-Vocabulary OPD 的 teacher 调度**：支持「数量基本无上限、每个可达万亿参数」的 teacher。所有 teacher 权重 offload 到集中式分布式存储，teacher 前向时按需加载 + ZeRO-like 参数分片；**只缓存最后一层 teacher hidden states**，训练时再取回并经各自 prediction head 还原全 logits（避免把 >100k 词表 logits 落盘/驻留显存）；数据派发时**按 teacher index 排序**，每个 mini-batch 每个 teacher head 只加载一次、设备上同时最多一个 teacher head；所有加载/offload 异步后台完成；teacher-student 的 exact KL 用专用 **TileLang kernel**。
+2. **大规模 Full-Vocabulary OPD 的 teacher 调度**：支持「数量基本无上限、每个可达万亿参数」的 teacher。所有 teacher 权重 offload 到集中式分布式存储，teacher 前向时按需加载 + ZeRO（Zero Redundancy Optimizer，零冗余优化器）-like 参数分片；**只缓存最后一层 teacher hidden states**，训练时再取回并经各自 prediction head 还原全 logits（避免把 >100k 词表 logits 落盘/驻留显存）；数据派发时**按 teacher index 排序**，每个 mini-batch 每个 teacher head 只加载一次、设备上同时最多一个 teacher head；所有加载/offload 异步后台完成；teacher-student 的 exact KL 用专用 **TileLang kernel**。
 3. **可抢占、容错的 Rollout 服务**：给每个生成请求一个**token 粒度的 Write-Ahead Log（WAL）**，每生成一个 token 立即追加；被抢占时暂停引擎并保存未完成请求的 KV cache，恢复时用持久化 WAL + KV 续写；硬件错误时用 WAL 重放 prefill 重建 KV cache。原文强调**从零重生成未完成请求在数学上是错的**（引入 length bias：短响应更可能活过中断，重生成会让模型偏向更短输出）；如果推理栈 batch-invariant 且确定，也可用相同随机种子重生成，但要多跑 decode 更慢。
 4. **百万 token 上下文的 RL 数据装载**：把 rollout 数据拆成「**轻量 metadata**」（整条轨迹的 metadata 可一次性加载做全局 shuffle 和 packing 布局）+「**重的 per-token 字段**」（经共享内存 data loader 加载、消除节点内冗余，mini-batch 粒度用完即释放）；设备上 mini-batch 数动态决定，权衡吞吐与 I/O overlap。
 5. **DSec 沙箱**（见 4.3）。
@@ -1025,7 +1022,7 @@ DeepSeek-V3.2 的 post-training 管线：**specialist distillation + mixed RL** 
 
 - **定位**：DeepSeek 生产级沙箱平台，服务 V3.2 到 V4.1 的 RL 训练与评测（[arXiv:2609.22978](https://arxiv.org/abs/2609.22978)）。
 - **三个 Rust 组件**：API gateway（Apiserver）、per-host agent（Edge）、集群监视器（Watcher）；自研 RPC，横向扩展在 **3FS 分布式文件系统**之上；单集群管理**数十万并发沙箱实例**。
-- **四种执行底座，一套 SDK（libdsec）**：Function Call（预热容器池，无冷启动）/ Container（Docker 兼容，EROFS 按需加载）/ microVM（Firecracker，VM 级隔离）/ fullVM（QEMU，任意 guest OS）；四者共享同一 API（命令执行、文件传输、TTY），切换只是参数。
+- **四种执行底座，一套 SDK（libdsec）**：Function Call（预热容器池，无冷启动）/ Container（Docker 兼容，EROFS（Enhanced Read-Only File System，增强只读文件系统）按需加载）/ microVM（Firecracker，VM 级隔离）/ fullVM（QEMU，任意 guest OS）；四者共享同一 API（命令执行、文件传输、TTY），切换只是参数。
 - **镜像/存储**：容器 base image 与提交层是 3FS 上的只读 EROFS 层、直接挂进 overlay lowerdir（metadata 本地、数据块按需从 3FS 取）；microVM 用 overlaybd（只读 base 在 3FS，写本地 CoW 层，可链式快照）。
 - **密度**：减少虚拟化下重复 page-cache footprint、安全 overcommit 的内存回收、减少容器运行时 spinlock 争用 → 提升单机装箱密度。
 - **轨迹日志**：每个沙箱有全局有序的 trajectory log（每条命令调用+结果）——支持三件事：**client fast-forwarding**（训练被抢占、沙箱资源保留，恢复时复用已缓存结果，避免非幂等操作重执行）、细粒度 provenance、确定性重放。
@@ -1083,11 +1080,11 @@ NVIDIA / MLCommons 的公开提交给了「大规模 RL 该怎样选 rollout 布
 
 ## 16. ByteDance Seed：Streaming Rollout、DAPO、VAPO 与 veRL
 
-> 依据：[Seed1.5-Thinking](https://arxiv.org/abs/2504.13914)、[DAPO](https://arxiv.org/abs/2503.14476)、[VAPO](https://arxiv.org/abs/2504.05118)、[HybridFlow](https://arxiv.org/abs/2409.19256)。
+> 依据：[Seed1.5-Thinking](https://arxiv.org/abs/2504.13914)、DAPO（Decoupled Clip and Dynamic Sampling Policy Optimization，解耦裁剪与动态采样策略优化；[论文](https://arxiv.org/abs/2503.14476)）、VAPO（Value-based Augmented Proximal Policy Optimization，基于价值的增强近端策略优化；[论文](https://arxiv.org/abs/2504.05118)）、[HybridFlow](https://arxiv.org/abs/2409.19256)。
 
 ### 16.1 Seed1.5-Thinking 的 Infra 章
 
-- **框架**：Ray 集群 + **HybridFlow** 编程抽象；dataloader 与 RL 算法放在**单进程 Ray Actor（single controller）**；训练与生成放在 **Ray Worker Group**（暴露 `generate_response / train_batch` 等 API，内部 SPMD 跑重活）。
+- **框架**：Ray 集群 + **HybridFlow** 编程抽象；dataloader 与 RL 算法放在**单进程 Ray Actor（single controller）**；训练与生成放在 **Ray Worker Group**（暴露 `generate_response / train_batch` 等 API，内部 SPMD（Single Program, Multiple Data，单程序多数据）跑重活）。
 - **混合引擎（hybrid engine）**：所有模型 co-locate，训练/生成切换时 GPU 不空闲。
 - **Streaming Rollout System（SRS）**：观察到 Long-CoT 生成因不同 prompt 响应长度差异巨大 → straggler 严重。SRS 部署独立的 streaming 计算单元，用参数 **α∈[0,1]** 定义「用最新模型版本 on-policy 生成的比例」，剩余 `(1−α)` 由旧版本快照**异步续写 partial generations**；动态调整 on/off-policy 样本比例；环境交互阶段用 **FP8 策略网络**（PTQ + 误差补偿 range scaling）。
 - **三层并行**：TP（层内）+ EP（动态专家分配）+ SP（上下文 chunking）；kernel auto-tuner 按实时负载选 CUDA kernel。
@@ -1125,7 +1122,7 @@ actor-critic（PPO 家族）针对 long-CoT 的改造，Qwen-32B AIME'24 **60.4*
 | 阶段 | 时间 | 代表工作 | 算法/训练 | 基础设施要点 |
 |---|---|---|---|---|
 | RLHF | 2022 | InstructGPT / ChatGPT 的 RLHF | 示范 SFT → 偏好 RM → PPO；RL 微调混入预训练梯度 | 1.3B InstructGPT 的输出被标注者优先于 175B GPT-3；RLHF 只用预训练不到 2% 的算力与数据 |
-| 大规模 self-play | 2018–2019 | OpenAI Five、Dactyl（机械手） | PPO + GAE；LSTM；当前策略自对弈 80%、对旧策略 20% | Rapid：256 GPU + 128,000 CPU 核；4 类机器；batch 1–3M timesteps；约 770 PFlops·天；Dactyl 用 6,144 CPU 核 + 8 GPU，50 小时采约 100 年模拟经验 |
+| 大规模 self-play | 2018–2019 | OpenAI Five、Dactyl（机械手） | PPO + GAE；LSTM（Long Short-Term Memory，长短期记忆网络）；当前策略自对弈 80%、对旧策略 20% | Rapid：256 GPU + 128,000 CPU 核；4 类机器；batch 1–3M timesteps；约 770 PFlops·天；Dactyl 用 6,144 CPU 核 + 8 GPU，50 小时采约 100 年模拟经验 |
 | 推理 RL | 2024–2026 | o1、GPT-5、GPT-6 的 reasoning modes | 对隐藏 chain-of-thought 做 RL；训练时 RL 算力与测试时思考长度同步 scaling | 2026 年公开的是环境、隔离与治理；训练集群/采样细节未公开 |
 | Agentic / computer-use RL | 2025–2026 | GPT-5 的工具使用、GPT-6 的专业环境、Ironclad 合作 | 在真实软件/合成任务中练习，按细粒度 rubric 给反馈；工具使用与指令遵循作为能力目标 | 离线缓存的网页、microVM 沙箱、托管软件环境、按任务拆分 8–50 条判定标准；安全 case 覆盖前沿 RL run |
 
@@ -1234,7 +1231,7 @@ actor-critic（PPO 家族）针对 long-CoT 的改造，Qwen-32B AIME'24 **60.4*
 
 ### 19.1 2026 年的新前沿：让「训练-推理一致性」变成可量化工程
 
-- **CIS（Calibrated Importance Sampling，arXiv:2609.32444）**：把 RLVR 的 train–inference mismatch 刻画成 logit 的加性位移 ε（log-odds 上），该分布对 token 置信度近似不变 → 采用**置信度感知截断**（大正位移在单一常数阈值截断，映射到随置信度收紧的 importance ratio 上限）。理论上把 exact IS 的无界二阶矩换成常数界（代价是截断偏差），在三个 MoE 模型、五个数学基准上均取得最高五基准均值。
+- **CIS（Calibrated Importance Sampling，arXiv:2609.32444）**：把 RLVR（Reinforcement Learning with Verifiable Rewards，可验证奖励的强化学习）的 train–inference mismatch 刻画成 logit 的加性位移 ε（log-odds 上），该分布对 token 置信度近似不变 → 采用**置信度感知截断**（大正位移在单一常数阈值截断，映射到随置信度收紧的 importance ratio 上限）。理论上把 exact IS 的无界二阶矩换成常数界（代价是截断偏差），在三个 MoE 模型、五个数学基准上均取得最高五基准均值。
 - **IsoExec（arXiv:2612.27534）**：把模型的数值要求表达成**调度约束**（region + dtype/axis contracts：输出对 batching/sharding 等执行选择按位不变；显存 placement/pipelining 等「numerics-neutral」选择留给 runtime）；在 SkyRL、veRL、Slime 里集成，实现训练/推理**按位一致**，还带端到端延迟结果。
 - **COPC（arXiv:2610.09597）**：异步 RL 中不止有「token 级策略失配」，**advantage 也会 stale**（来自 behavior-policy 续写）。给出双通道（policy weight + advantage estimation）偏差/方差分解，提出**联合参数化**（token-level ratio masking + advantage-side correction）→ 两通道强度要协调选，不能各自独立调。
 - **Rollout Efficiency 综述（arXiv:2609.25463）**：把 rollout 效率按「system lever（训练框架 / pipeline 解耦 / 资源感知执行 / 调度与负载均衡 / partial & early-stop rollout / speculative decoding）」与「algorithmic lever（rollout selection / prompt filtering / 估计量正确性）」两类做 taxonomy，并指出当前工作大多只测一个 lever、五种不可比来源、缺跨 lever 指标。
@@ -1336,7 +1333,7 @@ actor-critic（PPO 家族）针对 long-CoT 的改造，Qwen-32B AIME'24 **60.4*
 | **World Model（WM）** | 给定动作后的未来观测/状态 | `p(o_{t+1:t+k} ∣ o_{≤t}, a_{t:t+k})`，可能是视频扩散、latent dynamics 或统一多模态模型 | **Environment / Evaluator / Value**：提供想象 rollout 或未来价值 |
 | **WAM**（World-Action Model） | 把「预测未来」与「生成可执行动作」耦合在同一模型里 | 联合预测未来观测与动作，或先预测未来再用 inverse dynamics 出动作 | 既可能是 **Actor**（端到端 WAM），也可能是 **带预测能力的 dual-system** |
 
-[WAM 综述](https://arxiv.org/abs/2609.16074) 的定义是：WAM 是「把未来状态建模与可执行动作生成连接起来的 predictive control model」，并沿五个轴分类：模型组件（语言/视觉编码器、backbone、动作解码器）、transition 范式（joint prediction vs inverse dynamics）、结构（end-to-end vs dual-system）、训练管线（pre-train → post-train）、数据模态与 scaling。它明确把 WAM 与三类东西区分开：**纯世界模型**（只预测、不出动作）、**传统 MBRL**（价值/策略与 dynamics 分开）、**反应式 VLA**（不显式预测未来）。
+[WAM 综述](https://arxiv.org/abs/2609.16074) 的定义是：WAM 是「把未来状态建模与可执行动作生成连接起来的 predictive control model」，并沿五个轴分类：模型组件（语言/视觉编码器、backbone、动作解码器）、transition 范式（joint prediction vs inverse dynamics）、结构（end-to-end vs dual-system）、训练管线（pre-train → post-train）、数据模态与 scaling。它明确把 WAM 与三类东西区分开：**纯世界模型**（只预测、不出动作）、**传统 MBRL（Model-Based Reinforcement Learning，基于模型的强化学习）**（价值/策略与 dynamics 分开）、**反应式 VLA**（不显式预测未来）。
 
 **这对 infa 的含义**：如果 policy 是 VLA、WM 是环境，那你需要管理两个模型（actor + simulator）和至少一个 reward/judge；如果 policy 本身是 WAM，那 actor 的训练目标要同时覆盖「未来预测」和「动作生成」，而且评估时要同时看视频保真度、动作可执行性和任务成功率。三者的混部、权重同步、checkpoint 和奖励接口都不一样。
 
@@ -1667,7 +1664,7 @@ LLM RL 主要处理第 1 个循环（加少量 reward/环境迭代）；具身 W
 
 **OpenAI Dactyl（Rapid 的 sim-to-real 机械手）** · [官方博客](https://openai.com/index/learning-dexterity/)：① **解决什么问题**：灵巧机械手的真实数据昂贵且难采，直接真机 RL 不可行。② **问题的价值**：证明「仿真里的大规模 RL + domain randomization」可以迁移到真实机械手。③ **为什么能解决**：Rapid 能在 50 小时内采约 100 年模拟经验；随机化物理参数可覆盖真实世界差异。④ **怎么解决**：用与 OpenAI Five 相同的 RL 算法/代码；6,144 CPU 核 + 8 GPU；LSTM 策略；在随机化仿真中训练，再迁移真机。
 
-**OpenAI Rubik's Cube / ADR** · [官方博客](https://openai.com/index/solving-rubiks-cube/)：① **解决什么问题**：真实世界的摩擦、弹性、手-物体动力学太复杂，手工建模和普通 domain randomization 不够。② **问题的价值**：证明 RL 可以训练出处理物理不确定性、甚至从未见过的扰动（如被玩偶戳）的机械手。③ **为什么能解决**：自动域随机化（ADR）根据策略能力逐步扩大随机范围，形成课程；同一套 RL 代码已在 OpenAI Five 验证。④ **怎么解决**：在仿真里用 ADR 从非随机环境开始，随着成功率提升自动扩展物理参数；训练一对策略/视觉网络，再迁移到真实机械手。
+**OpenAI Rubik's Cube / ADR（Automatic Domain Randomization，自动域随机化）** · [官方博客](https://openai.com/index/solving-rubiks-cube/)：① **解决什么问题**：真实世界的摩擦、弹性、手-物体动力学太复杂，手工建模和普通 domain randomization 不够。② **问题的价值**：证明 RL 可以训练出处理物理不确定性、甚至从未见过的扰动（如被玩偶戳）的机械手。③ **为什么能解决**：自动域随机化（ADR）根据策略能力逐步扩大随机范围，形成课程；同一套 RL 代码已在 OpenAI Five 验证。④ **怎么解决**：在仿真里用 ADR 从非随机环境开始，随着成功率提升自动扩展物理参数；训练一对策略/视觉网络，再迁移到真实机械手。
 
 **OpenAI InstructGPT / RLHF** · [官方博客](https://openai.com/index/instruction-following/) · [论文](https://arxiv.org/abs/2203.02155)：① **解决什么问题**：GPT-3 会续写但不会按用户意图安全地完成任务；纯监督示范不够。② **问题的价值**：把「有用、诚实、无害」变成可优化的偏好目标；1.3B InstructGPT 被标注者优先于 175B GPT-3。③ **为什么能解决**：人类比较能训练出偏好 RM；PPO 可用 RM 当 reward 优化策略；混入预训练数据可缓解对齐税。④ **怎么解决**：SFT → 偏好 RM → PPO；RL 微调只用不到 2% 预训练算力/数据；混入预训练梯度（非 RL 项）保能力。
 
@@ -1759,3 +1756,84 @@ LLM RL 主要处理第 1 个循环（加少量 reward/环境迭代）；具身 W
 - [WoVR，arXiv:2602.13977](https://arxiv.org/abs/2602.13977) · [World-VLA-Loop，arXiv:2602.06508](https://arxiv.org/abs/2602.06508) · [Scaling RL in World Models，arXiv:2612.35592](https://arxiv.org/abs/2612.35592)
 - [RLinf，arXiv:2509.15965](https://arxiv.org/abs/2509.15965) · [RLinf-VLA，arXiv:2510.06710](https://arxiv.org/abs/2510.06710) · [RLinf 架构总览](https://rlinf.readthedocs.io/en/latest/rst_source/concepts/overview.html) · [RLinf v0.4 Release Notes](https://rlinf.readthedocs.io/en/latest/rst_source/resources/release_v0.4.html)
 - [RLinf × WorldLoop：零训练 VLM 奖励扩展 WoVR](https://rlinf.readthedocs.io/zh-cn/latest/rst_source/resources/blog/worldloop_topreward.html) · [RLinf × MUSA：在 Moore Threads S5000 上复现 WoVR](https://rlinf.readthedocs.io/en/latest/rst_source/resources/blog/musa_wovr.html)
+
+---
+
+## 27. 缩写表（最后附录，供查询）
+
+> 正文中的缩写在其第一次出现时给出全称；本表只作末尾速查。方法名、模型名和产品名（如 GigaBrain、Forge、DSpark、AFlow、Tree-MSA、DMD 等）不逐一展开；FP4/FP8/FP32 等数值格式按位宽列出。
+
+### 27.1 任务 / 模型
+
+| 缩写 | 英文全称 | 中文 |
+|---|---|---|
+| VLA | Vision-Language-Action | 视觉-语言-动作 |
+| WAM | World-Action Model | 世界-动作模型 |
+| LLM | Large Language Model | 大语言模型 |
+| VLM | Vision-Language Model | 视觉-语言模型 |
+| SFT | Supervised Fine-Tuning | 监督微调 |
+| RL | Reinforcement Learning | 强化学习 |
+| IDM | Inverse Dynamics Model | 逆动力学模型 |
+| LTL | Linear Temporal Logic | 线性时序逻辑 |
+| NLL | Negative Log-Likelihood | 负对数似然 |
+| LoRA | Low-Rank Adaptation | 低秩适配 |
+| OOD | Out-of-Distribution | 分布外 |
+| RLHF | Reinforcement Learning from Human Feedback | 基于人类反馈的强化学习 |
+| DPO | Direct Preference Optimization | 直接偏好优化 |
+| VAE | Variational Autoencoder | 变分自编码器 |
+| LSTM | Long Short-Term Memory | 长短期记忆网络 |
+
+### 27.2 算法 / 训练
+
+| 缩写 | 英文全称 | 中文 |
+|---|---|---|
+| GRPO | Group Relative Policy Optimization | 组相对策略优化 |
+| PPO | Proximal Policy Optimization | 近端策略优化 |
+| GAE | Generalized Advantage Estimation | 广义优势估计 |
+| KL | Kullback–Leibler divergence | KL 散度 |
+| CISPO | Clipped Importance Sampling Policy Optimization | 裁剪重要性采样策略优化 |
+| DAPO | Decoupled Clip and Dynamic sAmpling Policy Optimization | 解耦裁剪与动态采样策略优化 |
+| VAPO | Value-based Augmented Proximal Policy Optimization | 基于价值的增强近端策略优化 |
+| OPD | On-Policy Distillation | 在策略蒸馏 |
+| MOPD | Multi-Teacher On-Policy Distillation | 多教师在策略蒸馏 |
+| GRM | Generative Reward Model | 生成式奖励模型 |
+| QAT | Quantization-Aware Training | 量化感知训练 |
+| FP4 / FP8 / FP32 | 4 / 8 / 32-bit floating point | 4 / 8 / 32 位浮点 |
+| MoE | Mixture-of-Experts | 混合专家 |
+| MBRL | Model-Based Reinforcement Learning | 基于模型的强化学习 |
+| RLVR | Reinforcement Learning with Verifiable Rewards | 可验证奖励的强化学习 |
+| SDE | Stochastic Differential Equation | 随机微分方程 |
+| CPT | Continual Pre-Training | 持续预训练 |
+| ADR | Automatic Domain Randomization | 自动域随机化 |
+| DAG | Directed Acyclic Graph | 有向无环图 |
+| VPM | Video Prediction Model | 视频预测模型 |
+| FFN | Feed-Forward Network | 前馈网络 |
+
+### 27.3 Infra / 并行
+
+| 缩写 | 英文全称 | 中文 |
+|---|---|---|
+| Infra | Infrastructure | 基础设施 |
+| KV | Key-Value cache | 键值缓存 |
+| MTP | Multi-Token Prediction | 多 token 预测 |
+| DMD | Distribution Matching Distillation | 分布匹配蒸馏 |
+| EPLB | Expert Parallelism Load Balancing | 专家并行负载均衡 |
+| RAR | Rollout Anchor Replay | rollout 锚点回放 |
+| WAL | Write-Ahead Log | 预写日志 |
+| DSec | DeepSeek Elastic Compute | DeepSeek 弹性计算 |
+| FSDP | Fully Sharded Data Parallel | 全分片数据并行 |
+| ZeRO | Zero Redundancy Optimizer | 零冗余优化器 |
+| TP / PP / EP / CP / DP | Tensor / Pipeline / Expert / Context / Data Parallelism | 张量 / 流水线 / 专家 / 上下文 / 数据并行 |
+| P/D | Prefill / Decode | 预填充 / 解码 |
+| MLP | Multi-Layer Perceptron | 多层感知机 |
+| FIFO | First-In-First-Out | 先进先出 |
+| SRS | Streaming Rollout System | 流式 rollout 系统 |
+| SPMD | Single Program, Multiple Data | 单程序多数据 |
+| HBM | High Bandwidth Memory | 高带宽内存 |
+| RDMA | Remote Direct Memory Access | 远程直接内存访问 |
+| EROFS | Enhanced Read-Only File System | 增强只读文件系统 |
+| WBC | Whole-Body Control | 全身控制 |
+| HIL / AIL | Human-in-the-Loop / AI-in-the-Loop | 人在回路 / 模型在回路 |
+| RTC | Real-Time Chunking / Real-Time Control | 实时分块 / 实时控制 |
+| EAL | Expected Acceptance Length | 期望接受长度 |
+| UTD | Update-To-Data ratio | 更新 / 数据比 |
