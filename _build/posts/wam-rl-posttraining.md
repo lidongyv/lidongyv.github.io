@@ -1,6 +1,7 @@
 ---
 title: "从 LLM 到 VLA/WAM：大规模 RL 的 Infra、后训练与世界模型闭环"
 title_en: "From LLM to VLA/WAM: Large-Scale RL Infrastructure, Post-Training, and World-Model Closed Loops"
+date: "2026-12-28"
 summary: "RL 博客全文：Part I 是 VLA/WAM 的 RL 后训练与闭环（GigaBrain RAMP、VAMPO、EVA、CreFlow、WorldVLN、六类闭环、2026-12 的 9 篇精读）；Part II 是大模型公司的大规模 RL 与 Infra（MiniMax、DeepSeek、Qwen、Kimi、Seed、OpenAI、xAI、开源框架），以关键里程碑替代实施路线；§24 深挖 VLA/WAM × 世界模型的闭环 RL 与 Infra（RLinf、RLinf-VLA、WoVR、World-VLA-Loop、Scaling WM-RL），§25 为四问总表。"
 summary_en: "The full RL blog: Part I covers RL post-training and closed loops for VLA/WAM; Part II covers large-scale LLM RL and infrastructure at MiniMax, DeepSeek, Qwen, Kimi, Seed, OpenAI, xAI, and open-source frameworks, with key milestones instead of a roadmap; section 24 is a deep dive into VLA/WAM x world-model closed-loop RL and infrastructure (RLinf, RLinf-VLA, WoVR, World-VLA-Loop, Scaling WM-RL), and section 25 is the four-question table."
 tags: ["RL", "Infra", "后训练", "Agent", "VLA", "WAM", "世界模型", "闭环训练", "OpenAI", "xAI", "MiniMax", "DeepSeek", "Qwen", "Kimi"]
