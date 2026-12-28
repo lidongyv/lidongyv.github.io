@@ -1,7 +1,7 @@
 ---
 title: "从 SFT 到闭环：VLA 与 WAM 的 RL 后训练怎么做（实现版）"
 title_en: "From SFT to Closed Loop: RL Post-training for VLA and WAM (Implementation Notes)"
-summary: "按「输入输出物理意义 → 变量表 → 逐步骤注释 → 公式及物理意义」重写 RL 后训练：GigaBrain RAMP、VAMPO、EVA、CreFlow、WorldVLN，以及六类闭环实现的官方代码级拆解（FACT / DreamAvoid / τ0-WM 为仓库源码）。2026-12-27 更新 §8：最新 RL 训练在 VLA / Robotics（RL Token / GigaBrain-R0 / PIVOT / DAPC / Rehearsal / Scaling WM-RL / Reward-R1 / WEVO / Native-RUA，9 篇新 wiki）。2026-12-28：新增 §10 四问总表，覆盖 60 个方法/参考的四问（解决什么问题 / 问题的价值 / 为什么能解决 / 怎么解决）。"
+summary: "按「输入输出物理意义 → 变量表 → 逐步骤注释 → 公式及物理意义」重写 RL 后训练：GigaBrain RAMP、VAMPO、EVA、CreFlow、WorldVLN，以及六类闭环实现的官方代码级拆解（FACT / DreamAvoid / τ0-WM 为仓库源码）。2026-12-27 更新 §8：最新 RL 训练在 VLA / Robotics（RL Token / GigaBrain-R0 / PIVOT / DAPC / Rehearsal / Scaling WM-RL / Reward-R1 / WEVO / Native-RUA，9 篇新 wiki）。2026-12-28：新增 §10 四问总表，覆盖 64 个方法/参考的四问（解决什么问题 / 问题的价值 / 为什么能解决 / 怎么解决）。"
 summary_en: "RL post-training rewritten with physically-grounded inputs/outputs, variable tables, step-by-step comments, and formula semantics. Covers GigaBrain RAMP, VAMPO, EVA, CreFlow, WorldVLN and six closed-loop implementations. Updated 2026-12-27 (section 8): latest RL training for VLA / robotics — RL Token, GigaBrain-R0, PIVOT/TRFO, DAPC, Rehearsal, Scaling WM-RL, Reward-R1, WEVO, Native-RUA (9 new wiki pages)."
 tags: ["RL", "后训练", "闭环训练", "VLA", "WAM", "代码"]
 tags_en: ["RL", "Post-training", "Closed-loop", "VLA", "WAM", "Code"]
@@ -13,7 +13,7 @@ toc: "true"
 ---
 
 > **2026-12-27 更新**：新增 §8「最新 RL 训练在 VLA / Robotics」，并新增 9 篇 2026-12 的 wiki 精读：[RL Token 家族](/blog/method-wiki/rl-token.html)、[GigaBrain-R0](/blog/method-wiki/gigabrain-r0.html)、[PIVOT / TRFO](/blog/method-wiki/pivot.html)、[DAPC](/blog/method-wiki/dapc.html)、[Rehearsal](/blog/method-wiki/rehearsal.html)、[Scaling WM-RL](/blog/method-wiki/scale-wm-rl.html)、[Robotic Reward-R1](/blog/method-wiki/reward-r1.html)、[WEVO](/blog/method-wiki/wevo.html)、[Native-RUA](/blog/method-wiki/native-rua.html)。 本页已启用**侧边目录**（窄屏折叠在文首）；每篇 wiki 新增「30 秒速览」与「实现规格（复现清单）」表格。
-> **四问读法（2026-12-28 起）**：本文每个方法 / 每条参考文献先回答四问——**① 解决什么问题 → ② 问题的价值 → ③ 为什么能解决 → ④ 怎么解决**；全部 60 条见文末 **§10 四问总表**。每个 wiki 页首同样有四问卡（详细的「为什么能解决 / 怎么解决」在 §3 公式、§4 代码、§5 实现规格）。
+> **四问读法（2026-12-28 起）**：本文每个方法 / 每条参考文献先回答四问——**① 解决什么问题 → ② 问题的价值 → ③ 为什么能解决 → ④ 怎么解决**；全部 64 条见文末 **§10 四问总表**。每个 wiki 页首同样有四问卡（详细的「为什么能解决 / 怎么解决」在 §3 公式、§4 代码、§5 实现规格）。
 
 ## 0. TL;DR
 
@@ -865,6 +865,14 @@ loss = -torch.min(ratio*adv, torch.clamp(ratio, 1-c, 1+c)*adv).mean()
 **DiffusionNFT** · DiffusionNFT（CreFlow 的基础）：① **解决什么问题**：扩散/流模型的在线 RL 难：用 likelihood ratio 的 PPO 需要可算概率，而只用正样本做加权回归又容易过拟合到已有模式。 ② **问题的价值**：若能用「正向拉、负向推」的速度场目标直接做 RL，就能稳定利用失败样本（CreFlow 的 CA-NFT 即由此而来）。 ③ **为什么能解决**：去噪过程的最小二乘速度回归本身可改写为对正/负样本都敏感的目标（negative-aware）：好样本的 v+ 向数据速度拉，坏样本的 v− 反向推。 ④ **怎么解决**：DiffusionNFT：对正/负分支构造 v+、v− 的目标并回归；CreFlow 把它与 LTLf 掩码 M 结合（`L_CA-NFT = E[r‖M⊙(v+−v̂)‖²+(1−r)‖M⊙(v−−v̂)‖²]`）。
 
 **π_RL / Flow-Noise** · π_RL / Flow-Noise（见 DAPC 相关综述）：① **解决什么问题**：π0 等 flow VLA 要在线 RL，缺可学习的探索噪声与似然。 ② **问题的价值**：若噪声幅度可学，就能在「保持先验多样性」和「可算似然」之间取得平衡。 ③ **为什么能解决**：去噪步的高斯噪声可被 σ_θ 参数化；池化 likelihood 与 PPO 裁剪可在同一框架下稳定优化。 ④ **怎么解决**：辅助网络学每步标准差 + 池化似然 + PPO / 熵正则（DAPC 里作为 FlowNoise 基线）。
+
+**DSRL** · DSRL（HATSUNE 的对照；latent-noise RL）：① **解决什么问题**：冻结的 flow VLA 很大，直接全量在线 RL 贵且不稳；但它的生成由初始噪声决定。 ② **问题的价值**：若只在初始噪声空间里学一个低维策略，就能以很小的探索代价改进冻结 VLA 的动作。 ③ **为什么能解决**：动作生成对初始噪声连续；噪声空间比动作/参数空间低维；只在 VLA 能生成的模式里选噪声，天然保留先验。 ④ **怎么解决**：在线学一个「选噪声」的策略（latent noise space 的 RL），VLA 本身保持冻结。
+
+**ReinFlow** · ReinFlow（WEVO / MF-OPD 使用的 flow RL 配方）：① **解决什么问题**：flow 策略的确定性采样使似然不可算，无法直接套 PPO。 ② **问题的价值**：若给 flow 采样注入可学习噪声，就能直接微调 flow action head（而不只训一个小残差头）。 ③ **为什么能解决**：把去噪链每步变成高斯转移后，per-step 似然可算、可裁剪；噪声可在训练中学。 ④ **怎么解决**：把确定性 flow 改写为可学习噪声的随机 SDE；对每步高斯转移做 clipped PPO；WEVO 还加 BC 锚 + 时间差分罚。
+
+**AWR（advantage-conditioned）** · AWR（π*0.6 的 advantage-conditioned 形式）：① **解决什么问题**：离线 RL 中直接用优势做加权回归易受权重方差与 OOD 影响。 ② **问题的价值**：把「动作是否优于参考」作为二值条件，既稳定又可在推理时用条件控制质量。 ③ **为什么能解决**：在条件 I=1[A>ε] 下的行为克隆等价于优势加权（条件模仿）；I 是可由价值函数自动生成的低成本标签。 ④ **怎么解决**：π*0.6：I = 1[A^{π_ref}(o,a,l)>ε]；π̂ ∝ π_ref(a|o,l)·[π_ref(a|I,o,l)/π_ref(a|o,l)]^β；WEVO 用 I=1[A>0]、β=1 做对照。
+
+**DICE-RL** · DICE-RL（WEVO 的残差 actor + 集成 critic 配方）：① **解决什么问题**：用视频 WM 的稠密进度奖励做在线 RL 时，单 critic 的 Q 容易过估计、进度信号噪声大。 ② **问题的价值**：把想象奖励稳定转成真机提升（WEVO 中 DICE-RL 平均 SR 75.0%，优于 AWR 71.7% 与 ReinFlow 51.7%）。 ③ **为什么能解决**：冻结 VLA 学残差 actor 限制搜索范围；多个 critic 取 min 抑制过估；加稀疏成功回报的 MC 项修正进度噪声。 ④ **怎么解决**：残差 actor + 20 成员 critic 集成；`y = r^D + γ·min_j Q_j^- + 0.5·R_mc`，`r^D=max(0, p̃_t−p̃_{t−1})`；K=8 个噪声条件 chunk/actor 更新；γ=.995、batch 128、lr 1e-4。
 
 **π 系列（π0 / π0.5 / π0.7 / π1）** · 见博客 /blog/pi0-to-pi1/：① **解决什么问题**：通用机器人策略怎样从 VLM 先验走向连续动作、多本体、长程与推理？ ② **问题的价值**：它们是本文的方法谱系基线：本文的 RL 后训练与多数 2026-12 工作都以 π0/π0.5 为 base。 ③ **为什么能解决**：VLM 的语义先验 + flow matching 连续动作专家 + 异构数据/知识绝缘（KI）能同时保留语言理解与精细控制。 ④ **怎么解决**：详见《π0→π1 技术对比》与 wiki pi0：π0（VLM+action expert，H=50）、π0.5（异构协同、KI）、π0.7（metadata+子目标图+世界模型）、π1（V/Q 专家、分布式 RL）。
 
