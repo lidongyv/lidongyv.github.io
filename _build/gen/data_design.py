@@ -17,7 +17,7 @@ DESIGN = [
      "title": "世界模型（WAM）综述", "title_en": "World-Action Model survey",
      "summary": "68 篇次精读：按 6 类原理重排的 WAM 论文站，每篇含中英核心贡献、原文引文与中译、核心代码；附代码对比页。",
      "summary_en": "World models, driving world models and WAMs from 2024-2026, with a capability taxonomy.",
-     "tags": ["世界模型", "WAM", "综述"], "tags_en": ["World models", "WAM", "Survey"]},
+     "tags": ["世界模型", "WAM", "综述", "论文阅读", "精读"], "tags_en": ["World models", "WAM", "Survey", "Paper reading", "Deep reads"]},
     {"slug": "gs-reading", "src": "gs-reading-site",
      "title": "3D Gaussian Splatting 阅读站", "title_en": "3D Gaussian Splatting reading site",
      "summary": "CVPR / ICCV / ECCV / NeurIPS 上 3DGS 相关工作的检索、归类与精读笔记。",
@@ -47,7 +47,7 @@ DESIGN = [
      "title": "VLA 与强化学习调研", "title_en": "VLA and reinforcement learning",
      "summary": "VLA 策略的 RL 后训练路线：reward 设计、偏好优化与闭环训练。",
      "summary_en": "RL post-training routes for VLA policies.",
-     "tags": ["VLA", "RL", "后训练"], "tags_en": ["VLA", "RL", "Post-training"]},
+     "tags": ["VLA", "RL", "后训练", "精读"], "tags_en": ["VLA", "RL", "Post-training", "Deep reads"]},
 
     # ------------------------------------------------------------ 论文阅读 /
     {"slug": "cvpr-awards", "root": "demos", "src": "paper_reading__cvpr_awards", "images": "webp",
@@ -59,7 +59,7 @@ DESIGN = [
      "title": "Cosmos 世界模型教学文档", "title_en": "Cosmos world model, explained",
      "summary": "NVIDIA Cosmos 世界模型的原理梳理：扩散基础、条件生成、多视角与实现细节。",
      "summary_en": "How Cosmos works: diffusion basics, conditional generation, multi-view, implementation.",
-     "tags": ["世界模型", "Cosmos"], "tags_en": ["World models", "Cosmos"]},
+     "tags": ["世界模型", "Cosmos", "论文阅读", "精读"], "tags_en": ["World models", "Cosmos", "Paper reading", "Deep reads"]},
     {"slug": "deepseek-v4-reading", "root": "demos", "src": "deepseek-v4-reading", "images": "webp",
      "title": "DeepSeek-V4 技术报告精读", "title_en": "DeepSeek-V4 technical report, read closely",
      "summary": "DeepSeek-V4 技术报告的逐节精读与要点整理。",

@@ -425,6 +425,91 @@ def _strip_html(text):
     return html.unescape(" ".join(re.sub(r"<[^>]+>", " ", text).split()))
 
 
+# Survey reading sites whose child pages should be listed as standalone entries.
+# (site slug, subfolder, badge, Chinese tags, English tags)
+SURVEY_CHILDREN = [
+    ("wam-survey", "papers", "WAM",
+     ["世界模型", "WAM", "论文阅读", "精读"],
+     ["World models", "WAM", "Paper reading", "Deep reads"]),
+    ("world-model-reading", "papers", "WM",
+     ["世界模型", "论文阅读", "精读"],
+     ["World models", "Paper reading", "Deep reads"]),
+    ("cvpr-awards", "papers", "CVPR",
+     ["CV 顶会", "论文阅读", "精读"],
+     ["CV conferences", "Paper reading", "Deep reads"]),
+    ("cosmos-reading", "papers", "Cosmos",
+     ["世界模型", "Cosmos", "论文阅读", "精读"],
+     ["World models", "Cosmos", "Paper reading", "Deep reads"]),
+    ("gs-reading", "pages", "3DGS",
+     ["3DGS", "论文阅读", "精读"],
+     ["3DGS", "Paper reading", "Deep reads"]),
+    ("vla-rl", "", "VLA",
+     ["VLA", "RL", "后训练", "精读"],
+     ["VLA", "RL", "Post-training", "Deep reads"]),
+]
+
+
+def _survey_child_rows(lang):
+    """Child deep-read pages of survey sites, listed as standalone posts."""
+    try:
+        import design as D
+        roots = D.SRC_ROOTS
+        entries = {d["slug"]: d for d in D.DESIGN}
+    except Exception:                                      # noqa: BLE001
+        return []
+    rows = []
+    for slug, subdir, badge, tags_zh, tags_en in SURVEY_CHILDREN:
+        d = entries.get(slug)
+        if not d or not d.get("src"):
+            continue
+        root = roots.get(d.get("root", "design"))
+        if not root:
+            continue
+        folder = os.path.join(root, d["src"].replace("/", os.sep),
+                              subdir.replace("/", os.sep)) if subdir else os.path.join(
+                                  root, d["src"].replace("/", os.sep))
+        if not os.path.isdir(folder):
+            continue
+        for fn in sorted(os.listdir(folder)):
+            if not fn.endswith(".html") or fn == "index.html":
+                continue
+            path = os.path.join(folder, fn)
+            try:
+                raw = open(path, encoding="utf-8").read()
+            except OSError:
+                continue
+            m = re.search(r"<h1[^>]*>(.*?)</h1>", raw, re.S | re.I)
+            title = _strip_html(m.group(1)) if m else fn[:-5]
+            m = re.search(r'<p class="sub"[^>]*>(.*?)</p>', raw, re.S | re.I)
+            summary = _strip_html(m.group(1)) if m else ""
+            if not summary:
+                m = re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)', raw, re.I)
+                summary = _strip_html(m.group(1)) if m else ""
+            if not summary:
+                summary = ("《%s》中的独立精读页：%s。" % (d.get("title", slug), title)) if lang == "zh" else \
+                    "A standalone deep read from %s." % d.get("title_en", slug)
+            base = re.split(r"精读笔记|精读", title, maxsplit=1)[0].strip(" ：:（(") or title
+            try:
+                st = os.stat(path)
+                date = datetime.date.fromtimestamp(min(st.st_ctime, st.st_mtime)).isoformat()
+            except OSError:
+                date = ""
+            rel = (subdir + "/" + fn) if subdir else fn
+            rows.append({
+                "date": date,
+                "href": "/blog/%s/%s" % (slug, rel),
+                "title": title if lang == "zh" else base + " — deep read",
+                "summary": summary if lang == "zh" else
+                "A standalone deep read from %s." % d.get("title_en", slug),
+                "tags": " / ".join(tags_zh if lang == "zh" else tags_en),
+                "minutes": None,
+                "badge": badge if lang == "zh" else "中文",
+                "private": False,
+                "rank": 2,
+            })
+    return rows
+
+
 def _method_wiki_rows(lang):
     """Individual method-wiki deep reads, listed like standalone blog posts."""
     folder = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "projects", "method-wiki")
@@ -459,6 +544,7 @@ def _method_wiki_rows(lang):
             "minutes": None,
             "badge": "Wiki" if lang == "zh" else "中文",
             "private": False,
+            "rank": 2,
         })
     return rows
 
@@ -483,9 +569,14 @@ def _blog_rows(lang, posts, include_design=True):
             "minutes": p["minutes"] if lang == "zh" else (p.get("minutes_en") or p["minutes"]),
             "badge": badge,
             "private": bool(p.get("private")),
+            "rank": 0 if p["slug"] == "wam-rl-posttraining" else 1,
         })
     if include_design:
         for d in DESIGN:
+            tags = d["tags"] if lang == "zh" else (d.get("tags_en") or d["tags"])
+            title = d["title"] if lang == "zh" else d["title_en"]
+            is_survey = ("精读" in tags or "综述" in tags or "调研" in title or
+                         "Survey" in title or "survey" in title or "研究总览" in title)
             rows.append({
                 "date": d.get("date", ""),
                 "href": d.get("href") or ("/blog/%s/" % d["slug"]),
@@ -495,8 +586,10 @@ def _blog_rows(lang, posts, include_design=True):
                 "minutes": None,
                 "badge": "站" if lang == "zh" else ("中 / EN" if d.get("bilingual") else "中文"),
                 "private": bool(d.get("private")),
+                "rank": 0 if is_survey else 1,
             })
         rows.extend(_method_wiki_rows(lang))
+        rows.extend(_survey_child_rows(lang))
     rows.sort(key=lambda r: r["date"], reverse=True)
     return rows
 
@@ -511,8 +604,13 @@ def _tag_href(lang, tg):
 
 
 def _tag_rows(lang, posts, tg):
-    return [r for r in _blog_rows(lang, posts)
+    rows = [r for r in _blog_rows(lang, posts)
             if not r.get("private") and tg in _row_tags(r)]
+    # Tag-page ordering: survey/hub pages first, then regular articles, then
+    # the child deep-read pages that hang under a survey.
+    rows.sort(key=lambda r: r["date"], reverse=True)
+    rows.sort(key=lambda r: r.get("rank", 1))
+    return rows
 
 
 def public_tags(lang, posts):

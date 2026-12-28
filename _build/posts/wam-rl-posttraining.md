@@ -17,7 +17,7 @@ toc: "true"
 
 > **2026-12-27 更新**：新增 §8「最新 RL 训练在 VLA / Robotics」，并新增 9 篇 2026-12 的 wiki 精读：[RL Token 家族](/blog/method-wiki/rl-token.html)、[GigaBrain-R0](/blog/method-wiki/gigabrain-r0.html)、[PIVOT / TRFO](/blog/method-wiki/pivot.html)、[DAPC](/blog/method-wiki/dapc.html)、[Rehearsal](/blog/method-wiki/rehearsal.html)、[Scaling WM-RL](/blog/method-wiki/scale-wm-rl.html)、[Robotic Reward-R1](/blog/method-wiki/reward-r1.html)、[WEVO](/blog/method-wiki/wevo.html)、[Native-RUA](/blog/method-wiki/native-rua.html)。 本页已启用**侧边目录**（窄屏折叠在文首）；每篇 wiki 新增「30 秒速览」与「实现规格（复现清单）」表格。
 > **四问读法（2026-12-28 起）**：本文每个方法 / 系统 / 参考文献先回答四问——**① 解决什么问题 → ② 问题的价值 → ③ 为什么能解决 → ④ 怎么解决**；**Part I 的 64 条在 §25.1–25.4，Part II 的公司实践、OpenAI/xAI 与具身 Infra 在 §25.5–25.6**。每个 wiki 页首同样有四问卡（详细的「为什么能解决 / 怎么解决」在 §3 公式、§4 代码、§5 实现规格）。
-> **精读页**：[精读 · 论文与方法精读合集](/blog/tag/精读/)（独立标签页；当前 36 条：8 个阅读站/入口 + 28 个方法精读页；新增精读页会自动汇总）。
+> **精读页**：[精读 · 论文与方法精读合集](/blog/tag/精读/)（独立标签页；当前 238 条：11 个阅读站/入口 + 227 个精读子页；新增精读页会自动汇总）。
 
 ## 0. TL;DR
 

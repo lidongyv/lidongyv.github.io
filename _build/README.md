@@ -137,6 +137,8 @@ summary_en: One-line English summary.
 - 长文的 tag 写在 front matter 的 `tags` / `tags_en`；项目/阅读站的 tag 写在 `_build/gen/data_design.py` 的 `tags` / `tags_en`。生成逻辑在 `render.py` 的 `public_tags` / `render_tag_index`，`build.py` 调用。
 - 论文/方法精读页在具体 tag 外再加 `精读`（英文 `Deep reads`）；博客首页顶部有「精读」notice 直达 `/blog/tag/精读/`。
 - **方法 Wiki 的子页单独上列表**：`render.py::_method_wiki_rows` 自动扫描 `projects/method-wiki/*.html`（除 `index.html`），把每个子页作为独立博客条目加入主列表、搜索和标签页；标题取 `<h1>`、摘要取 `<p class="sub">`、日期取文件最早存在时间，统一标签 `RL / 精读 / 方法精读`（英文 `RL / Deep reads / Methods`）。所以 `wevo.html` 等会直接出现在 `/blog/tag/RL/` 与 `/blog/tag/精读/`；新增方法页不需要手工加 `DESIGN`。
+- **其他 survey 的子页自动扫描**：`render.py::SURVEY_CHILDREN` 覆盖 `wam-survey/papers`（20）、`world-model-reading/papers`（51，排除 index）、`cvpr-awards/papers`（104）、`cosmos-reading/papers`（10）、`gs-reading/pages`（10）、`vla-rl` 根下文档（4），同样作为独立条目进入主列表与标签页。
+- **标签页排序**：`_tag_rows` 先按 `rank`（0=survey/阅读站入口，1=普通文章，2=精读子页）再按日期倒序；所以 survey 总在子页之前。
 - `check.py` 会把 `blog/tag/*/index.html` 与 `en/blog/tag/*/index.html` 纳入检查；**不要手改 `blog/tag/` 下的生成物**。
 
 ### 新增一篇论文
