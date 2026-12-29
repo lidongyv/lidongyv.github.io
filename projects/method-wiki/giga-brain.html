@@ -10,8 +10,8 @@
 <div class="wrap">
 <header class="hero">
   <h1>GigaBrain RAMP 精读：世界模型条件化的 KL-RL</h1>
-  <p class="sub">世界模型（Wan2.2 flow）+ 价值头 + n 步 TD 优势 → 二值化 I → 两项 NLL；HILR 采集与联合续训</p>
-  <p class="meta">L2（论文正文，无官方代码） · arXiv:2602.12099 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <p class="sub">世界模型（Wan2.2 flow）+ 价值头 + n 步时序差分优势 → 二值化 I → 两项负对数似然；人在回路 rollout 采集与联合续训</p>
+  <p class="meta">L2（论文正文；代码为独立重建） · 官方代码核查 2026-12-29：未检索到专用训练实现 · arXiv:2602.12099 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：强化学习后训练实现版</a></p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
@@ -27,15 +27,15 @@
   <a href="data-loops.html">闭环数据</a>
 
 </nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>真机 RL 奖励稀疏、在线交互贵；怎样用世界模型价值做离线可用的策略改进？</td></tr><tr><td class="q">② 问题的价值</td><td>若能把 RL 变成 advantage-conditioned 模仿，就可用已有机器人数据稳定提升而不必在线试错。</td></tr><tr><td class="q">③ 为什么能解决</td><td>KL 正则 RL 有闭式解 <code>π̂∝π_ref·exp(A/β)</code> → 可化为两项 NLL；世界模型的价值头给出 n 步 TD 优势；二值化 I 可当额外条件。</td></tr><tr><td class="q">④ 怎么解决</td><td>增强状态 S=(o,z,l)、世界模型 flow 预测、稀疏奖励、n 步 TD 优势 → I=1[A&gt;ε]；L = 无条件模仿 + 优势条件模仿；HILR 采数据 + Stage 4 联合续训防 A 坍缩。</td></tr></table></div>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>真机 RL（Reinforcement Learning，强化学习）奖励稀疏、在线交互贵；怎样用世界模型价值做离线可用的策略改进？</td></tr><tr><td class="q">② 问题的价值</td><td>若能把 RL 变成 advantage-conditioned 模仿，就可用已有机器人数据稳定提升而不必在线试错。</td></tr><tr><td class="q">③ 为什么能解决</td><td>KL（Kullback–Leibler divergence，KL 散度）正则的 RL 有闭式解 <code>π̂∝π_ref·exp(A/β)</code> → 可化为两项 NLL（Negative Log-Likelihood，负对数似然）；世界模型的价值头给出 n 步 TD（Temporal Difference，时序差分）优势；二值化 I 可当额外条件。</td></tr><tr><td class="q">④ 怎么解决</td><td>增强状态 S=(o,z,l)、世界模型 flow 预测、稀疏奖励、n 步 TD 优势 → I=1[A&gt;ε]；L = 无条件模仿 + 优势条件模仿；HILR（Human-in-the-Loop Rollout，人在回路 rollout）采数据 + Stage 4 联合续训防 A 坍缩。</td></tr></table></div>
 
 
 <section>
   <h2>1. 定位</h2>
-  <p>RAMP = Reinforcement leArning via world Model-conditioned Policy：把 KL 正则 RL 的闭式解改写成「无条件模仿 + 优势条件化模仿」两项 NLL，用世界模型价值提供基线，从而离线可用、无需 critic。</p>
+  <p>RAMP = Reinforcement leArning via world Model-conditioned Policy：把 KL 正则 RL 的闭式解改写成「无条件模仿 + 优势条件化模仿」两项 NLL（Negative Log-Likelihood，负对数似然），用世界模型价值提供基线，从而离线可用、无需 critic。</p>
   <table>
     <tr><th>项</th><th>值</th></tr>
-    <tr><td>骨干</td><td>Wan2.2 视频 DiT + flow matching；策略 π_θ 为预训练 VLA</td></tr><tr><td>数据</td><td>4K 小时真机操作数据；>10K 小时 VLA 预训练</td></tr><tr><td>关键超参</td><td>掩码率 p=0.2；β/γ/n/ε/α/C_fail 论文未给</td></tr><tr><td>结果</td><td>较 RECAP 约 +30%；真机长程任务提升（论文 §4.2）</td></tr>
+    <tr><td>骨干</td><td>Wan2.2 视频 DiT（Diffusion Transformer，扩散 Transformer） + flow matching；策略 π_θ 为预训练 VLA（Vision-Language-Action，视觉-语言-动作）</td></tr><tr><td>数据</td><td>4K 小时真机操作数据；>10K 小时 VLA 预训练</td></tr><tr><td>关键超参</td><td>掩码率 p=0.2；β/γ/n/二值化阈值 ε/α/C_fail 论文未给；本文代码把阈值写成 eps_thr，避免和噪声 eps 混淆</td></tr><tr><td>结果</td><td>较 RECAP 约 +30%；真机长程任务提升（论文 §4.2）</td></tr>
   </table>
 <h3>Marr 三层</h3>
   <table>
@@ -62,39 +62,181 @@
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">对应论文 §3.2.1–3.2.2；无官方实现，以上为按公式重建。</p>
-  <pre><code># 符号：o_t[3,H,W]；p_t[d]；a_t[H_a,d_a]；l；success
-# z_t[E&#x27;,W&#x27;,C&#x27;]；z_future[E&#x27;,W&#x27;,C&#x27;]；v_t 标量；A_t/I_t 标量
-def world_model_step(W, vae, ep, tau):
-    # 物理：学「给当前状态+动作，未来潜往哪走」
-    z_t = vae.encode(ep[&#x27;o&#x27;][t])
-    s_t = cat([z_t, psi_v(W.value(z_t)), psi_p(ep[&#x27;p&#x27;][t])], dim=0)  # Eq.6
-    z_fut = vae.encode(ep[&#x27;o&#x27;][t+i])          # 目标（仅训练期）
+  <h2>4. 核心代码：W.flow、四个函数与 main</h2>
+  <p class="foot">以下均为依论文 §3.2 重建的教学代码，不是官方源码。W.flow、W.value 与 W.predict 都是概念接口，不是 Wan2.2 或官方仓库的原生方法；官方代码核查见 §7。</p>
+
+  <h3>4.1 W.flow(u, tau, s_t, a_t) 在算什么</h3>
+  <p>flow matching 在这里让网络学一个<strong>速度场</strong>：看到含噪未来 u 与当前条件后，预测「从 u 往哪个方向走、走多快」才能到真实未来。网络不直接输出未来画面或未来 latent。</p>
+  <div class="eq">u = (1 − τ)·ε + τ·s_future</div>
+  <div class="eq">目标速度 = s_future − ε</div>
+  <div class="eq">L_WM = ‖ W.flow(u, τ, s_t, a_t) − (s_future − ε) ‖²</div>
+  <p class="foot">物理：ε 是标准高斯噪声，τ 从 [0,1] 均匀采样；τ=0 时 u 是纯噪声，τ=1 时 u 是真实未来。目标速度 s_future−ε 是噪声→数据最优传输（Optimal Transport）路径上的恒定速度；这是论文 Eq.7 的写法。</p>
+  <div class="eq">例：ε=[0,0]，z_fut=[2,4]，τ=0.25 → u=[0.5,1.0]，目标速度=[2,4]</div>
+  <p class="foot">物理：加噪未来 u 是路径上的一个点，网络要预测指向真实未来的箭头；一般 ε 不为零时目标速度是 z_fut−ε，同一个点在不同噪声下箭头也不同。</p>
+  <ul>
+    <li><code>u</code>：被去噪对象，形状与未来 latent 相同；网络内部先把它切成 patch token。</li>
+    <li><code>tau</code>：当前 flow 时间，也表示噪声水平；经 time embedding 告诉网络现在处在「噪声→真实未来」路径的哪一段。</li>
+    <li><code>s_t</code>：当前条件 <code>[z_t; Ψ(v_t); Ψ(p_t)]</code>，描述此刻看到了什么、做到哪一步、机器人什么姿态（Eq.6）。</li>
+    <li><code>ep['a'][t]</code>：动作块 <code>a_t</code>，动作条件；它告诉模型「执行这个动作后的未来」，否则模型只能预测多种可能未来的平均。</li>
+    <li><code>W.flow</code> 的输出 <code>v_hat</code>：形状与 u 相同的速度场，不是未来图像，也不是未来 latent 本身。</li>
+  </ul>
+  <p>论文只公开到以下层面：Wan2.2 作骨干、Eq.7 的 flow matching 目标、把未来视觉状态与价值估计当作时间上延展的视频帧，并用 DiT 的时空自注意力建模当前观测、动作、未来结果的关系。论文<strong>没有公开</strong>动作以什么方式注入（交叉注意力、自适应归一化还是通道拼接）、条件如何融合、patch 形状和推理采样器。能确定的最细接口是：<code>u → patch tokens；tau → time embedding；s_t 与 a_t → 条件表示；经 DiT blocks；unpatchify → v_hat</code>。因此无法从公开材料复原出「官方 W.flow 实现」。</p>
+  <p class="foot">训练时随机采样 (τ,ε) 回归目标速度；推理时没有真实 s_future，只能从纯噪声沿速度场积分。论文 §3.2.2 只说「推理时世界模型只做一次去噪」，未给采样器。若按 Eq.7 在 τ=0 从纯噪声做一步 Euler，概念读法是 <code>z_pred ≈ eps + W.flow(eps, 0, s_t, a_t)</code>；这是依公式的最小重建，不是官方实现。</p>
+
+  <h3>4.2 变量表与数据流</h3>
+  <p>只看一条轨迹且省略 batch 维；论文未给 <code>H′、W′、C′、d_p、H_a、d_a</code> 的具体数值。VAE（Variational Autoencoder，变分自编码器）把观测编码成 latent；下面的 <code>mse</code> 是均方误差（Mean Squared Error，MSE）。</p>
+  <pre>1) ep['o'][t] → vae → z_t
+2) z_t → W.value → v_t；v_t 与 ep['p'][t] 经 Ψ 广播后拼到 z_t → s_t
+3) ep['o'][t+i] → vae → z_fut；eps 与 z_fut 插值 → u
+4) u, tau, s_t, ep['a'][t] → W.flow → v_hat
+5) v_hat 与 z_fut − eps 做 MSE → L_WM</pre>
+  <table>
+    <tr><th>变量</th><th>形状 / 类型</th><th>物理意义与来源</th></tr>
+    <tr><td><code>W</code></td><td>世界模型对象</td><td>概念接口有 <code>value</code> 与 <code>flow</code>；不是官方对象名。</td></tr>
+    <tr><td><code>vae</code></td><td>编码器</td><td>冻结的视觉编码器，<code>encode</code> 把观测映射为 latent。</td></tr>
+    <tr><td><code>ep</code></td><td>字典</td><td>一条 episode；含 <code>o</code>（观测）、<code>p</code>（本体）、<code>a</code>（动作）、<code>l</code>（语言指令）、<code>success</code>（是否成功）。</td></tr>
+    <tr><td><code>ep['o'][t]</code>、<code>ep['p'][t]</code>、<code>ep['a'][t]</code>、<code>ep['l'][t]</code></td><td>观测、<code>[d_p]</code>、<code>[H_a,d_a]</code>、语言 token</td><td>当前观测 <code>o_t</code>、本体状态 <code>p_t</code>、动作块 <code>a_t</code>、指令 <code>l</code>。</td></tr>
+    <tr><td><code>ep['success']</code></td><td>bool</td><td>这条轨迹最终是否成功；只用于终止奖励。</td></tr>
+    <tr><td><code>t</code></td><td>int</td><td>当前时间步。</td></tr>
+    <tr><td><code>i</code></td><td>int</td><td>未来偏移；论文列出 12、24、36、48。</td></tr>
+    <tr><td><code>T</code></td><td>int</td><td>episode 长度 <code>len(ep['a'])</code>。</td></tr>
+    <tr><td><code>tf</code></td><td>int</td><td><code>min(t+i, T-1)</code>；越界时截到最后一步，是本页重建处理。</td></tr>
+    <tr><td><code>z_t</code>、<code>z_fut</code></td><td>论文 latent 形状 <code>H′×W′×C′</code></td><td>当前观测 visual latent <code>z_t</code> 与未来观测 visual latent <code>z_fut</code>。</td></tr>
+    <tr><td><code>v_t</code></td><td>标量</td><td>当前价值估计 <code>W.value(z_t)</code>；本页简化成由当前 latent 读出。</td></tr>
+    <tr><td><code>s_t</code></td><td>通道拼成 <code>H′×W′×C_total</code></td><td>当前条件：<code>[z_t; Ψ(v_t); Ψ(p_t)]</code>（Eq.6）。</td></tr>
+    <tr><td><code>psi_v</code>、<code>psi_p</code>（论文 Ψ）</td><td>投影函数</td><td>空间平铺投影：把标量/低维向量复制广播到 visual latent 的空间尺寸。</td></tr>
+    <tr><td><code>eps</code></td><td>与 <code>z_fut</code> 同形</td><td>标准高斯噪声，flow 的起点。</td></tr>
+    <tr><td><code>tau</code></td><td>标量，范围 [0,1]</td><td>flow 时间；训练时从均匀分布采样。</td></tr>
+    <tr><td><code>u</code></td><td>与 <code>z_fut</code> 同形</td><td>加噪未来 <code>(1−tau)·eps + tau·z_fut</code>，被去噪对象。</td></tr>
+    <tr><td><code>v_hat</code></td><td>与 <code>u</code> 同形</td><td><code>W.flow</code> 预测的速度场，回归目标为 <code>z_fut−eps</code>。</td></tr>
+    <tr><td><code>cat</code>、<code>randn_like</code>、<code>mse</code>、<code>logp</code></td><td>框架级算子</td><td>通道拼接、同形状高斯采样、均方误差、策略对动作的对数似然。</td></tr>
+    <tr><td><code>C_fail</code></td><td>正常数</td><td>失败惩罚；论文称取大正数使失败回报更低，但未给数值。</td></tr>
+    <tr><td><code>r</code></td><td><code>[T]</code></td><td>稀疏奖励：成功终点 0、失败终点 <code>−C_fail</code>、其余 −1（Eq.5）。</td></tr>
+    <tr><td><code>gamma</code>、<code>n</code></td><td>标量、正整数</td><td>折扣因子与 n 步 TD 的步数；论文未给数值。</td></tr>
+    <tr><td><code>A</code></td><td><code>[T]</code></td><td>n 步 TD 优势估计 <code>A_t</code>（Eq.8）。</td></tr>
+    <tr><td><code>h</code>、<code>k</code>、<code>ret</code></td><td>int、int、标量</td><td><code>h</code> 是 episode 截断后实际展开的奖励步数；<code>k</code> 是折扣幂次；<code>ret</code> 是当前 t 的累计折扣回报。</td></tr>
+    <tr><td><code>pi</code></td><td>策略网络</td><td>预训练 VLA，输出动作块的条件分布。</td></tr>
+    <tr><td><code>z_pred</code></td><td><code>[T, ...]</code></td><td>世界模型预测并投影后的未来 token，是策略的条件；不是 <code>s_t</code> 里的当前 latent，也不是未来真值。</td></tr>
+    <tr><td><code>eps_thr</code></td><td>标量</td><td>优势二值化阈值 ε；论文未给数值。</td></tr>
+    <tr><td><code>alpha</code></td><td>标量</td><td>优势条件负对数似然项的权重 α；论文未给数值。</td></tr>
+    <tr><td><code>I</code></td><td><code>[T]</code></td><td>二值改进指标 <code>1[A_t &gt; eps_thr]</code>；1 表示该动作比期望好。</td></tr>
+    <tr><td><code>cond</code></td><td>条件元组</td><td><code>logp</code> 的条件；无条件项是 <code>(o,z,l)</code>，优势条件项是 <code>(I,o,z,l)</code>。</td></tr>
+  </table>
+  <p class="foot">注意：论文 Eq.7 的 <code>s_future</code> 是未来状态序列，世界模型同时预测未来视觉状态和价值；本页的 <code>world_model_step</code> 为看清公式，只保留单个未来视觉 latent <code>z_fut</code>，未把未来价值帧写进目标。</p>
+
+  <h3>4.3 四个函数：补全输入与输出</h3>
+  <table>
+    <tr><th>项</th><th>内容</th></tr>
+    <tr><td>输入 / 输出（物理）</td><td>输入=一条轨迹 <code>ep</code>、世界模型 <code>W</code>、VAE、策略 <code>pi</code>；输出=flow loss、稀疏奖励 <code>r</code>、n 步优势 <code>A</code>、策略负对数似然。物理：世界模型学动作后的未来，价值估计给出「这步比预期好多少」，策略据此更新动作分布。</td></tr>
+    <tr><td>为什么这么做</td><td>原页面只给了公式级片段；这里把原本未定义的 <code>t</code>、<code>i</code>、未来 token 和 episode 末尾处理显式化，才能看出谁调用谁、数据如何闭环。</td></tr>
+    <tr><td>方法出处</td><td>论文 §3.2.2 Eq.(3)、(5)–(8) 与 Stage 2/4；为依论文重建，非官方源码。动作注入、value head 损失与单步采样器均未公开。</td></tr>
+    <tr><td>优势与代价</td><td>优势：四个函数各自承担一种物理角色，可直接看出世界模型训练与策略训练的分工。代价：仍是骨架——没有 value head 监督，也没有 HILR 数据混合与掩码，不能当成完整 trainer 运行。</td></tr>
+  </table>
+  <pre><code>def world_model_step(W, vae, ep, t, i, tau):
+    T = len(ep['a'])
+    z_t = vae.encode(ep['o'][t])
+    v_t = W.value(z_t)
+    s_t = cat([z_t, psi_v(v_t), psi_p(ep['p'][t])], dim=-1)  # Eq.6
+    tf = min(t + i, T - 1)
+    z_fut = vae.encode(ep['o'][tf])
     eps = randn_like(z_fut)
-    u = (1-tau)*eps + tau*z_fut               # 插值潜
-    return mse(W.flow(u, tau, s_t, ep[&#x27;a&#x27;][t]), z_fut - eps)   # Eq.7
+    u = (1.0 - tau) * eps + tau * z_fut
+    v_hat = W.flow(u, tau, s_t, ep['a'][t])
+    return mse(v_hat, z_fut - eps)                            # Eq.7
 
 def sparse_reward(ep, C_fail):
-    # 物理：成功 0，失败 -C_fail，其余 -1（时间成本）
-    T = len(ep[&#x27;a&#x27;]); r = [-1.0]*T
-    r[T-1] = 0.0 if ep[&#x27;success&#x27;] else -C_fail
-    return r
+    T = len(ep['a']); r = [-1.0] * T
+    r[T - 1] = 0.0 if ep['success'] else -C_fail
+    return r                                                   # Eq.5
 
 def n_step_advantage(r, v, gamma, n):
-    # 物理：实得回报 + 未来价值 - 当前价值
-    T = len(r); A = [0.0]*T
+    T = len(r); A = [0.0] * T
     for t in range(T):
-        k = min(n, T-1-t)
-        A[t] = sum(gamma**i*r[t+i] for i in range(k)) + gamma**k*v[min(t+k,T-1)] - v[t]
-    return A
+        h = min(n, T - t)
+        ret = sum(gamma**k * r[t + k] for k in range(h))
+        if t + h &lt; T:
+            ret += gamma**h * v[t + h]
+        A[t] = ret - v[t]
+    return A                                                   # Eq.8
 
-def policy_loss(pi, ep, s_t, A, eps_thr, alpha):
-    # 物理：I 是「这步更好」的二值条件，作为额外 token
-    I = [1.0 if a &gt; eps_thr else 0.0 for a in A]
-    return sum(-logp(pi, ep[&#x27;a&#x27;][t], cond=(ep[&#x27;o&#x27;][t], s_t[t], ep[&#x27;l&#x27;]))
-               - alpha*logp(pi, ep[&#x27;a&#x27;][t], cond=(ep[&#x27;o&#x27;][t], s_t[t], ep[&#x27;l&#x27;], I[t]))
-               for t in range(len(A)))</code></pre>
+def policy_loss(pi, ep, z_pred, A, eps_thr, alpha):
+    I = [1.0 if A[t] &gt; eps_thr else 0.0 for t in range(len(A))]
+    return sum(
+        -logp(pi, ep['a'][t], cond=(ep['o'][t], z_pred[t], ep['l'][t]))
+        - alpha * logp(pi, ep['a'][t],
+                       cond=(I[t], ep['o'][t], z_pred[t], ep['l'][t]))
+        for t in range(len(A)))                                # Eq.3</code></pre>
+  <ul>
+    <li><code>world_model_step</code> 现在显式接收 <code>t</code>、<code>i</code>、<code>tau</code>；<code>z_t</code> 与 <code>v_t</code> 是局部量，不再假设外部已有 <code>s_t</code>。</li>
+    <li><code>n_step_advantage</code> 到 episode 末尾时不再 bootstrap，并保留终止奖励 <code>r[T-1]</code>；这是对 Eq.8 末尾的工程化补全，论文未专门展开。</li>
+    <li><code>policy_loss</code> 按论文 Stage 2 改为条件于<strong>世界模型预测的未来 token</strong> <code>z_pred</code> 与二值 <code>I</code>；原页面的 <code>s_t[t]</code> 是当前条件，不能替代未来的 <code>z</code>。</li>
+    <li>这四个函数没有计算 value head 的损失；<code>W.value</code> 只被用来构造 <code>s_t</code> 和优势。真实训练还需对价值预测加监督，但论文没有给出可核对的损失公式，本页不臆造。</li>
+  </ul>
+
+  <h3>4.4 main：四个函数如何被调用</h3>
+  <table>
+    <tr><th>项</th><th>内容</th></tr>
+    <tr><td>输入 / 输出（物理）</td><td>输入=世界模型、策略、VAE、若干条轨迹、世界模型预测的未来 token、配置；输出=两个损失及对 <code>W</code>、<code>pi</code> 的更新。物理：重复「读一条经验 → 算奖励与优势 → 更新世界模型与策略」。</td></tr>
+    <tr><td>为什么这么做</td><td>四个函数没有全局入口时只能看到片段；<code>main → train_episode</code> 展示数据从 episode 到两个损失的完整调用链。</td></tr>
+    <tr><td>方法出处</td><td>按论文 Stage 4「HILR 数据与基础数据上联合续训」的调用顺序重建；<code>z_pred</code> 的采样接口论文未公开，因此由外部传入。不是官方训练循环。</td></tr>
+    <tr><td>优势与代价</td><td>优势：清楚显示 <code>r → A → I</code> 与 <code>W.flow → L_WM</code> 两条支路；代价：省略 HILR 混合、掩码、value loss、数据加载与分布式，<code>Adam</code> 只是占位优化器。</td></tr>
+  </table>
+  <pre><code>def train_episode(W, pi, vae, ep, z_pred, cfg):
+    r = sparse_reward(ep, cfg['C_fail'])
+    T = len(r)
+    values = []
+    for t in range(T):
+        z_t = vae.encode(ep['o'][t])
+        values.append(W.value(z_t))
+    A = n_step_advantage(r, values, cfg['gamma'], cfg['n'])
+
+    loss_w = 0.0
+    for t in range(T):
+        for i in (12, 24, 36, 48):
+            if t + i &lt; T:
+                loss_w += world_model_step(W, vae, ep, t, i, rand())
+
+    loss_pi = policy_loss(pi, ep, z_pred, A,
+                          cfg['eps_thr'], cfg['alpha'])
+    return loss_w, loss_pi
+
+def main(W, pi, vae, episodes, z_preds, cfg):
+    opt_w = Adam(W.parameters(), lr=cfg['lr_w'])
+    opt_pi = Adam(pi.parameters(), lr=cfg['lr_pi'])
+    for ep, z_pred in zip(episodes, z_preds):
+        loss_w, loss_pi = train_episode(W, pi, vae, ep, z_pred, cfg)
+        opt_w.zero_grad(); loss_w.backward(); opt_w.step()
+        opt_pi.zero_grad(); loss_pi.backward(); opt_pi.step()</code></pre>
+  <pre>main
+└─ for ep, z_pred
+   └─ train_episode
+      ├─ sparse_reward → r
+      ├─ W.value × T → values
+      ├─ n_step_advantage(r, values) → A
+      ├─ world_model_step(...) → loss_w
+      └─ policy_loss(pi, ep, z_pred, A, ...) → loss_pi</pre>
+  <table>
+    <tr><th>main 里的量</th><th>类型 / 形状</th><th>作用</th></tr>
+    <tr><td><code>cfg</code></td><td>字典</td><td>放 <code>C_fail</code>、<code>gamma</code>、<code>n</code>、<code>eps_thr</code>、<code>alpha</code> 与占位学习率；论文未给这些数值。</td></tr>
+    <tr><td><code>values</code></td><td><code>[T]</code></td><td>每个时刻的世界模型价值估计 <code>v_t</code>。</td></tr>
+    <tr><td><code>loss_w</code>、<code>loss_pi</code></td><td>标量</td><td>世界模型 flow 损失与策略负对数似然。</td></tr>
+    <tr><td><code>episodes</code>、<code>z_preds</code></td><td>列表</td><td>训练轨迹及对应的未来 token 序列；<code>z_pred</code> 从哪条世界模型推理路径来，论文未公开到接口级。</td></tr>
+    <tr><td><code>opt_w</code>、<code>opt_pi</code></td><td>优化器</td><td>分别更新世界模型与策略；这里只作调用位置示意。</td></tr>
+    <tr><td><code>Adam</code>、<code>rand</code></td><td>辅助函数</td><td>优化器占位与 [0,1] 均匀采样；论文未给优化器、学习率与随机种子。</td></tr>
+  </table>
+  <pre>数据 → 编码 → 条件 → 损失
+o_t,p_t → vae / W.value → s_t ┐
+o_{t+i} → vae → z_fut → u ────┼→ W.flow(u,tau,s_t,a_t) → v_hat → MSE(·, z_fut−eps)
+ep['a'][t] ───────────────────┘
+r → n_step_advantage(·, values) → A → I=1[A&gt;eps_thr] → policy_loss → L_pi</pre>
+  <table>
+    <tr><th>阶段</th><th>调用</th><th>说明</th></tr>
+    <tr><td>1 世界模型预训练</td><td><code>world_model_step</code></td><td>按 Eq.7 学未来状态 flow；价值头另需监督，论文未给损失公式。</td></tr>
+    <tr><td>2 策略训练</td><td><code>sparse_reward → n_step_advantage → policy_loss</code></td><td>世界模型给出未来 token <code>z_pred</code> 与价值 <code>v</code>；价值算优势后二值化为 <code>I</code>。</td></tr>
+    <tr><td>3 人在回路采集</td><td>四个函数都不调用</td><td>HILR 采集与切换边界清理属于数据采集循环，不在这四个函数内。</td></tr>
+    <tr><td>4 联合续训</td><td><code>world_model_step</code> + <code>policy_loss</code></td><td>世界模型与策略一起在 HILR 数据加基础数据上更新；<code>sparse_reward</code>、<code>n_step_advantage</code> 继续提供标签。</td></tr>
+  </table>
+  <p class="foot">这段 <code>main</code> 只说明调用关系；<code>z_pred</code> 的生成、value head 损失、<code>p=0.2</code> 随机注意力掩码与 HILR 缓冲都未在此实现。论文也未公开完整 trainer。</p>
 </section>
 
 <section>
@@ -104,13 +246,43 @@ def policy_loss(pi, ep, s_t, A, eps_thr, alpha):
 
 <section>
   <h2>6. 坑与边界</h2>
-  <ul><li>β/γ/n/ε/α/C_fail 均未给，需自调</li><li>依赖世界模型价值精度；只训策略会让 A 坍缩，必须联合续训</li><li>HILR 的切换边界必须剔除</li></ul>
+  <ul>
+    <li>β/γ/n/二值化阈值/α/C_fail 论文均未给，需自调；代码中的这些名字不是推荐默认值。</li>
+    <li>依赖世界模型价值精度；只训策略会让 A 坍缩，必须联合续训。</li>
+    <li>HILR 的人工介入切换边界必须剔除，否则动作序列有跳变。</li>
+    <li>原重建代码省掉了三件事：<code>t</code>、<code>i</code> 未定义；策略条件用当前 <code>s_t</code> 而不是世界模型预测的未来 <code>z_pred</code>；没有 value head 损失。前两项已在 §4 补全，value head 损失因论文未给公式仍只作说明。</li>
+    <li>n 步优势在 episode 末尾要处理终止：不能 bootstrap 到不存在的未来，也不能漏掉终止奖励；本页代码按此重建，论文未专门说明截断细节。</li>
+  </ul>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="warn">L2：论文正文（§3.2）与公式；无官方代码，代码为依论文重建。</div>
-  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+  <h2>7. 证据级别与官方代码核查</h2>
+  <div class="warn">L2：论文正文（§3.2）与公式；截至 2026-12-29 未检索到官方 RAMP 专用训练代码。页面代码为独立重建，不是官方源码。</div>
+  <ul>
+    <li><a href="https://gigabrain05m.github.io/">项目页</a> 的 Code / 代码按钮指向 <a href="https://github.com/open-gigaai/giga-brain-0">open-gigaai/giga-brain-0</a>；论文正文只给项目页，没有给出独立的 RAMP trainer 仓库链接。</li>
+    <li>2026-12-29 核查该仓库：<code>main</code> 与 <code>gigabrain01</code> 两个分支、全部 27 个提交及其历史文件树中均未发现 RAMP 专用训练入口；文本命中仅为 README 里「GigaBrain-0.5M* technical report」的新闻链接；仓库无 tags、无 releases，4 个 PR 里也没有 RAMP 实现。</li>
+    <li>仓库当前主树以 GigaBrain-0.7 与基准训练/评测代码为主，<code>tech_report/GigaBrain-0.5M*.pdf</code> 只是论文。论文脚注给出的 <a href="https://github.com/open-gigaai/giga-train">GigaTrain</a> 是预训练框架，不是 RAMP 专用实现；组织内的 GigaWorld 等仓库是独立的世界模型项目。</li>
+    <li>结论：「截至 2026-12-29 未检索到」是可核对事实，不等于断言未来或私有代码不存在。页面的 <code>W.flow</code>、<code>W.value</code>、<code>W.predict</code> 和 <code>main</code> 都是独立重建或概念接口，不应作为官方实现引用。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>8. 缩写表（查询）</h2>
+  <table>
+    <tr><th>缩写</th><th>英文全称</th><th>中文</th></tr>
+    <tr><td>RAMP</td><td>Reinforcement leArning via world Model-conditioned Policy</td><td>世界模型条件化策略的强化学习（论文自造名称）</td></tr>
+    <tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作</td></tr>
+    <tr><td>RL</td><td>Reinforcement Learning</td><td>强化学习</td></tr>
+    <tr><td>KL</td><td>Kullback–Leibler divergence</td><td>KL 散度 / 相对熵</td></tr>
+    <tr><td>NLL</td><td>Negative Log-Likelihood</td><td>负对数似然</td></tr>
+    <tr><td>TD</td><td>Temporal Difference</td><td>时序差分</td></tr>
+    <tr><td>HILR</td><td>Human-in-the-Loop Rollout</td><td>人在回路 rollout</td></tr>
+    <tr><td>DiT</td><td>Diffusion Transformer</td><td>扩散 Transformer</td></tr>
+    <tr><td>VAE</td><td>Variational Autoencoder</td><td>变分自编码器</td></tr>
+    <tr><td>MSE</td><td>Mean Squared Error</td><td>均方误差</td></tr>
+  </table>
+  <p class="foot">正文首次出现处已给全称；本表放文末，只作查询。</p>
+  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型的 RL 后训练实现版</a></p>
 </section>
 </div>
 </body>
