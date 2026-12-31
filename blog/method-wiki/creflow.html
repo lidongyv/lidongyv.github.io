@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CreFlow 精读：LTL 稀疏奖励 + CA-NFT + corrective reflow</title>
+<title>CreFlow 精读：LTLf 稀疏奖励 + CA-NFT + corrective reflow</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -36,9 +36,9 @@
 <div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
 <div class="wrap">
 <header class="hero">
-  <h1>CreFlow 精读：LTL 稀疏奖励 + CA-NFT + corrective reflow</h1>
-  <p class="sub">LTLf 监视器 (r, witness, mask) → 组共享掩码 → 带掩码 NFT → 失败样本向成功均值纠正</p>
-  <p class="meta">L2（论文正文，无官方代码） · arXiv:2605.14274 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <h1>CreFlow 精读：LTLf 稀疏奖励 + CA-NFT + corrective reflow</h1>
+  <p class="sub">LTLf 监视器 → 违例 witness + 实体 atlas → 组共享时空掩码 M → 信用感知 NFT + 失败样本向成功均值纠正</p>
+  <p class="meta">L2（论文正文；截至 2026-12-31 未检索到官方代码） · arXiv:2605.14274 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
@@ -54,86 +54,249 @@
   <a href="data-loops.html">闭环数据</a>
 
 </nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>视频生成要满足时序逻辑约束（先 A 后 B、不能碰某物）时奖励稀疏、不好训。</td></tr><tr><td class="q">② 问题的价值</td><td>若把 LTLf 监控器的证词变成局部奖励，就能只改违规帧/实体，且不需要逐样本人工标注。</td></tr><tr><td class="q">③ 为什么能解决</td><td>LTLf monitor 能给出「哪帧违反了哪条子句、涉及哪个实体」的 witness/mask；好/坏组样本可构造正负速度场与 corrective reflow 目标。</td></tr><tr><td class="q">④ 怎么解决</td><td><code>M=M_T⊗M_S</code>；<code>L_CA-NFT = E[r‖M⊙(v+−v̂)‖²+(1−r)‖M⊙(v−−v̂)‖²]</code>，v± 由 old/θ 组合；corrective reflow 把失败 x0 向同条件成功均值拉。</td></tr></table></div>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>视频世界模型要满足组合式时序任务规格（先抓、再放、不能碰）时，奖励只有 0/1；高维视频里大部分像素/帧与奖励无关，均匀做 RL 会把不相关区域也推到离数据流形很远。</td></tr><tr><td class="q">② 问题的价值</td><td>如果能把失败定位到「哪一帧、哪个实体」，并只在相关时空坐标更新，就能用稀疏奖励稳定改进视频生成器；成功率提升还会传递到下游视频-动作执行。</td></tr><tr><td class="q">③ 为什么能解决</td><td>LTLf（Linear Temporal Logic over finite traces，有限轨迹线性时序逻辑）监视器能给出每条款的 violation witness（失败帧）和 SAM3 实体 atlas；同一条件的一组 rollout 共享掩码和成功均值，因此局部正负对比与 corrective reflow 都有明确支持与方向。</td></tr><tr><td class="q">④ 怎么解决</td><td>对组内 N 条 rollout 检查规格 → 组共享掩码 <code>M=M_T⊗M_S</code> → CA-NFT（Credit-Aware Negative-aware Fine-Tuning，信用感知负样本微调）做正/负速度对比 → 负样本在 M 上向成功均值重流 <code>L_CR</code> → 加 KL（Kullback–Leibler divergence，KL 散度）；仅更新视频生成器 Gθ。</td></tr></table></div>
 
 
 <section>
   <h2>1. 定位</h2>
-  <p>CreFlow 用线性时序逻辑（LTLf）把长程任务写成规格，监视器给二值奖励与违例位置；训练用 credit-aware NFT（Eq.7）+ corrective reflow（Eq.9），只在违例区更新。</p>
+  <p>CreFlow（Corrective Reflow）是稀疏奖励下具身视频扩散模型的在线 RL 后训练框架。它把任务成功写成 LTLf 规格：监视器不仅给 0/1 奖励，还给出哪一帧、哪个实体违反了哪条子句。它用这些局部信息构造两个互补损失：只在失败相关区域做正负对比（CA-NFT），以及把失败 rollout 的 one-step x0 预测拉向同条件成功均值（corrective reflow）。</p>
   <table>
     <tr><th>项</th><th>值</th></tr>
-    <tr><td>规格</td><td>离线 coding agent 每任务合成 LTLf，RL 期间冻结</td></tr><tr><td>监视器</td><td>r∈{0,1} + witness（帧/子句）+ SAM3 实体 mask</td></tr><tr><td>损失</td><td>Eq.7 CA-NFT + Eq.9 corrective reflow + KL 到冻结 Vidar</td></tr><tr><td>结果</td><td>组合约束满足率提升（论文表格，L2）</td></tr>
+    <tr><td>视频生成器</td><td>预训练 Vidar text-image-to-video（TI2V）flow model；只更新 Gθ。论文成本测量提到 LoRA（Low-Rank Adaptation，低秩适配）-adapted backbone，rank/优化器未给。</td></tr>
+    <tr><td>动作解码器</td><td>Vidar 的预训练 IDM（Inverse Dynamics Model，逆动力学模型），RL 期间冻结；用于 monitor 的机器人/夹爪状态，以及执行评测。</td></tr>
+    <tr><td>奖励监视器</td><td>每任务由离线 coding agent 合成 LTLf 规格一次并冻结；在线逐 rollout 用 SAM3 实体 mask/trajectory、IDM 夹爪状态、VLM（Vision-Language Model，视觉-语言模型）属性检查做状态提升。</td></tr>
+    <tr><td>奖励</td><td>二值 r∈{0,1}；返回 (r, 违例 witness, SAM3 mask atlas)。</td></tr>
+    <tr><td>核心损失</td><td>信用感知 NFT（CA-NFT）+ corrective reflow（CR）+ 对冻结 Vidar 参考的 KL（Kullback–Leibler divergence，KL 散度）；只更新 Gθ。</td></tr>
+    <tr><td>结果</td><td>8 个 RoboTwin 双臂任务平均执行成功率 53.1%（Vidar base 30.4%）；消融显示掩码和成功均值都重要。</td></tr>
+    <tr><td>证据</td><td>L2：论文 §3–§5、Eq.(1)–(10)、Appendix；截至 2026-12-31 未检索到官方代码入口。</td></tr>
   </table>
 <h3>Marr 三层</h3>
   <table>
     <tr><th>层级</th><th>内容</th></tr>
-    <tr><td>L1 计算理论</td><td>在只有二值 LTL 成功率时改进视频生成器，并只在违例区域更新；约束：长程时序规格需离线合成、监视器冻结。</td></tr>
-    <tr><td>L2 表征与算法</td><td>表征：监视器输出 (r, witness, entity_mask)；算法：组共享掩码 + CA-NFT + corrective reflow。</td></tr>
-    <tr><td>L3 实现</td><td>Vidar 骨干、SAM3 实体 mask、KL 到冻结参考；β/λ 未给。</td></tr>
+    <tr><td>L1 计算理论</td><td>用稀疏二值任务奖励改进高维视频生成器，且尽量不扰动与任务无关的区域。天然约束：逐候选真机执行昂贵；奖励依赖多步时序/实体关系；视频奖励稀疏且维度高。</td></tr>
+    <tr><td>L2 表征与算法</td><td>表征：LTLf 规格、实体 mask atlas、spatio-temporal mask M、组内正样本均值 x̄₀⁺；算法：CA-NFT + corrective reflow + KL；每条 rollout 的 binary r 与轨迹 witness 提供信用。</td></tr>
+    <tr><td>L3 实现</td><td>Vidar 视频生成器；SAM3 做实体分割/轨迹，IDM 取夹爪状态，VLM 检查属性；LTL monitor 离线合成后冻结；论文未给生成器优化器、LoRA rank、N 等全部超参。</td></tr>
   </table>
-  </section>
+</section>
 
 <section>
   <h2>2. 流程图</h2>
   <div class="svgbox"><img src="creflow-flow.svg" alt="CreFlow 精读：LTL 稀疏奖励 + CA-NFT + corrective reflow 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：监视器指出「错在哪一帧、哪个物体」；掩码把梯度限制在违例区，其余保留预训练先验。</p>
+  <p class="foot">物理：监视器说出「错在哪帧、哪个物体」；组共享掩码把梯度锁进这些坐标。同一条件下的成功样本均值给失败样本一个具体的修正方向。</p>
 </section>
 
 <section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">Eq.(5)  (r,𝒱,𝒮) = ℳ_c(x0;y)</div><p class="foot">物理：哪一帧违反了哪条时序约束、涉及哪个物体。</p>
-<div class="eq">Eq.(6)  M = M_T ⊗ M_S</div><p class="foot">物理：只在「出错帧 × 相关实体」加梯度；整组成功则 M≡0（组优势为 0）。</p>
-<div class="eq">Eq.(7)  L_CA-NFT = E[r‖M⊙(v⁺−v̂)‖² + (1−r)‖M⊙(v⁻−v̂)‖²]</div><p class="foot">物理：好样本拉向数据速度；坏样本反射推开（v⁺=(1−β)v_old+βv_θ，v⁻=(1+β)v_old−βv_θ）。</p>
-<div class="eq">Eq.(8)  x̄₀⁺ = mean_{j∈P} x₀^(j)</div><p class="foot">物理：同条件下成功样本的「平均结局」，给失败样本具体靠拢点。</p>
-<div class="eq">Eq.(9)  L_CR = E_{i∈N}‖M⊙(x̂₀^(i)−x̄₀⁺)‖²</div><p class="foot">物理：失败样本单步反推 x0 → 拉向成功均值；只对失败集。</p>
+  <h2>3. 架构与角色：训练谁、冻结谁</h2>
+  <pre>N 条同条件 rollout
+  y=(c,I) → Gθ 视频生成器 → x0^(i) [T,3,H,W]
+              │
+              ├─→ 冻结 monitor：SAM3 + IDM + VLM + LTLf → r_i, V_i, S_i
+              │
+              ├─→ 组共享掩码 M [T,H,W]：失败帧 ∪ × 全组实体
+              │
+              ├─→ 冻结参考 G_ref、旧行为速度 v_old（stop-grad）
+              └─→ L_CA-NFT + λ_CR L_CR + λ_KL L_KL → 更新 Gθ</pre>
+  <table>
+    <tr><th>组件</th><th>输入</th><th>输出 / 是否训练</th><th>角色</th></tr>
+    <tr><td>Gθ 视频生成器</td><td>条件 y=(语言 c，首帧 I)；采样时的当前噪声/时间</td><td>视频 rollout x0；唯一更新的生成器参数</td><td>被 RL 后训练的视频策略</td></tr>
+    <tr><td>G_ref 参考生成器</td><td>同一条件与噪声状态</td><td>参考速度/视频；冻结</td><td>KL 正则锚点（Vidar 预训练策略）</td></tr>
+    <tr><td>G_old（旧行为速度）</td><td>同上</td><td>v_old；stop-gradient</td><td>CA-NFT 的正/负分支锚点</td></tr>
+    <tr><td>LTLf monitor</td><td>视频 x0、任务规格 Φ_c；SAM3 实体 mask、IDM 夹爪状态、VLM 属性</td><td>r∈{0,1}、违例集合 V、实体 mask atlas S</td><td>把任务成功转成可定位的奖励；离线合成一次，RL 中冻结</td></tr>
+    <tr><td>IDM 解码器</td><td>视频帧</td><td>动作/夹爪状态；冻结</td><td>在 monitor 中读夹爪状态；评测时解码动作执行</td></tr>
+    <tr><td>下游执行环境</td><td>IDM(x0)</td><td>任务 success；不属于训练 graph</td><td>最终评测和奖励设计的上层目标，但不可微</td></tr>
+  </table>
+  <p class="foot">CreFlow 没有独立的 critic/actor；这里的“策略”是视频生成器本身。monitor、IDM、SAM3、VLM 和经典逻辑验证器都不是 RL 参数更新的对象。</p>
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">按论文 §3–§4.3 重建；无官方代码。</p>
-  <pre><code>def ltl_monitor(video, spec):
-    # 物理：视频 → 实体状态轨迹 → 逐子句验证
-    return spec.check(frames(video))          # (r, witness, entity_masks)，Eq.5
+  <h2>4. 数据流、变量与形状</h2>
+  <p>论文未给所有张量的数值分辨率；以下按论文记号定义符号。公式写的是视频帧/掩码，具体 Vidar 在 latent 空间如何广播像素 mask 未公开。</p>
+  <pre>① y=(c,I) → Gθ 采样 N 条 x0^(i) [T,3,H,W]
+② 每条 x0^(i) → monitor → r_i 标量、V_i 违例集合、S_i 实体 mask
+③ 全组 → M_T [T]（所有失败子句帧）与 M_S [H,W]（所有实体 atlas）→ M [T,H,W]
+④ 随机 t∈[0,1]、ε [T,3,H,W]；x_t=(1−t)x0+tε；v=ε−x0
+⑤ 正/负分支 v_old ± β(vθ−v_old)；用 M 只在这些坐标算 NFT 损失
+⑥ 正样本均值 x̄₀⁺ [T,3,H,W]；负样本 one-step x̂₀=t 反推后在 M 上向 x̄₀⁺ 回归</pre>
+  <table>
+    <tr><th>符号</th><th>含义</th></tr>
+    <tr><td><code>T, H, W</code></td><td>视频帧数、帧高、宽；公式在 [T,3,H,W] 的视频上写，实际 latent 形状论文未公开。</td></tr>
+    <tr><td><code>N</code></td><td>同一任务条件 y 下的一组 rollout 数；论文未给主实验具体数值。</td></tr>
+    <tr><td><code>x0</code>、<code>x_t</code></td><td>干净 rollout 与 t 时刻加噪视频，各 <code>[T,3,H,W]</code>；单样本。</td></tr>
+    <tr><td><code>t</code>、<code>ε</code></td><td>flow 时间标量；高斯噪声 <code>[T,3,H,W]</code>。</td></tr>
+    <tr><td><code>v</code>、<code>vθ</code>、<code>v_old</code></td><td>目标速度 <code>ε−x0</code>、当前可学习速度、stop-grad 旧行为速度；各 <code>[T,3,H,W]</code>。</td></tr>
+    <tr><td><code>r_i</code></td><td>第 i 条 rollout 的 LTLf 二值成功；<code>{0,1}</code>。</td></tr>
+    <tr><td><code>M_T</code>、<code>M_S</code>、<code>M</code></td><td><code>M_T [T]</code> 是组内所有失败子句涉及的帧；<code>M_S [H,W]</code> 是全组实体 mask 的并集；<code>M=外积/T 广播</code> 后 <code>[T,H,W]</code>，沿通道广播。</td></tr>
+    <tr><td><code>K</code>、<code>E</code></td><td>LTLf 子句数与任务实体数。</td></tr>
+    <tr><td><code>N_pos</code>、<code>N_neg</code></td><td>组内成功与失败的 rollout 数；<code>x̄₀⁺</code> 只用成功组。</td></tr>
+  </table>
+</section>
 
-def group_mask(witnesses, entity_masks):
-    # 物理：只惩罚「错的那几帧、那几个物体」
-    M_T = union_frames(witnesses)             # [T]
-    M_S = union_entities(entity_masks)        # [T,H,W]
-    return M_T.view(-1,1,1) * M_S             # Eq.6
+<section>
+  <h2>5. 关键公式与物理意义</h2>
+  <div class="eq">Eq.(2)  x_t=(1−t)x0+tε，v=ε−x0</div><p class="foot">物理：在噪声→数据的直线路径上取一点；速度场指向干净数据。视频生成器的 RL 重写仍用 rectified-flow 的插值。</p>
+  <div class="eq">Eq.(3)  vθ+=(1−β)v_old+βvθ，vθ−=(1+β)v_old−βvθ</div><p class="foot">物理：正分支把可学习速度往老速度里插值；负分支反向推开。β 是强化强度，v_old stop-gradient。</p>
+  <div class="eq">Eq.(6)  M_T=⋃失败子句帧，M_S=⋃全组实体图，M=M_T⊗M_S</div><p class="foot">物理：失败决定“何时”、实体 mask 决定“何地”；空间部分取全组并集，让正负分支在同一条坐标支持上竞争。若整组成功，M_T 为空，M 的更新也为空。</p>
+  <div class="eq">Eq.(7)  L_CA-NFT=E[ r_i‖M⊙(vθ+−v)‖² + (1−r_i)‖M⊙(vθ−−v)‖² ]</div><p class="foot">物理：成功样本在 M 上向数据速度靠拢，失败样本被反射推离；M 外的坐标不动，保留预训练视频先验。</p>
+  <div class="eq">Eq.(8)  x̄₀⁺=1/|P| Σ_{j∈P} x0^(j)</div><p class="foot">物理：同一条件、同一初始帧下的成功 rollout 的经验均值，是失败样本的目标修正方向。</p>
+  <div class="eq">Eq.(9)  L_CR=E_{i∈N}[ ‖M⊙(x̂₀^(i)−x̄₀⁺)‖² ]，x̂₀=x_t−t vθ(x_t,t,y)</div><p class="foot">物理：从负样本的加噪点反推 one-step 数据预测，再只在其失败区域向成功均值回归；比仅靠反射的正负对比有更明确的监督方向。</p>
+  <div class="eq">Eq.(10) L_CreFlow=L_CA-NFT+λ_CR L_CR+λ_KL L_KL(θ;θ_ref)</div><p class="foot">物理：局部强化 + 成功均值纠正 + 参考 KL；论文未给一个通用数值配方，λ 和 β 需按任务/实现调。参考是预训练 Vidar 策略。</p>
+</section>
 
-def ca_nft_loss(vpm, x_t, v_hat, r, M, beta):
-    # 物理：正分支强化好样本，负分支反射坏样本
-    v_plus  = (1-beta)*v_old + beta*v_theta
+<section>
+  <h2>6. 核心代码（重建，不是官方源码）</h2>
+  <p class="foot">以下按论文 §4.1–4.3 与 Eq.(2)–(10) 重写；变量名与函数接口为教学用。没有官方代码可以逐行核对。</p>
+  <pre><code># 单样本形状；T 帧、H/W、3 通道；N 为组内 rollout 数。
+# mse(x) = mean(x**2)；所有 mask/坐标约定见 §4。
+def monitor_rollout(monitor, video):
+    # 输入：video [T,3,H,W]、冻结 monitor（含 SAM3/IDM/VLM/LTLf）
+    # 输出：r 标量 0/1；violations 列表；entities 字典
+    # 为什么：把成功/失败定位到具体子句、帧和实体
+    # 用途：生成 reward 和 spatial-temporal mask，不参与反向传播
+    return monitor.check(video)
+
+def credit_mask(violations_group, atlases_group, T, H, W):
+    # 输入：N 条 violations 的列表、N 个实体 atlas；T/H/W 为整数
+    # 输出：M [T,H,W]；全组共享
+    # 为什么：正负分支必须在同一坐标支持上竞争；M_S 取全组，避免只在单条失败里看
+    # 用途：广播到 [T,1,H,W]，给 CA-NFT 和 CR 同时乘 mask
+    M_T = union_violation_frames(violations_group)     # [T]
+    M_S = union_entity_masks(atlases_group)            # [H,W]
+    return M_T.view(-1, 1, 1) * M_S.unsqueeze(0)        # [T,H,W]
+
+def ca_nft_loss(gen, old_gen, x0, t, eps, y, r, M, beta):
+    # 输入：x0、eps [T,3,H,W]；t、r、beta 标量；y=(c,I)；M [T,H,W]
+    # 输出：标量 CA-NFT loss
+    # 为什么：好 rollout 在 M 上增强数据速度，坏 rollout 在 M 上反射推开
+    # 用途：更新 Gθ；v_old 为 stop-grad 行为速度
+    v_theta = gen((1-t)*x0 + t*eps, t, y)              # [T,3,H,W]
+    v_old = old_gen((1-t)*x0 + t*eps, t, y).detach()   # [T,3,H,W]
+    v_plus = (1-beta)*v_old + beta*v_theta
     v_minus = (1+beta)*v_old - beta*v_theta
-    loss_pos = r       * (M.unsqueeze(0)*(v_plus -v_hat)).pow(2)
-    loss_neg = (1-r)   * (M.unsqueeze(0)*(v_minus-v_hat)).pow(2)
-    return (loss_pos + loss_neg).mean()       # Eq.7
+    target = eps - x0                                  # [T,3,H,W]
+    mask = M.unsqueeze(1)                              # [T,1,H,W]
+    loss_pos = r * mse(mask * (v_plus - target))
+    loss_neg = (1-r) * mse(mask * (v_minus - target))
+    return loss_pos + loss_neg
 
-def corrective_reflow(vpm, rollouts, M, t):
-    # 物理：成功均值 + 失败样本单步 x0 靠拢
-    x_bar = mean([r.x0 for r in rollouts if r.reward == 1])     # Eq.8
-    loss = 0.0
-    for r in rollouts:
-        if r.reward != 0: continue
-        x0_hat = r.x_t - t*vpm(r.x_t, t, r.cond)
-        loss += (M.unsqueeze(0)*(x0_hat - x_bar)).pow(2).mean()  # Eq.9
-    return loss</code></pre>
+def corrective_reflow_loss(gen, x0_neg, xbar_pos, t, eps, y, M):
+    # 输入：x0_neg、eps、xbar_pos [T,3,H,W]；t 标量；y；M [T,H,W]
+    # 输出：标量 CR loss
+    # 为什么：负样本反推的 x0 预测应在失败区域向同条件成功均值靠拢
+    # 用途：只在 M 上、只对失败样本回归；xbar_pos stop-grad
+    x_t = (1-t)*x0_neg + t*eps                       # [T,3,H,W]
+    xhat_0 = x_t - t*gen(x_t, t, y)                  # [T,3,H,W]
+    return mse(M.unsqueeze(1) * (xhat_0 - xbar_pos.detach()))
+
+def creflow_loss(gen, ref, old_gen, rollouts, rewards, M, y, cfg):
+    # 输入：rollouts [N,T,3,H,W]、rewards [N]、y、M [T,H,W]；cfg 含 lambda_CR/lambda_KL/beta
+    # 输出：标量总 loss
+    # 为什么：把 CA-NFT、corrective reflow、参考 KL 组合成生成器的一次 RL 更新
+    # 用途：只更新 Gθ；ref、old_gen、monitor、IDM 都不更新
+    nft, cr, kl = 0.0, 0.0, 0.0
+    for i in range(cfg['N']):
+        t = rand(); eps = randn_like(rollouts[i])     # 标量 / [T,3,H,W]
+        nft += ca_nft_loss(gen, old_gen, rollouts[i], t, eps, y,
+                           rewards[i], M, cfg['beta'])
+    positives = rollouts[rewards == 1]                # [N_pos,T,3,H,W]
+    negatives = rollouts[rewards == 0]                # [N_neg,T,3,H,W]
+    # 论文没有说明全负组（N_pos=0）怎么 fallback；这里假设 N_pos>0
+    xbar = positives.mean(dim=0)                      # [T,3,H,W]
+    for x0_neg in negatives:
+        t = rand(); eps = randn_like(x0_neg)
+        cr += corrective_reflow_loss(gen, x0_neg, xbar, t, eps, y, M)
+    for i in range(cfg['N']):
+        t = rand(); eps = randn_like(rollouts[i])
+        x_t = (1-t)*rollouts[i] + t*eps
+        v_theta = gen(x_t, t, y)                      # [T,3,H,W]
+        v_ref = ref(x_t, t, y).detach()               # [T,3,H,W]
+        kl += mse(v_theta - v_ref)
+    return nft/cfg['N'] + cfg['lambda_CR']*cr/max(1,len(negatives)) \
+           + cfg['lambda_KL']*kl/cfg['N']
+
+def main(gen, ref, old_gen, monitor, tasks, cfg):
+    # 输入：Gθ、冻结参考、旧行为速度模型、冻结 monitor、任务条件集合
+    # 输出：更新 Gθ 的参数；其他模型保持冻结
+    # 为什么：组内 rollout 只在 Gθ 下生成，奖励来自冻结 LTLf/SAM3/IDM/VLM 流水线
+    # 用途：论文 §4 的在线 RL 后训练循环；不更新 monitor 或 IDM
+    opt = AdamW(gen.parameters(), lr=cfg['lr'])       # 论文未给完整优化器/超参
+    for task in tasks:
+        y = task['condition']                          # (c,I)
+        rollouts = gen.sample(y, group=cfg['N'])       # [N,T,3,H,W]
+        r, V, S = [], [], []
+        for x0 in rollouts:
+            ri, vi, si = monitor_rollout(monitor, x0)
+            r.append(ri); V.append(vi); S.append(si)
+        M = credit_mask(V, S, cfg['T'], cfg['H'], cfg['W'])  # [T,H,W]
+        loss = creflow_loss(gen, ref, old_gen, rollouts,
+                            stack(r), M, y, cfg)
+        opt.zero_grad(); loss.backward(); opt.step()</code></pre>
 </section>
 
 <section>
-  <h2>5. 结果数字</h2>
-  <ul><li>组合约束满足率提升（论文表格）</li><li>需要离线 LTLf 规格；监视器与 IDM 冻结</li></ul>
+  <h2>7. 训练与更新边界</h2>
+  <table>
+    <tr><th>对象</th><th>是否更新</th><th>原因 / 边界</th></tr>
+    <tr><td>视频生成器 Gθ</td><td>更新</td><td>RL 后训练对象；目标是 Eq.(10) 的三项损失。论文成本段提到 LoRA-adapted backbone，但未给 LoRA rank/完整优化器。</td></tr>
+    <tr><td>冻结参考 G_ref</td><td>不更新</td><td>KL 用；初始化自预训练 Vidar 策略。</td></tr>
+    <tr><td>旧行为速度 v_old</td><td>stop-gradient</td><td>CA-NFT 的正负分支锚点；不接收梯度。旧模型的更新周期/EMA 论文未详述。</td></tr>
+    <tr><td>IDM 解码器</td><td>不更新</td><td>Vidar 的预训练 IDM；只用于夹爪状态和评测解码。</td></tr>
+    <tr><td>LTLf monitor / SAM3 / VLM</td><td>不更新</td><td>规格由离线 coding agent 每任务合成一次；per-rollout 状态提升由冻结工具完成。</td></tr>
+    <tr><td>下游执行环境</td><td>不参与训练 graph</td><td>真实成功率不可微且昂贵；只作为最终评测的上层目标。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>6. 坑与边界</h2>
-  <ul><li>规格写错，奖励就错</li><li>M 必须组共享，否则正负分支不在同一坐标竞争</li><li>全成功组 M=0，训练自动跳过</li></ul>
+  <h2>8. 结果数字</h2>
+  <table>
+    <tr><th>方法 / 评测</th><th>结果</th></tr>
+    <tr><td>8 个 RoboTwin 任务平均执行成功率（Table 1）</td><td><b>CreFlow 53.1%</b>；Vidar base 30.4%；DiffusionNFT 42.4%；EVA（Executable Video Alignment，可执行视频对齐）34.3%；π0.5 30.1%</td></tr>
+    <tr><td>论文摘要的增益说法</td><td>+23.8 个百分点（摘要）；Table 1 的均值差为 53.1−30.4=22.7 pp，二者口径/版本不一致，页面保留原文数字。</td></tr>
+    <tr><td>奖励与成功标签的一致性</td><td>对人工标签 88.0%；对模拟器标签 91.0%；pairwise rank 0.893（Table 2）</td></tr>
+    <tr><td>组件消融（3 个任务平均）</td><td>vanilla NFT 36.0%；仅 CA-NFT 43.0%；仅 CR 39.0%；两者都有 49.3%</td></tr>
+    <tr><td>奖励流水线开销（单 H100）</td><td>每条 rollout 采样约 60 s；一次 LoRA 更新约 70 s；LTLf+SAM3+IDM/VLM 奖励评估约 15 s，其中 SAM3 约 8 s。</td></tr>
+  </table>
+  <p class="foot">结果来自论文 Table 1–3、§5.2–5.3。论文的 8 个任务最优都来自 CreFlow；摘要的“+23.8pp”与 Table 1 平均值的直接差有差异，复现实验时以表格与自己的数据口径为准。</p>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="warn">L2：论文 §3–§4.3 公式；代码为依论文重建。</div>
+  <h2>9. 坑与边界</h2>
+  <ul>
+    <li><b>LTLf 规格写错，奖励就错</b>：规格由离线 coding agent 每任务合成一次后冻结。错误规格会把所有后续 RL 推向错误目标。</li>
+    <li><b>M 必须组共享</b>：如果每条 rollout 用自己的 mask，正负分支不在同一坐标支持上竞争，CA-NFT 的“局部对比”就变了。</li>
+    <li><b>全组成功时 M=0，梯度自动为 0</b>；全组失败时论文没有说明 N_pos=0 时 x̄₀⁺ 的 fallback，代码不能直接对 positives 求均值，需工程实现处理。</li>
+    <li><b>奖励是 2D 图像平面</b>：论文自陈当前 monitor 无法完全处理细粒度 3D 空间关系；深度/3D 状态估计是明确的未来方向。</li>
+    <li><b>mask 的 latent 对齐未公开</b>：论文写 M [T,H,W]，但 Vidar 生成器可能在 latent 空间；具体 mask 广播方式未说明。</li>
+    <li><b>监控成本</b>：SAM3 实体 mask 是奖励流水线的主要开销；相比视频采样/更新不是最大项，但不可忽略。</li>
+    <li><b>官方代码未检索到</b>：截至 2026-12-31 未发现官方仓库；页面代码是论文重建，非官方实现。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>10. 证据级别</h2>
+  <div class="warn">L2：论文 §3–§5、Eq.(1)–(10)、Appendix A；截至 2026-12-31 未检索到官方代码入口。页面伪代码与公式映射为重建。</div>
+  <ul>
+    <li><a href="https://arxiv.org/abs/2605.14274">论文 arXiv:2605.14274</a></li>
+    <li>实验：8 个 RoboTwin 双臂任务；Vidar 视频生成器 + 冻结 IDM；LTLf monitor 由离线 coding agent 合成；SAM3 实体 mask、VLM 属性、IDM 夹爪状态共同做状态提升。</li>
+    <li>损失：Eq.(7) 信用感知 NFT、Eq.(9) corrective reflow、Eq.(10) 总损失；参考 KL 系数、λ、β 等未给出统一数值配方。</li>
+  </ul>
   <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+</section>
+
+<section>
+  <h2>11. 缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文全称</th><th>中文</th></tr>
+    <tr><td>LTLf</td><td>Linear Temporal Logic over finite traces</td><td>有限轨迹线性时序逻辑</td></tr>
+    <tr><td>NFT</td><td>Negative-aware Fine-Tuning</td><td>负样本感知微调</td></tr>
+    <tr><td>CA-NFT</td><td>Credit-Aware Negative-aware Fine-Tuning</td><td>信用感知负样本微调</td></tr>
+    <tr><td>CR</td><td>Corrective Reflow</td><td>纠正重流</td></tr>
+    <tr><td>IDM</td><td>Inverse Dynamics Model</td><td>逆动力学模型</td></tr>
+    <tr><td>VLM</td><td>Vision-Language Model</td><td>视觉-语言模型</td></tr>
+    <tr><td>TI2V</td><td>Text-Image-to-Video</td><td>文本-图像到视频</td></tr>
+    <tr><td>KL</td><td>Kullback–Leibler divergence</td><td>KL 散度</td></tr>
+    <tr><td>EVA</td><td>Executable Video Alignment</td><td>可执行视频对齐</td></tr>
+    <tr><td>LoRA</td><td>Low-Rank Adaptation</td><td>低秩适配</td></tr>
+  </table>
 </section>
 </div>
 </body>

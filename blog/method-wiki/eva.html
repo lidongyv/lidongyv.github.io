@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>EVA 精读：IDM 动作平滑奖励 + Flow-GRPO</title>
+<title>EVA 精读：IDM 可执行性奖励 + Flow-GRPO</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -36,9 +36,9 @@
 <div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
 <div class="wrap">
 <header class="hero">
-  <h1>EVA 精读：IDM 动作平滑奖励 + Flow-GRPO</h1>
-  <p class="sub">生成视频 → 冻结 IDM 解出关节序列 q[T,D] → 平滑/限幅奖励 → 只更新生成器 LoRA</p>
-  <p class="meta">L2（论文正文，无官方代码） · arXiv:2603.17808 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <h1>EVA 精读：IDM 可执行性奖励 + Flow-GRPO</h1>
+  <p class="sub">冻结 IDM 把生成视频解码为关节命令 q[T,14] · 用 v/α/j 平滑与限幅惩罚当奖励 · Flow-GRPO 只更新视频生成器的低秩适配（LoRA）</p>
+  <p class="meta">L3（论文 + 官方仓库核查；页面代码为重建） · arXiv:2603.17808 · <a href="https://github.com/RobbinW/EVA" style="color:#bcd6ef">官方代码：RobbinW/EVA</a> · 核查日期 2026-12-31</p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
@@ -54,70 +54,251 @@
   <a href="data-loops.html">闭环数据</a>
 
 </nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>生成的动作条件视频「看着对」，但解码出的动作会抖/越限（执行性 gap）；真机信号又贵。</td></tr><tr><td class="q">② 问题的价值</td><td>若能从视频自动评动作质量，就可在没有真机 rollout 的情况下用 RL 改生成器。</td></tr><tr><td class="q">③ 为什么能解决</td><td>冻结 IDM 能把视频解码成关节轨迹；由轨迹差分出的 v/a/j 恰好对应平滑/限幅约束 → 可直接当奖励；Flow-GRPO 能优化生成器。</td></tr><tr><td class="q">④ 怎么解决</td><td><code>q=IDM(video)</code> → v/a/j → <code>R=−(λ_j Huber(j)+λ_a Huber(a)+λ_v max(|v|−v_max,0)^2+λ_a2 max(|a|−a_max,0)^2)</code>；Flow-GRPO 只训 LoRA、KL 锚生成器先验。</td></tr></table></div>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>视频世界模型生成的画面可能看起来合理，但由冻结 IDM（Inverse Dynamics Model，逆动力学模型）解出的关节命令会抖动或越过速度/加速度上限；这个「看得对、执行不了」的差异叫执行性 gap（executability gap）。</td></tr><tr><td class="q">② 问题的价值</td><td>如果只看生成视频、不把每个候选真的放到机器人上执行，就能用动作空间约束筛选并改进世界模型；这比逐候选真机试错便宜，也保住视频先验。</td></tr><tr><td class="q">③ 为什么能解决</td><td>在真机轨迹上训练一个 IDM 后冻结它，视频→q 的映射就能把视觉伪影转换成可量化的运动学问题：一阶差分得速度、二阶得加速度、三阶得 jerk，再与运动限幅比较即可形成奖励；Flow-GRPO 能把这个标量奖励变成生成器 LoRA 的更新信号。</td></tr><tr><td class="q">④ 怎么解决</td><td><code>q=IDM(V)</code> → v/α/j → 平滑与限幅惩罚 → 组内归一化优势 → Flow-GRPO（把 GRPO，即 Group Relative Policy Optimization，组相对策略优化，用于 flow 生成器）的 clipped objective 与 KL（Kullback–Leibler divergence，KL 散度）；IDM 冻结、视频骨干冻结，只有生成器 LoRA（Low-Rank Adaptation，低秩适配）更新。</td></tr></table></div>
 
 
 <section>
   <h2>1. 定位</h2>
-  <p>EVA 解决「视频看着合理但机械臂执行不了」：用逆动力学模型把生成视频解成关节序列，按运动学（jerk/加速度/限幅）给奖励，再用 Flow-GRPO 更新生成器。</p>
+  <p>EVA（Executable Video Alignment，可执行视频对齐）是视频世界模型的强化学习后训练框架。它不直接执行生成的视频，而是用一个在真机数据上训练的逆动力学模型，把视频解码为动作序列，再用动作的速度、加速度、jerk 与机器人限幅来打分。奖励只依赖离线视频和冻结 IDM，RL 只训练视频生成器的一小部分参数。</p>
   <table>
     <tr><th>项</th><th>值</th></tr>
-    <tr><td>动作表示</td><td>ONNX 版 ONNX CVAE UNet；动作空间由真实机器人 ONNX 表示定义</td></tr><tr><td>奖励</td><td>−[λj·Huber(j)+λα·Huber(a)+λv·max(|v|−vmax,0)²+λa·max(|a|−amax,0)²]</td></tr><tr><td>更新</td><td>Flow-GRPO；只训生成器 LoRA</td></tr><tr><td>结果</td><td>Kinematic 70.5→91.4（论文自评，L2）</td></tr>
+    <tr><td>视频生成器</td><td>Wan2.1-Image-to-Video-14B，起点是 Large Video Planner 检查点；SFT（Supervised Fine-Tuning，监督微调）后用 Flow-GRPO 对齐</td></tr>
+    <tr><td>IDM</td><td>ResNet-50 卷积骨干 + spatial softmax + 两层 MLP（Multi-Layer Perceptron，多层感知机，1,024→512）；输入 3 帧堆叠，输出 14 维动作</td></tr>
+    <tr><td>奖励</td><td>速度/加速度/jerk 的 Huber 平滑项 + 速度/加速度越限平方惩罚；论文 Eq.6 写成负总惩罚</td></tr>
+    <tr><td>优化</td><td>Flow-GRPO：每组 G=8 个视频；只更新生成器 LoRA（rank 32），冻结视频骨干和参考模型</td></tr>
+    <tr><td>官方实现</td><td>RobbinW/EVA：推理、视频 checkpoint、SFT、IDM 训练与 RL 后训练代码均已发布（2026-12-31 核查）</td></tr>
+    <tr><td>主要效果</td><td>210 个 RoboTwin prompt 的人工视觉评分、21 任务执行成功率、LIBERO 三套件、真机与下游 π0.5 数据实验</td></tr>
+    <tr><td>证据级别</td><td>L3：论文正文方法/公式 + 官方仓库 README、配置和奖励/IDM 代码核查；本页伪代码仍是重写，不是官方文件逐行复制</td></tr>
   </table>
 <h3>Marr 三层</h3>
   <table>
     <tr><th>层级</th><th>内容</th></tr>
-    <tr><td>L1 计算理论</td><td>让生成视频里的动作真正可执行（平滑、不越限）；约束：真机执行代价高，奖励只能从视频/IDM 离线算。</td></tr>
-    <tr><td>L2 表征与算法</td><td>表征：关节序列 q[T,D] 及其速度/加速度/jerk；算法：IDM 解码 + 运动学奖励 + Flow-GRPO。</td></tr>
-    <tr><td>L3 实现</td><td>冻结 IDM；只训生成器 LoRA；λ/vmax/amax 超参（论文未给数值）。</td></tr>
+    <tr><td>L1 计算理论</td><td>让生成视频里的动作真正可执行（平滑、不越限）；约束：真机执行代价高、每个训练候选不能都上机，奖励只能从视频和冻结 IDM 离线算。成功判据是生成视频被解码后能平稳执行，而不仅是画面好看。</td></tr>
+    <tr><td>L2 表征与算法</td><td>表征：关节命令序列 q[T,14] 及其速度/加速度/jerk；算法：冻结 IDM 解码 + 运动学惩罚 + Flow-GRPO；IDM 本身用真机轨迹做监督回归。</td></tr>
+    <tr><td>L3 实现</td><td>Wan2.1-14B 图生视频生成器，LoRA rank 32；ResNet-50 IDM 的 3 帧窗口、spatial softmax、MLP 1,024→512→14；官方奖励实现把惩罚映射为有界正分数。</td></tr>
   </table>
-  </section>
+</section>
 
 <section>
   <h2>2. 流程图</h2>
   <div class="svgbox"><img src="eva-flow.svg" alt="EVA 精读：IDM 动作平滑奖励 + Flow-GRPO 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：把「画面质量」翻译成「动作可执行性」，惩罚抖动/急加速/越限。</p>
+  <p class="foot">物理：生成器先给候选视频，IDM 把画面翻译成动作，动力学差分把画面伪影变成运动学惩罚，奖励再反过来只更新生成器的 LoRA。IDM 始终冻结。</p>
 </section>
 
 <section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">R = −(λj·Huber(j) + λα·Huber(a) + λv·max(|v|−vmax,0)² + λa·max(|a|−amax,0)²)</div><p class="foot">物理：jerk/加速度抑制抖动，限幅防止超速——机械臂真实执行的三类风险。</p>
-<div class="eq">A = (r − mean_G(r)) / std_G(r)</div><p class="foot">物理：组内比较，无 critic。</p>
-<div class="eq">L = clipped_surrogate(A, ρ) − β·KL(gen, gen_ref)</div><p class="foot">物理：KL 防止只讨好奖励、丢掉预训练画面先验。</p>
+  <h2>3. 架构与角色：谁是网络，谁只负责评分</h2>
+  <pre>采样链
+  (初始观测, 语言提示) ──▶ πθ 视频生成器（Wan2.1-14B I2V，LoRA rank 32）
+                              │
+                              ├──▶ 视频 rollout V [T_v,3,H,W]
+                              │          └──▶ 冻结 IDM f_phi（3 帧窗口、ResNet-50）
+                              │                    └──▶ q [T_v,14]
+                              │                            └──▶ v/α/j → 奖励
+                              └──▶ Flow-GRPO：组内优势 → 只更新 LoRA
+参考链
+  同一观测/提示 ──▶ π_ref（冻结副本）──▶ KL 锚定</pre>
+  <table>
+    <tr><th>组件</th><th>结构与输入</th><th>输出 / 是否训练</th><th>角色</th></tr>
+    <tr><td>生成器 πθ</td><td>Wan2.1-I2V-14B；初始帧和文本提示作为条件；backbone 冻结，LoRA 可训练</td><td>视频 <code>[T_v,3,H,W]</code>；只更新 LoRA rank 32</td><td>被 RL 更新的策略；负责生成机器人未来画面</td></tr>
+    <tr><td>参考生成器 π_ref</td><td>与 πθ 同结构，冻结副本</td><td>视频；不更新</td><td>提供 KL 正则，限制 LoRA 偏离先验</td></tr>
+    <tr><td>IDM f_phi</td><td>ImageNet ResNet-50 + spatial softmax + MLP 1,024→512；输入 3 帧堆叠的 RGB；输出 14 维命令</td><td>每帧 <code>q_t [14]</code>；先在真机轨迹上监督训练，后冻结</td><td>把视觉 rollout 翻成动作；既当奖励模型，也当部署解码器</td></tr>
+    <tr><td>奖励函数</td><td>无参数；IDM 队列、动作、阈值和限幅</td><td>标量奖励；不回传梯度</td><td>把平滑/限幅转成 RL 信号</td></tr>
+    <tr><td>下游 π0.5 VLA</td><td>Vision-Language-Action（视觉-语言-动作）策略；单独初始化</td><td>用 EVA 生成视频 + IDM 动作微调；不参与 EVA 的 RL 参数更新</td><td>验证生成数据对 VLA 训练的价值</td></tr>
+  </table>
+  <p class="foot">官方代码核查：<code>flow_grpo/idm_reward.py</code> 用 <code>IDMSmoothnessReward</code> 加载 3 帧 IDM；<code>idm/idm.py</code> 和 <code>idm/resnet.py</code> 定义 14 维输出与 ResNet/MLP 结构；<code>configurations/experiment/exp_flow_grpo.yaml</code> 与 README 给出 RL/SFT 入口。</p>
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">按论文 §4.2–4.3 重建；无官方代码。</p>
-  <pre><code># 输入：video [T_v,3,H,W]；输出：标量奖励
-def eva_reward(video, idm, vmax, amax, lam):
-    q = idm.decode(video)                 # 物理：视频→关节序列 q[T,D]
-    v = diff(q); a = diff(v); j = diff(a) # 物理：速度/加速度/jerk
-    return -(lam.j*huber(j) + lam.a*huber(a)
-             + lam.v*relu(abs(v)-vmax).pow(2)
-             + lam.a2*relu(abs(a)-amax).pow(2))
-
-def flow_grpo_step(gen, videos, prompts):
-    # 物理：同提示词多生成，谁动作更平滑就强化谁
-    rs  = [eva_reward(v, idm) for v in videos]
-    adv = (rs - mean(rs)) / (std(rs) + 1e-8)
-    gen.update(clipped_surrogate(adv, ratio) - beta*KL(gen, gen_ref))  # 仅 LoRA</code></pre>
+  <h2>4. 数据流与张量形状</h2>
+  <p>以下以单条 prompt、单个 episode 为单位；批量时张量前加 B。视频帧数、分辨率按官方默认实验符号化；论文生成视频用 49 帧，奖励中的 IDM 输入是 3 帧。</p>
+  <pre>① (obs, prompt) → πθ → V_i [T_v,3,H,W]，i=1..G
+② V_i → 冻结 IDM（逐 t 的 3 帧窗口）→ q_i [T_v,14]
+③ q_i → v [T_v-1,14] → α [T_v-2,14] → j [T_v-3,14]
+④ v,α,j → 平滑/限幅惩罚 → R_i（标量）
+⑤ R[1..G] → 组内标准化 → Â_i
+⑥ V_i, Â_i, 旧 log-prob ← Flow-GRPO → ∇ 只落到 πθ 的 LoRA</pre>
+  <table>
+    <tr><th>符号</th><th>含义</th></tr>
+    <tr><td><code>T_v</code></td><td>视频 rollout 的帧数；论文训练 clip 为 49 帧。</td></tr>
+    <tr><td><code>H, W</code></td><td>视频空间分辨率；论文 RoboTwin 用 640×480、真机用 832×480；官方奖励模块把视频 resize 到 512×512 再喂 IDM。</td></tr>
+    <tr><td><code>D=14</code></td><td>IDM 输出动作维度；双臂指令，末端两个夹爪维在代码里单独加权 0.2。</td></tr>
+    <tr><td><code>T_i=3</code></td><td>IDM 每次看的时间窗口帧数；中心对齐，边界夹紧。</td></tr>
+    <tr><td><code>Δt</code></td><td>差分时间步；RoboTwin/真机用 1/16 s，LIBERO 用 1/20 s。</td></tr>
+    <tr><td><code>G</code>、<code>K</code></td><td><code>G</code> 是每个提示的候选视频数（主实验 8）；<code>K</code> 是 Flow-GRPO 中参与似然比的去噪转移数。</td></tr>
+    <tr><td><code>B</code></td><td>训练批大小；官方数据并行总 batch 为 32。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>5. 结果数字</h2>
-  <ul><li>Kinematic 70.5→91.4（L2，论文自评）</li><li>动作空间：双臂 14 维 / 单臂 7 维（IDM 输出）</li></ul>
+  <h2>5. 关键公式与物理意义</h2>
+  <div class="eq">Eq.(2)  L_IDM = E[Σ_t ‖ f_φ(I_{t-k:t+k}) − q_t_gt ‖₂² ]</div><p class="foot">物理：用真实的图像窗口监督回归关节命令；这是行为克隆式的监督学习，不是把视频生成的奖励直接反传给 IDM。</p>
+  <div class="eq">q_t → v_t=(q_{t+1}−q_t)/Δt → α_t=(v_{t+1}−v_t)/Δt → j_t=(α_{t+1}−α_t)/Δt</div><p class="foot">物理：速度是一阶运动，加速度是接触/发力变化，jerk 反映抖动和突变；IDM 的动作序列是否机械可执行，先由这三层暴露。</p>
+  <div class="eq">P_j = E_t[Huber(j_t; δ_j)]，P_α = E_t[Huber(α_t; δ_α)]</div><p class="foot">物理：对 jerk 和加速度用 Huber，避免大离群值主导；该惩罚的是动作曲线的粗糙度。</p>
+  <div class="eq">P_vel = E_t‖max(|v_t|−v_max,0)‖²，P_acc = E_t‖max(|α_t|−a_max,0)‖²</div><p class="foot">物理：超出关节/夹爪速度、加速度上限就只罚超出的部分，不惩罚正常范围内的运动。</p>
+  <div class="eq">Eq.(6)  R = −(λ_j P_j + λ_α P_α + λ_v−lim P_vel + λ_a−lim P_acc)</div><p class="foot">物理：论文正文把奖励定义成负的总不可执行性代价；越平滑、越不越限，R 越高。官方配置的权重为 λ_j=0.5、λ_α=0.25、λ_v−lim=2.0、λ_a−lim=1.0。</p>
+  <div class="eq">Â_i = (R_i − mean_G(R)) / (std_G(R) + ε)</div><p class="foot">物理：同一提示下比同组其他候选更可执行就得到正优势；跨提示的分数尺度被去掉。</p>
+  <div class="eq">L = E[(1/G)Σ_i min(r_i Â_i, clip(r_i,1−ε,1+ε)Â_i) − β D_KL(πθ ‖ π_ref)]</div><p class="foot">物理：Flow-GRPO 的裁剪目标防止一步更新走太远；KL 把生成器拉在前文先验附近，只让 LoRA 修正动作可执行性。</p>
+  <p class="warn"><strong>论文与官方实现的奖励差异：</strong>论文 Eq.6 用负惩罚 R；官方 <code>flow_grpo/idm_reward.py</code> 把同一个无符号惩罚变成有界正分数：<code>score = MaxReward · (1 + penalty_raw/P0)^(−γ)</code>，默认 <code>P0=2000, γ=0.5, MaxReward=10</code>，再交给训练器。两者不是简单的线性平移（是非线性单调变换），不能直接说“组归一化后完全等价”；本页代码返回官方 score，并保留 penalty_raw 供核对。</p>
 </section>
 
 <section>
-  <h2>6. 坑与边界</h2>
-  <ul><li>依赖 IDM 精度</li><li>平滑奖励可被「不动」骗过——必须保留限幅惩罚</li><li>q 的 T/D 论文未给，按任务定</li></ul>
+  <h2>6. 核心代码（重建，不是官方源码）</h2>
+  <p class="foot">下列代码按论文 §4.1–4.3 与官方仓库的公开接口重写；变量名和函数边界是教学用，不是官方文件。官方源码路径见 §10。</p>
+  <pre><code># 单样本约定；B 省略。T_v=视频帧数，D=14 维动作。
+def idm_decode(idm, video):
+    # 输入：video [T_v,3,H,W]
+    # 输出：q [T_v,14]
+    # 为什么：冻结 IDM 把视觉 rollout 变成可执行的关节/夹爪命令
+    # 用途：给奖励函数打分；部署时也用同一个解码器
+    frames = resize_hw(video, 512, 512)              # [T_v,3,512,512]
+    qs = []
+    for t in range(len(frames)):
+        win = stack_window3(frames, t)                # [3,3,512,512]，边界夹紧
+        q_t = idm(win.unsqueeze(0)).squeeze(0)        # [14]
+        qs.append(q_t)
+    return stack(qs)                                  # [T_v,14]
+
+def eva_reward(q, cfg):
+    # 输入：q [T_v,14]；cfg 含 Δt、v_max、a_max、权重
+    # 输出：score 标量（官方 reward 模块的 [0,10] 分数）与 penalty_raw 标量
+    # 为什么：平滑/限幅是可执行性的可观测代理；不需要真机执行候选
+    # 用途：Flow-GRPO 的标量奖励；只用于组内优势，不对 IDM 反传
+    dt = cfg['dt']                                    # 1/16 s 或 1/20 s
+    v = (q[1:] - q[:-1]) / dt                         # [T_v-1,14]
+    a = (v[1:] - v[:-1]) / dt                         # [T_v-2,14]
+    j = (a[1:] - a[:-1]) / dt                         # [T_v-3,14]
+    w = cfg['dim_weight']                             # [14]，夹爪维 0.2 后归一化
+    pen_j = huber(j, cfg['delta_j']).mul(w).mean()
+    pen_a = huber(a, cfg['delta_a']).mul(w).mean()
+    pen_v = relu(v.abs() - cfg['v_max']).pow(2).mul(w).mean()
+    pen_a_lim = relu(a.abs() - cfg['a_max']).pow(2).mul(w).mean()
+    penalty_raw = 0.5*pen_j + 0.25*pen_a + 2.0*pen_v + 1.0*pen_a_lim
+    score = 10.0 * (1.0 + penalty_raw / 2000.0) ** (-0.5)  # 官方有界变换
+    return score, penalty_raw
+
+def group_advantage(rewards):
+    # 输入：rewards [G]（G=8）中的标量 reward
+    # 输出：adv [G]
+    # 为什么：GRPO 用同一提示的 G 个候选做相对比较，不需要 critic
+    # 用途：给 Flow-GRPO 的每个候选提供正/负优势
+    return (rewards - rewards.mean()) / (rewards.std() + 1e-8)
+
+def flow_grpo_loss(rollouts, adv, cfg):
+    # 输入：grpo rollouts（每条含采样转移与旧 logp）；adv [G]
+    # 输出：标量 L 与 KL 标量
+    # 形状：采样步数 K；logp、ratio 都是 [G,K]；adv 广播到 [G,1]
+    # 为什么：对生成器做重要性采样策略更新；只更新可训练 LoRA
+    # 用途：反向传播到 πθ 的 LoRA；ref/IDM 不在这里更新
+    ratio = (rollouts['logp_theta'] - rollouts['logp_old']).exp()  # [G,K]
+    adv2 = adv.unsqueeze(-1)                                       # [G,1]
+    surr = torch.minimum(ratio * adv2,
+                         ratio.clamp(1-cfg['clip'], 1+cfg['clip']) * adv2)
+    kl = (rollouts['logp_theta'] - rollouts['logp_ref']).mean()    # 标量
+    return -surr.mean() + cfg['beta'] * kl, kl
+
+def train_step(gen, ref, idm, prompt, obs, cfg):
+    # 输入：单个提示、初始观测 [3,H,W]、生成器/冻结参考/冻结 IDM
+    # 输出：loss 标量；videos [G,T_v,3,H,W]；rewards [G]
+    # 为什么：先采样 G 个候选、离线打分、组内比较，再做一次 Flow-GRPO 更新
+    # 用途：EVA 的一次外层训练步骤；只让 LoRA 获得梯度
+    samples = gen.sample_with_logp(obs, prompt, group=cfg['G'], frames=cfg['T_v'])
+    videos = samples['videos']                        # [G,T_v,3,H,W]
+    rollouts = gen.rollouts_with_ref(samples, ref)     # logp 字典，[G,K]
+    rewards = []
+    for video in videos:
+        q = idm_decode(idm, video)                    # [T_v,14]
+        score, penalty = eva_reward(q, cfg)
+        rewards.append(score)
+    adv = group_advantage(stack(rewards))              # [G]
+    loss, kl = flow_grpo_loss(rollouts, adv, cfg)
+    return loss, videos, rewards
+
+def main(gen, ref, idm, loader, cfg):
+    # 输入：生成器、冻结参考、冻结 IDM、数据加载器
+    # 输出：只更新 gen 的 LoRA 参数；IDM 与视频骨干保持不变
+    # 为什么：IDM 只提供 reward；参考只提供 KL；真正被优化的只有 LoRA
+    # 用途：论文 §4.3 的 RL 后训练入口（训练步骤 136/46 等配置见 §7）
+    opt = AdamW(lora_parameters(gen), lr=cfg['lr'])
+    for batch in loader:
+        for prompt, obs in zip(batch['prompt'], batch['obs']):
+            loss, videos, rewards = train_step(
+                gen, ref, idm, prompt, obs, cfg)
+            opt.zero_grad(); loss.backward(); opt.step()
+
+def deploy_step(gen, idm, obs, prompt, cfg):
+    # 输入：当前观测 obs [1,3,H,W]、语言提示
+    # 输出：q [T_v,14]
+    # 为什么：部署时视频规划器只产生未来画面，真正的动作由冻结 IDM 解码
+    # 用途：闭路控制中的规划→解码；执行后从新观测重规划
+    video = gen.sample(obs, prompt, group=1, frames=cfg['T_v'])[0]  # [T_v,3,H,W]
+    return idm_decode(idm, video)                                    # [T_v,14]</code></pre>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="warn">L2：论文方法节与结果表；代码为依论文重建。</div>
+  <h2>7. 训练与更新边界</h2>
+  <table>
+    <tr><th>阶段</th><th>更新对象</th><th>损失 / 优化</th><th>冻结或约束</th></tr>
+    <tr><td>IDM 监督训练</td><td>f_φ（ResNet-50 + spatial softmax + MLP）</td><td>Eq.2 关节命令 MSE（Mean Squared Error，均方误差）</td><td>用真机轨迹训练；训练完冻结，RL 阶段不更新</td></tr>
+    <tr><td>视频生成器 SFT</td><td>Wan2.1-14B / LVP 起点的视频生成器</td><td>SFT + diffusion forcing</td><td>之后作为 EVA 的 Base；RL 中仅 LoRA 可训练</td></tr>
+    <tr><td>EVA RL 后训练</td><td>生成器 LoRA（rank 32）</td><td>Flow-GRPO clipped surrogate − β·KL</td><td>视频 backbone、参考 π_ref、IDM 全部冻结；奖励从冻结 IDM 来</td></tr>
+    <tr><td>下游 VLA 数据实验</td><td>π0.5 策略</td><td>用 EVA 生成视频 + IDM 动作微调</td><td>与 EVA 的 RL 参数、优化器分离</td></tr>
+  </table>
+  <p>官方默认超参：Flow-GRPO 用 AdamW，lr 2×10<sup>−4</sup>、batch 32、每组 G=8、clip 0.001、advantage clip 5.0、grad clip 1.0、KL 系数 0.004；仿真 136 步（4 个内层 epoch）、真机 46 步（2 个内层 epoch）。RoboTwin/真机奖励权重 (λ_j, λ_α, λ_v−lim, λ_a−lim)=(0.5,0.25,2.0,1.0)，Δt=1/16 s；LIBERO 用 Δt=1/20 s。完整配置在官方 <code>configurations/experiment/exp_flow_grpo.yaml</code> 与论文 Appendix C。</p>
+</section>
+
+<section>
+  <h2>8. 结果数字</h2>
+  <table>
+    <tr><th>评测</th><th>指标</th><th>Base</th><th>EVA</th><th>变化</th></tr>
+    <tr><td>RoboTwin visual pass（210 prompts）</td><td>Kinematic</td><td>70.5%</td><td>91.4%</td><td>+20.9 pp</td></tr>
+    <tr><td>同上</td><td>Interaction</td><td>83.3%</td><td>86.2%</td><td>+2.9 pp</td></tr>
+    <tr><td>同上</td><td>Instruction adherence</td><td>90.5%</td><td>89.5%</td><td>−1.0 pp</td></tr>
+    <tr><td>同上</td><td>Perfect</td><td>68.1%</td><td>83.8%</td><td>+15.7 pp</td></tr>
+    <tr><td>RoboTwin 执行</td><td>21 任务平均成功率</td><td>45.81%</td><td>52.29%</td><td>+6.48 pp</td></tr>
+    <tr><td>LIBERO 执行</td><td>Spatial / Goal / Object</td><td>46.5 / 49.5 / 63.5</td><td>53.5 / 57.0 / 70.0</td><td>+7.0 / +7.5 / +6.5 pp</td></tr>
+    <tr><td>下游 π0.5</td><td>三任务平均成功率</td><td>54.3%</td><td>63.7%</td><td>+9.4 pp</td></tr>
+  </table>
+  <p class="foot">数据来自论文 Table 1–3 与 §5.3–5.4。注意 Instruction adherence 略降 1.0 pp：EVA 主要把运动学可执行性拉起来，不是无条件提高所有视觉指标。RoboTwin 21 任务中 18 个任务提升，细节见 Appendix E。</p>
+</section>
+
+<section>
+  <h2>9. 坑与边界</h2>
+  <ul>
+    <li><b>IDM 错了，奖励就错了</b>：奖励是对真实可执行性的代理；IDM 的动作预测误差会被当作视频生成器的奖励信号。论文用冻结 IDM，不让策略“改坏评分器”。</li>
+    <li><b>只奖励平滑会给出静止/僵硬的退化解</b>：因此同时保留加速度、速度/加速度上限；不能只看 jerk。</li>
+    <li><b>论文 Eq.6 与官方 reward 模块不是同一个数值形式</b>：官方把 penalty 变成有界正分数；组归一化前不能随意把两者当等价。做复现时要说明用的是哪一种。</li>
+    <li><b>IDM 输入在官方 reward 包装里是按 3 帧窗口、resize 到 512×512 的</b>；论文的视频生成分辨率不一定相同，跨实现比较必须对齐预处理。</li>
+    <li><b>LoRA 只更新小部分参数</b>：这保护了视频先验，但也限制修正幅度；不是全模型 RL 微调。</li>
+    <li><b>下游 π0.5 的成功率提升是数据质量实验</b>：π0.5 是另外的网络与训练过程，不等于 EVA 在同一个模型里联合训练了动作头。</li>
+    <li>官方仓库主体和 README 于 2026-12-31 可访问；页面代码为重建，若需逐行对齐 reward/GRPO，可直接对照 <code>flow_grpo/idm_reward.py</code> 与 <code>flow_grpo/diffusers_patch/wan_pipeline_with_logprob.py</code>。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>10. 证据级别与官方代码入口</h2>
+  <div class="warn">L3：论文正文 §3–§5、Eq.(2)–(7)、Appendix C/D；官方仓库 RobbinW/EVA（2026-12-31 访问）包含推理、SFT、IDM 与 Flow-GRPO RL。页面伪代码按接口重写，不标为官方源码。</div>
+  <ul>
+    <li><a href="https://arxiv.org/abs/2603.17808">论文 arXiv:2603.17808</a></li>
+    <li><a href="https://github.com/RobbinW/EVA">官方代码 RobbinW/EVA</a>；README 明确列出 inference、video checkpoint、SFT、RL post-training 均已发布。</li>
+    <li>关键源码：<code>idm/idm.py</code>、<code>idm/resnet.py</code>、<code>flow_grpo/idm_reward.py</code>、<code>configurations/experiment/exp_flow_grpo.yaml</code>；其中 reward 模块返回官方有界 score。</li>
+  </ul>
   <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+</section>
+
+<section>
+  <h2>11. 缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文全称</th><th>中文</th></tr>
+    <tr><td>EVA</td><td>Executable Video Alignment</td><td>可执行视频对齐</td></tr>
+    <tr><td>IDM</td><td>Inverse Dynamics Model</td><td>逆动力学模型</td></tr>
+    <tr><td>GRPO</td><td>Group Relative Policy Optimization</td><td>组相对策略优化</td></tr>
+    <tr><td>LoRA</td><td>Low-Rank Adaptation</td><td>低秩适配</td></tr>
+    <tr><td>KL</td><td>Kullback–Leibler divergence</td><td>KL 散度</td></tr>
+    <tr><td>SFT</td><td>Supervised Fine-Tuning</td><td>监督微调</td></tr>
+    <tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作</td></tr>
+    <tr><td>MLP</td><td>Multi-Layer Perceptron</td><td>多层感知机</td></tr>
+    <tr><td>MSE</td><td>Mean Squared Error</td><td>均方误差</td></tr>
+  </table>
 </section>
 </div>
 </body>

@@ -37,8 +37,8 @@
 <div class="wrap">
 <header class="hero">
   <h1>DAgger 精读：Dataset Aggregation</h1>
-  <p class="sub">行为克隆初始化 → 学生 rollout 收集状态 → 专家标注 → 聚合重训 → 迭代 N 轮</p>
-  <p class="meta">L3（经典算法） · Ross, Gordon, Bagnell, AISTATS 2011 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <p class="sub">DAgger（Dataset Aggregation，数据集聚合）：按 β 混合执行专家/学生 → 在学生访问到的状态查询专家 → 累积监督数据 → 监督重训 → 验证集选模型</p>
+  <p class="meta">L3（论文原文与 Algorithm 3.1 逐字核查） · Ross, Gordon, Bagnell，AISTATS（Artificial Intelligence and Statistics）2011 · 官方代码核查 2026-12-31：未检索到作者维护的可运行实现 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
@@ -48,63 +48,346 @@
   <a href="dreamavoid.html">DreamAvoid</a><a href="tau0-wm.html">τ0-WM</a>
   <a href="hilr.html">HILR</a><a href="dagger.html">DAgger</a><a href="xpace.html">XPACE</a><a href="coachsi.html">CoachSI</a>
 </nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>行为克隆的分布漂移：策略的错误会把自己带到示教没覆盖的状态，误差复合。</td></tr><tr><td class="q">② 问题的价值</td><td>若在「学生自己会访问的状态」上要专家标签，就能把复合误差降到 O(T) 级并获 no-regret 学习界。</td></tr><tr><td class="q">③ 为什么能解决</td><td>学生 rollout 的状态分布正是部署会遇到的状态；专家在这些状态上的动作提供正确监督；数据集聚合迭代后可用更多正确标签修正。</td></tr><tr><td class="q">④ 怎么解决</td><td>训练初始 BC → 学生跑采状态 → 问专家要标签 → 汇总 D → 重训；重复 N 轮；损失仍是加权 BC 的负对数似然。</td></tr></table></div>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>行为克隆（Behavior Cloning，BC）的分布漂移：学生执行时会进入专家示教未覆盖的状态，错误会改变后续输入并继续累积。</td></tr><tr><td class="q">② 问题的价值</td><td>在能够在线查询专家的前提下，把监督放到策略实际会访问的状态上；这能避免只拟合专家轨迹，并把累计最坏误差从二次量级压到近线性量级。</td></tr><tr><td class="q">③ 为什么能解决</td><td>混合行为策略诱导的状态分布包含学生会走到的状态；专家在这些状态上给出动作标签；每轮把新数据并入旧数据，既覆盖新偏差又保留旧状态；重复迭代可归约为 no-regret 在线学习。</td></tr><tr><td class="q">④ 怎么解决</td><td>每轮构造 <code>π_i = β_i·π* + (1−β_i)·π̂_i</code>，采 T 步轨迹，在每个被访问状态查询 π*，把 <code>(s, π*(s))</code> 并入聚合数据集 <code>𝒟</code>，再监督训练 <code>π̂_{i+1}</code>；通常取 β_1=1。VLA（Vision-Language-Action，视觉—语言—动作）实例可用负对数似然，但原论文只要求通用替代损失 ℓ。</td></tr></table></div>
 
+<div class="pagenav"><a href="#position">定位与证据</a><a href="#marr">Marr 三层</a><a href="#architecture">架构与数据流</a><a href="#variables">变量与公式</a><a href="#updates">更新边界</a><a href="#code">完整代码</a><a href="#results">结果</a><a href="#pitfalls">坑与边界</a><a href="#sources">证据核查</a><a href="#abbreviations">缩写表</a></div>
 
-<section>
-  <h2>1. 定位</h2>
-  <p>DAgger（Dataset Aggregation）解决模仿学习的分布漂移：训练在专家轨迹上，部署却进入学生自己的状态分布。做法是**用学生跑、在它访问到的状态上问专家**，把数据聚合回训练集再重训。</p>
-  <table><tr><th>项</th><th>值</th></tr><tr><td>输入</td><td>专家策略 π*、初始演示 D、迭代轮数 N</td></tr><tr><td>输出</td><td>在学生状态分布上也正确的策略</td></tr><tr><td>关键</td><td>状态分布来自学生，标签来自专家</td></tr><tr><td>变体</td><td>β 混合（以概率 β 执行专家动作）稳定探索</td></tr></table>
-<h3>Marr 三层</h3>
+<section id="position">
+  <h2>1. 定位、谱系与证据口径</h2>
+  <p>DAgger 不是某一个 VLA 网络，而是 Ross、Gordon、Bagnell 在 AISTATS 2011 提出的<strong>模型无关的交互式模仿学习元算法</strong>。它把顺序决策中的分布漂移问题，归约成“在聚合数据上反复运行的监督学习”。原论文的预测器可以是分类器、回归器或结构化预测模型；本页用 VLA 作为现代机器人实例说明角色和梯度边界，但不把 VLA 的层型、动作头或优化器写成原论文的贡献。</p>
   <table>
-    <tr><th>层级</th><th>内容</th></tr>
-    <tr><td>L1 计算理论</td><td>解决模仿学习的分布漂移：让训练分布覆盖学生实际访问的状态；约束：专家必须可在线查询。</td></tr>
-    <tr><td>L2 表征与算法</td><td>表征：聚合数据集 D_i = {(s, π*(s)) : s∼d_{π_i}}；算法：学生状态 + 专家标签 + 重训。</td></tr>
-    <tr><td>L3 实现</td><td>行为克隆；β 混合稳定探索；N 轮迭代。</td></tr>
+    <tr><th>项</th><th>内容</th></tr>
+    <tr><td>论文</td><td><em>A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning</em>，PMLR 15:627–635，2011；<a href="https://arxiv.org/abs/1011.0686">arXiv:1011.0686</a></td></tr>
+    <tr><td>作者 / 机构</td><td>Stéphane Ross、Geoffrey J. Gordon、J. Andrew Bagnell；Carnegie Mellon University</td></tr>
+    <tr><td>输入</td><td>专家策略 π*、在线执行环境、一个可训练的初始策略 π̂_1；可选初始演示数据</td></tr>
+    <tr><td>输出</td><td>一个在自身诱导状态分布上表现好的学生策略 π̂（原论文还要求按验证集从候选策略中选择）</td></tr>
+    <tr><td>核心结构</td><td><strong>状态由行为策略 π_i 产生，标签由专家 π* 产生</strong>；新旧轨迹合并成一个不断增长的数据集</td></tr>
+    <tr><td>谱系</td><td>继承专家示教 / 行为克隆；相对于 Forward Training、SMILe（Stochastic Mixing Iterative Learning）和 SEARN，DAgger 用聚合数据和 no-regret 归约训练一个平稳策略；后来成为多种机器人“恢复数据增强”方法的谱系来源</td></tr>
   </table>
-  </section>
+  <p><strong>一句话优势：</strong>当专家能在学生可能到达的状态上被查询、且“专家标签成本”可接受时，DAgger 用更多主动数据换掉行为克隆的分布外脆弱性；代价是交互、查询和每轮重训。</p>
+  <div class="warn"><strong>先纠正四个常见误读：</strong>原论文的 Algorithm 3.1 不要求先做一次行为克隆（用专家轨迹初始化是常见工程变体）；采集时执行的是混合策略 π_i，不一定纯学生；损失是通用替代损失 ℓ，没有规定必须是负对数似然；它也不是用奖励做策略梯度的强化学习。以下正文把这些边界逐项展开。</div>
+</section>
 
-<section>
-  <h2>2. 流程图</h2>
+<section id="marr">
+  <h2>2. Marr 三层：问题、算法与工程实现</h2>
+  <table>
+    <tr><th>层级</th><th>内容</th><th>不能混淆的边界</th></tr>
+    <tr><td>L1 计算理论</td><td>顺序预测中，未来观测依赖过去动作，训练与测试输入不满足独立同分布（independent and identically distributed，i.i.d.）假设。目标不是只拟合专家状态分布，而是在策略自身诱导分布 <code>d_π</code> 上最小化替代损失。天然约束：有可在策略访问状态上给出动作的专家或在线 oracle；需要能反复执行行为策略。</td><td>“为什么不自己纠错”是数据分布问题，不是网络容量问题；L1 不应提前写成“用某一种 NLL”。</td></tr>
+    <tr><td>L2 表征与算法</td><td>用 <code>π_i = β_i·π* + (1−β_i)·π̂_i</code> 决定采集行为；在 π_i 的 T 步轨迹上收集状态，并把每个状态替换成专家标签；聚合 <code>𝒟_i</code> 后在整个 <code>𝒟</code> 上训练下一策略。分析上对应 Follow-The-Leader 与 no-regret 归约。</td><td>数据集里的动作是 π*(s)，不是 π_i 实际执行的动作；π_i 只是访问状态的行为策略。</td></tr>
+    <tr><td>L3 实现</td><td>在线环境 reset/step；冻结专家查询；学生网络采样与 log-prob；增长式数据存储；监督优化器；验证集选模型。VLA 实例还需要明确观测、动作空间和动作块接口，但这些都由具体系统决定。</td><td>原论文没有给出 VLA 架构、学习率、batch、优化器或训练轮数；代码中的网络接口是本页重建。</td></tr>
+  </table>
+</section>
+
+<section id="architecture">
+  <h2>3. 模块架构、角色与一条完整数据流</h2>
+  <p>下表把原论文的抽象角色映射到本页的 VLA 实例。前四行和数据集、训练器、选择器覆盖了一次完整 DAgger 循环；其中“学生 VLA”的<strong>具体 VLM（Vision-Language Model，视觉—语言模型）/动作头组成、输入编码、动作分布族和参数规模，原论文未公开</strong>。本页只规定它必须是一个带参数、可采样、可计算动作似然的策略对象。</p>
+  <table>
+    <tr><th>模块</th><th>输入（形状 / 来源）</th><th>输出（形状 / 去向）</th><th>学习 / 更新</th><th>角色与边界</th></tr>
+    <tr><td><strong>专家策略 π*</strong>（Expert Policy）</td><td>行为策略访问到的状态 <code>s_t</code>；本页用图像/观测 <code>[H,W,C]</code> 表示。原论文允许任意特征表示。</td><td>专家动作标签 <code>a*_t [D]</code>；离散任务为类别，连续 VLA 实例为 D 维向量（或展平后的动作）。</td><td>冻结；不接收梯度；每轮只查询。</td><td>提供“在该状态应该做什么”的监督。可以是人类、规划器或特权仿真器；查询成本和标签噪声直接限制算法。</td></tr>
+    <tr><td><strong>学生 VLA π̂_i</strong></td><td><code>s_t [H,W,C]</code>；VLA 实例还可带语言/本体条件，但原论文未规定这些字段。</td><td>动作分布 <code>π̂_i(a | s)</code>，可采样出 <code>a^student_t [D]</code>；训练时返回 <code>log π̂_i(a*_t | s_t)</code>。</td><td><strong>只在训练阶段更新参数 θ</strong>；采集阶段冻结。</td><td>原论文中的可学习预测器；VLA 是本页的现代实例化，不是官方架构声明。</td></tr>
+    <tr><td><strong>混合行为策略 π_i</strong></td><td>同一个状态 <code>s_t</code>、当前学生动作、专家动作、标量 <code>β_i</code>。</td><td>实际执行动作 <code>a^exec_t [D]</code>：以概率 β_i 取 <code>a*_t</code>，否则取学生采样动作。</td><td>没有独立参数；不是第三个网络。</td><td>决定状态分布，避免早期学生把环境带到完全不相关区域；原论文 Algorithm 3.1 明确使用它。</td></tr>
+    <tr><td><strong>在线执行环境</strong></td><td>动作 <code>a^exec_t [D]</code>、reset 指令。</td><td>下一观测 <code>s_{t+1} [H,W,C]</code>、终止标志 <code>done</code>（以及对部署有意义的物理状态）。</td><td>不学习；没有参数；不接收梯度。</td><td>产生状态分布和轨迹；可以是模拟器或真实机器人。环境的安全约束、reset 成本和 episode 长度 T 决定工程可行性。</td></tr>
+    <tr><td><strong>聚合数据集 𝒟</strong></td><td>每轮访问状态 <code>[N_i,H,W,C]</code> 和专家标签 <code>[N_i,D]</code>；可由多个 episode 拼成。</td><td>训练批次 <code>[B,H,W,C]</code> 与 <code>[B,D]</code>；保存所有历史轮次。</td><td>不优化；只追加/重索引。</td><td>名字里的 Aggregation：把旧数据和新数据并集。原论文没有规定必须按轮数重加权或按类别平衡；“加权 BC”是工程变体，不是 Algorithm 3.1 的必需步骤。</td></tr>
+    <tr><td><strong>监督学习器 / trainer</strong></td><td>聚合 <code>[N,H,W,C]</code>、专家标签 <code>[N,D]</code>、学生参数 θ。</td><td>更新后的 θ 与新学生 <code>π̂_{i+1}</code>。</td><td>只更新学生；损失为通用替代损失 ℓ。</td><td>把 DAgger 归约到一个现成的监督子程序。优化器、学习率、batch、epoch、是否热启动均未由论文固定。</td></tr>
+    <tr><td><strong>验证集选择器</strong></td><td>各轮候选策略、验证集观测 <code>[N_val,H,W,C]</code> 与专家标签 <code>[N_val,D]</code>。</td><td>验证指标最好的候选 π̂。</td><td>只比较，不更新阈值或权重。</td><td>论文 Algorithm 3.1 最后明确写“Return best π̂_i on validation”；本页代码用验证 NLL 作为选择器示例。</td></tr>
+  </table>
+  <h3>3.1 完整数据流：状态到标签、再到更新</h3>
+  <ol>
+    <li><strong>选择行为策略：</strong>当前学生 π̂_i 与冻结专家 π* 按 β_i 混合，得到 π_i。</li>
+    <li><strong>在线执行：</strong>π_i 在环境中交互 T 步，得到它诱导的状态序列 <code>s_0,…,s_{T−1}</code>。</li>
+    <li><strong>查询专家标签：</strong>每个被访问状态都问一次 π*，得到 <code>a*_t</code>。即使这一步实际执行了学生动作，训练标签仍是专家动作；这就是“状态分布来自行为策略、标签来自专家”。</li>
+    <li><strong>聚合成 𝒟_i：</strong>保存状态—专家动作对，并把这些对并入历史 <code>𝒟</code>。不把学生实际执行的 <code>a^exec</code> 当作监督标签。</li>
+    <li><strong>监督重训：</strong>只对学生参数 θ 做反向传播，在完整 <code>𝒟</code> 上训练下一策略 π̂_{i+1}。</li>
+    <li><strong>迭代与选择：</strong>重复 R 轮；用独立验证集选择候选策略；部署时使用选出的学生 π̂，不再需要在线执行 π_i。</li>
+  </ol>
   <div class="svgbox"><img src="dagger-flow.svg" alt="DAgger 精读：Dataset Aggregation 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：把「机器人实际会走到哪里」与「那里该怎么做」对齐，而不是只对齐「专家会走到哪里」。</p>
+  <p class="foot">读法：原流程示意图中的“行为克隆初始化”和“学生 rollout”是<strong>工程变体</strong>的简化画法。按原论文 Algorithm 3.1，第一轮通常取 β_1=1，先用专家执行来获得初始数据；之后每轮执行的是混合策略 π_i。无论采用哪种初始化，核心闭环都是“行为策略访问状态 → 专家标注 → 聚合 → 监督更新”。</p>
 </section>
 
-<section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">D_i = {(s, π*(s)) : s ∼ d_{π_i}}</div><p class="foot">物理：第 i 轮数据：学生策略访问到的状态 + 专家标签。</p>
-<div class="eq">D = ⋃_{i=1..N} D_i</div><p class="foot">物理：聚合（Dataset Aggregation 的名字来源）。</p>
-<div class="eq">L(π) = −E_{(s,a*)∼D}[log π(a*|s)]</div><p class="foot">物理：在聚合后的状态分布上最大化专家动作似然。</p>
+<section id="variables">
+  <h2>4. 变量、维度字典与公式—代码对应</h2>
+  <p>本页代码统一把一条观测记为 <code>[H,W,C]</code>，动作记为 <code>[D]</code>；训练批次显式保留 B 维，单样本就是 B=1。原论文用 N 表示迭代轮数；本页用 <code>R</code> 表示轮数，用 <code>N</code> 表示聚合样本数，避免同一个字母承担两种计数。</p>
+  <table>
+    <tr><th>符号</th><th>语义</th><th>代码约定 / 备注</th></tr>
+    <tr><td><code>t</code></td><td>当前时间步；一条 episode 的第 t 帧/第 t 个控制步。</td><td>代码中 <code>obs_t</code> 是当前帧，循环内为整数。</td></tr>
+    <tr><td><code>T</code></td><td>一条专家/学生轨迹的帧数（时间步数），也是算法中的 horizon。</td><td>代码参数 <code>horizon</code>；数组维 <code>[T,H,W,C]</code>；提前终止的变长轨迹由实现自行约定。</td></tr>
+    <tr><td><code>H,W,C</code></td><td>单帧图像高、宽、通道数；视觉任务通常 C=3。</td><td>代码只把形状当接口，不写死；C 不一定是 3。</td></tr>
+    <tr><td><code>D</code></td><td>单步动作维度。VLA 可输出连续 D 维动作，或把离散动作嵌入为 D 维向量。</td><td>代码 <code>a [D]</code>；原论文不限制动作空间；动作块未在算法中规定。</td></tr>
+    <tr><td><code>R</code></td><td>DAgger 迭代轮数；原论文记作 N。</td><td>代码 <code>rounds</code>；理论中 R=Õ(T) 是主 bound 的典型条件。</td></tr>
+    <tr><td><code>m</code></td><td>每轮采样的轨迹条数。</td><td>代码 <code>episodes_per_round</code>；原论文有限样本分析用 m 条轨迹/轮。</td></tr>
+    <tr><td><code>N_i</code></td><td>第 i 轮新增的有效状态—标签对数。</td><td>若每轮 m 条完整 T 步轨迹，则 <code>N_i=m·T</code>；有提前终止时 <code>N_i≤m·T</code>。</td></tr>
+    <tr><td><code>N</code></td><td>聚合数据集 𝒟 中的状态—标签总对数。</td><td><code>N=Σ_i N_i</code>；代码循环中 <code>all_obs.shape[0]</code>。</td></tr>
+    <tr><td><code>B</code></td><td>监督训练的 mini-batch 大小。</td><td>代码中的 <code>batch_size</code>；单样本 B=1；末尾 batch 可以小于 B。</td></tr>
+    <tr><td><code>β_i</code></td><td>第 i 轮行为策略中“实际执行专家动作”的逐步概率，取值在 [0,1]。</td><td>代码 <code>beta_i</code> 与 <code>rng.random() &lt; beta_i</code>；不是数据集占比。</td></tr>
+    <tr><td><code>θ</code> / <code>π̂_i</code> / <code>π*</code> / <code>π_i</code></td><td>学生参数；第 i 轮学生；冻结专家；第 i 轮混合行为策略。</td><td>π_i 是采样规则，π̂_i 才是被训练、被部署的网络。</td></tr>
+    <tr><td><code>s_t</code> / <code>a*_t</code> / <code>a^student_t</code> / <code>a^exec_t</code></td><td>当前状态与观测；专家标签动作；学生采样动作；实际执行动作。</td><td>形状分别是 <code>[H,W,C]</code>、<code>[D]</code>、<code>[D]</code>、<code>[D]</code>。</td></tr>
+    <tr><td><code>𝒟_i</code> / <code>𝒟</code></td><td>第 i 轮状态—专家动作对集合；所有轮次的并集。</td><td>这里用花体 𝒟 表示数据集，区别于动作维 <code>D</code>；代码用 <code>all_obs</code>、<code>all_labels</code> 两个张量存它。</td></tr>
+    <tr><td><code>ℓ</code> / <code>L(θ)</code></td><td>单状态替代损失；在数据上平均后的训练损失。</td><td>ℓ 是原论文的通用记号；VLA 教学代码用 NLL 作为可微实例。</td></tr>
+  </table>
+
+  <div class="eq">J(π_sup) ≤ J(π*) + T²·ε</div>
+  <p class="foot">物理：只拟合专家状态时，单步错误率 ε 会被 T 步闭环放大成二次项。这是 DAgger 要消除的 baseline 脆弱性（§2.1，Theorem 2.1）。</p>
+  <div class="eq">π_i = β_i·π* + (1−β_i)·π̂_i</div>
+  <p class="foot">物理：采集行为既保留学生访问的偏差状态，也用专家动作把轨迹拉回可恢复区域；β_i=1 时整轮由专家执行。</p>
+  <div class="eq">𝒟_i = (s, π*(s))  for s sampled from d_{π_i}</div>
+  <p class="foot">物理：第 i 轮新增的是“行为策略诱导的状态 + 专家动作标签”，不是学生实际执行动作的日志。</p>
+  <div class="eq">𝒟 ← 𝒟 ∪ 𝒟_i</div>
+  <p class="foot">物理：聚合的含义——旧轮次数据保留，新轮次偏差状态加入，防止只记住最近一轮。</p>
+  <div class="eq">π̂_{i+1} = argmin over π in Π  E_{s∼𝒟}[ℓ(s,π)]</div>
+  <p class="foot">物理：在累计数据上用任意监督学习子程序选择下一策略；原论文不规定 ℓ 的具体形式。</p>
+  <div class="eq">L_NLL(θ) = −(1/B)·Σ_b log π_θ(a*_b | s_b)</div>
+  <p class="foot">物理：本页 VLA 教学实例使用的负对数似然（Negative Log-Likelihood，NLL）；它把专家动作当作最大似然目标，但原论文只要求满足定理假设的替代损失 ℓ。</p>
+  <div class="eq">E_{s∼d_π̂}[ℓ(s,π̂)] ≤ ε_R + O(1/T)  （在论文假设下，R=Õ(T)）</div>
+  <p class="foot">物理：no-regret 是“平均替代损失跟随 best-in-hindsight”的界，不是零错误保证；有限样本还要加泛化项，且要求 β 衰减、损失有界/强凸等条件（§3–§4）。</p>
+
+  <table>
+    <tr><th>公式 / 算法行</th><th>对应代码位置</th><th>解释</th></tr>
+    <tr><td><code>π_i = β_i·π* + (1−β_i)·π̂_i</code></td><td><code>collect_round</code>：<code>use_expert = rng.random() &lt; beta</code>，随后在 <code>a_star</code> 与 <code>behavior.sample_action</code> 间选择。</td><td>逐状态按概率混合执行；<code>used_expert</code> 记录实际执行来源。</td></tr>
+    <tr><td><code>𝒟_i = (s, π*(s))</code>（Algorithm 3.1）</td><td><code>collect_round</code>：每个状态都算 <code>a_star = expert.act(obs_t)</code>，追加 <code>obs_t</code> 与 <code>a_star</code>。</td><td>无论实际执行的是谁的动作，保存的监督标签都来自专家。</td></tr>
+    <tr><td><code>𝒟 ← 𝒟 ∪ 𝒟_i</code>（Algorithm 3.1）</td><td><code>main</code>：<code>all_obs = torch.cat((all_obs, obs_i), dim=0)</code>，<code>all_labels</code> 同理。</td><td>没有按轮次丢弃旧数据；原论文的核心聚合步骤。</td></tr>
+    <tr><td><code>π̂_{i+1}</code>（Algorithm 3.1）</td><td><code>main</code>：调用 <code>train_policy(all_obs, all_labels, policy, optimizer, …)</code>。</td><td>训练发生在采集结束后，更新对象只是学生。</td></tr>
+    <tr><td><code>L_NLL(θ)</code>（本页 VLA 示例）</td><td><code>train_policy</code>：<code>loss = -logp_b.mean()</code>，<code>loss.backward()</code>，<code>optimizer.step()</code>。</td><td>只把学生 θ 的梯度写入优化器；专家与环境不进入计算图。</td></tr>
+    <tr><td>验证集返回最佳候选（Algorithm 3.1 末行）</td><td><code>validation_loss</code> 与 <code>main</code> 的 <code>best_score</code> 比较、<code>copy.deepcopy(policy)</code>。</td><td>不把训练损失当作唯一的模型选择标准。</td></tr>
+    <tr><td>no-regret / 二次误差界（§2–§4）</td><td>没有对应的训练代码；它是算法成立条件和分析结论。</td><td>不能把“加了 DAgger”当成自动满足理论条件；要检查专家、β 和迭代预算。</td></tr>
+  </table>
 </section>
 
-<section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">标准 DAgger（Ross et al., 2011）；工程实现中的 β 混合与在线查询接口由具体系统决定。</p>
-  <pre><code>def dagger(expert, D, N):
-    # 物理：学生跑、专家标、聚合重训
-    pi = train_bc(D)                          # ① 初始行为克隆
-    for i in range(N):
-        states = rollout_states(pi)           # ② 学生自己的状态分布
-        labels = [expert.act(s) for s in states]  # ③ 专家标签
-        D = D + list(zip(states, labels))     # ④ 聚合
-        pi = train_bc(D)                      # ⑤ 重训
-    return pi</code></pre>
+<section id="updates">
+  <h2>5. 更新策略：谁在学、谁只采集、loss 与 on-policy 边界</h2>
+  <table>
+    <tr><th>环节</th><th>执行 / 采集对象</th><th>更新什么</th><th>是否 on-policy</th><th>数据与 loss</th><th>梯度边界</th></tr>
+    <tr><td>可选的行为克隆初始化（工程变体）</td><td>在已有专家演示上训练初始 π̂_1。</td><td>只更新学生 θ。</td><td>否；只用静态示教，不执行当前策略。</td><td>可选 NLL、MSE（Mean Squared Error，均方误差）或其他监督损失。原论文不是必须做这一步。</td><td>只反传学生；专家是标签提供者。</td></tr>
+    <tr><td>第 i 轮采集</td><td>环境执行 π_i = β_i·π* + (1−β_i)·π̂_i。</td><td><strong>不更新任何模型参数</strong>；只生成/追加数据。</td><td>若 β_i=0 才是纯学生状态分布；β_1=1 是专家执行；一般轮是混合行为分布。它是在线模仿采样，不是 on-policy 策略梯度。</td><td>保存 <code>(s_t, a*_t)</code>。每个状态查询一次专家；没有 reward/advantage 计算。</td><td>采集函数不调用优化器；环境和专家都标记为冻结/无梯度；学生权重在本轮采集期间保持不变。</td></tr>
+    <tr><td>数据聚合</td><td>把本轮 <code>𝒟_i</code> 并入历史 <code>𝒟</code>。</td><td>只改数据集长度 N，不改 θ。</td><td>否；这是数据管理。</td><td>原论文用并集；没有规定重加权或旧数据淘汰。</td><td>无。</td></tr>
+    <tr><td>第 i 轮训练</td><td>在完整 <code>𝒟</code> 上运行监督学习器。</td><td><strong>只更新学生 θ</strong>，得到 π̂_{i+1}。</td><td>不是策略梯度；训练分布来自历史混合行为策略，不只是当前 π̂_i。</td><td>最小化 <code>Σ_𝒟 ℓ(s,π)</code>；本页代码用 NLL 示例。原论文未给优化器、学习率、batch、epoch 数。</td><td>只调用学生参数对应的优化器；标签不反传；损失图中的专家标签是常数。</td></tr>
+    <tr><td>验证 / 返回</td><td>在独立验证集上评估候选 π̂_i。</td><td>不更新模型；选择候选。</td><td>否。</td><td>验证 NLL 或任务指标，仅用于选择。</td><td>不执行 backward。</td></tr>
+  </table>
+  <ul>
+    <li><strong>on-policy 的准确说法：</strong>第 i 轮访问状态的是 π_i，而不是裸 π̂_i；因此除了 β_i=0 的轮次，状态分布是“学生 + 专家”的混合行为分布。它属于在线模仿学习，不是 PPO 一类的 on-policy 强化学习；没有奖励梯度，也没有 critic（评论者网络）。</li>
+    <li><strong>数据混合有两个含义：</strong>其一是 rollout 时按 β_i 在执行动作上混合；其二是把 <code>𝒟_1,…,𝒟_R</code> 在训练时并集。两者都不是“把当前 batch 的 loss 自动加权”。原论文的理论要求 β 的平均值渐近为 0；论文给出过指数衰减 <code>β_i=p^{i-1}</code>，工程默认常用 <code>β_i=I(i=1)</code>，并在 Super Tux Kart 的实验中采用它。</li>
+    <li><strong>loss：</strong>原论文的 ℓ 可以是 0-1、平方或 hinge 等替代损失；VLA 代码的 <code>L_NLL</code> 只是可微教学实例。不要把它当作论文规定，也不要把“每个 batch 的专家动作重复加权”写成原算法的一部分。</li>
+    <li><strong>更新次数：</strong>每轮采集结束后才训练一次（可做多个 epoch）；采集期间学生不因环境反馈自动更新。理论上“轮数 R”与“监督学习器内部的 epoch 数”是两个不同维度。</li>
+  </ul>
 </section>
 
-<section>
-  <h2>5. 结果与边界</h2>
-  <ul><li>理论上无 regret 上界（原论文）</li><li>GigaBrain §2.3 引用 DAgger 家族解释分布漂移</li></ul>
+<section id="code">
+  <h2>6. 核心代码：相关函数与 main 放在同一代码块</h2>
+  <p>下面代码是依论文 Algorithm 3.1 与 §2–§3 的<strong>教学重建，不是 Ross 等人的官方实现</strong>。网络结构采用抽象的可训练 <code>StudentVLA</code>：原论文只要求一个可学习的预测器，没有规定视觉编码器、语言条件、动作头或对角高斯分布。所有函数头注释分别标注输入、输出、为什么、用途；张量形状都写在对应注释中；训练 batch 保留 B 维，单样本 B=1。</p>
+  <table>
+    <tr><th>项</th><th>内容</th></tr>
+    <tr><td>物理意义</td><td>先用当前混合行为策略把机器人带到它可能遇到的真实/模拟状态，再问专家“那里该做什么”，最后把新状态上的监督加回训练。标签是专家动作，状态由学生参与产生。</td></tr>
+    <tr><td>为什么这么做</td><td>把数据覆盖范围从专家轨迹扩展到学生会访问的状态；把采集、标注、聚合、训练拆成明确的阶段，避免把环境交互误写成端到端可微的网络层。</td></tr>
+    <tr><td>方法出处</td><td>论文 §3 Algorithm 3.1；主定理与有限样本分析在 §3–§4；原论文没有代码链接。VLA 动作分布、NLL 和优化器是本页教学选择，不是论文强制。</td></tr>
+    <tr><td>优势与代价</td><td>优势：完整闭环显式、角色清楚、只更新学生；形状与参数边界可直接审查。代价：代码仍需一个在线环境和一个专家 oracle；专家查询、重置与环境安全成本未被省略；不能把此代码当作可直接复现原论文数值的训练器。</td></tr>
+  </table>
+  <pre><code># 单样本形状约定：s_t [H,W,C]；动作 a_t [D]；单条轨迹展开 [T,D]。
+# 训练 batch 保留 B 维；B=1 即单样本。N 是聚合后的有效样本数。
+# 依 Ross et al. (2011) Algorithm 3.1 重建；不是官方实现。
+# 原论文不规定 VLA 结构；StudentVLA 的 backbone/action_head 是抽象可训练接口。
+
+import copy
+import random
+import torch
+from torch import nn
+
+class StudentVLA(nn.Module):
+    def __init__(self, backbone, action_head):
+        # 输入：backbone 为带参数编码器；action_head 为带参数动作分布头；层型/宽度论文未公开。
+        # 输出：StudentVLA 对象；其参数为 θ，可通过 parameters() 交给优化器。
+        # 为什么：学生动作预测必须是可学习网络，训练时才由 𝒟 更新。
+        # 用途：采集时调用 sample_action；训练时调用 log_prob。
+        super().__init__()
+        self.backbone = backbone
+        self.action_head = action_head
+
+    def forward(self, obs):
+        # 输入：obs [B,T,H,W,C]；B 为批量，T 为时间步，单样本时 B=1。
+        # 输出：loc [B,T,D]、scale [B,T,D]；本页选择对角高斯动作分布。
+        # 为什么：显式输出分布参数，才能给出 log πθ(a|s)；论文未规定分布族。
+        # 用途：sample_action 与 log_prob 共用。
+        feat = self.backbone(obs)                    # [B,T,F]，F 为特征宽度，论文未公开
+        loc, log_scale = self.action_head(feat)      # [B,T,D]、[B,T,D]
+        scale = torch.exp(log_scale)                 # [B,T,D]，正标准差
+        return loc, scale
+
+    def sample_action(self, obs):
+        # 输入：obs [H,W,C]，当前单帧观测；B=1、T=1。
+        # 输出：a [D]，学生执行动作。
+        # 为什么：混合行为策略需要从当前学生 π̂_i 抽取动作。
+        # 用途：collect_round 在未选专家动作时调用。
+        loc, scale = self.forward(obs.unsqueeze(0).unsqueeze(0))  # [1,1,D]、[1,1,D]
+        noise = torch.randn_like(loc)                             # [1,1,D]
+        a = loc + scale * noise                                   # [1,1,D]
+        return a[0, 0]                                            # [D]
+
+    def log_prob(self, obs_batch, act_batch):
+        # 输入：obs_batch [B,H,W,C]；act_batch [B,D] 为专家标签。
+        # 输出：logp [B]，每个样本 log πθ(a*|s)。
+        # 为什么：VLA 训练示例用专家动作的似然作监督；这不是论文强制的唯一 loss。
+        # 用途：train_policy 的负对数似然代理损失逐样本调用。
+        loc, scale = self.forward(obs_batch.unsqueeze(1))         # [B,1,D]、[B,1,D]
+        dist = torch.distributions.Normal(loc.squeeze(1), scale.squeeze(1))  # [B,D]
+        logp = dist.log_prob(act_batch).sum(dim=-1)               # [B,D] -> [B]
+        return logp
+
+def collect_round(env, behavior, expert, beta, episodes, horizon, rng):
+    # 输入：
+    #   env：OnlineEnv；reset()->obs [H,W,C]；step(a [D])->obs_next [H,W,C]、done bool。
+    #   behavior：StudentVLA，带参数 θ；采集时冻结、不更新。
+    #   expert：ExpertPolicy；act(obs [H,W,C])->a* [D]；冻结、只查询。
+    #   beta：标量 []，本轮逐步执行专家动作的概率。
+    #   episodes：标量 int m；horizon：标量 int T；rng：随机源对象。
+    # 输出：obs_round [N_i,H,W,C]、labels_round [N_i,D]、used_expert [N_i] 布尔向量。
+    # 为什么：用 π_i 生成学生/混合策略实际访问的状态，同时给每个状态配专家标签。
+    # 用途：供 main 聚合进 𝒟；此函数不更新任何参数。
+    obs_list = []        # 列表，元素 [H,W,C]
+    label_list = []      # 列表，元素 [D]
+    used_list = []       # 列表，元素 bool
+    for e in range(episodes):
+        obs_t = env.reset()                       # [H,W,C]
+        for t in range(horizon):
+            a_star = expert.act(obs_t)            # [D]
+            use_expert = rng.random() &lt; beta      # bool，π_i 的逐步混合抽样
+            if use_expert:
+                a_exec = a_star                   # [D]
+            else:
+                a_exec = behavior.sample_action(obs_t)  # [D]
+            obs_list.append(obs_t)                # 保存 s_t
+            label_list.append(a_star)             # 只保存专家标签
+            used_list.append(use_expert)          # 记录实际执行来源
+            obs_t, done = env.step(a_exec)        # [H,W,C]、bool
+            if done:
+                break
+    obs_round = torch.stack(obs_list, dim=0)      # [N_i,H,W,C]
+    labels_round = torch.stack(label_list, dim=0) # [N_i,D]
+    used_expert = torch.tensor(used_list, dtype=torch.bool)  # [N_i]
+    return obs_round, labels_round, used_expert
+
+def train_policy(obs, labels, policy, optimizer, batch_size, epochs):
+    # 输入：obs [N,H,W,C]；labels [N,D]；policy 为 StudentVLA（参数 θ）；
+    #       optimizer 只绑定 policy.parameters()；batch_size 为 B、epochs 为标量 int。
+    # 输出：更新后的同一 policy 对象；其参数 θ 被反向传播更新。
+    # 为什么：DAgger 只要求一个监督学习器；这里用负对数似然作为 VLA 教学实例。
+    # 用途：main 每轮在全部聚合数据上训练下一学生；论文未给优化器/学习率/轮数。
+    N = obs.shape[0]                              # int，聚合样本数
+    for epoch in range(epochs):
+        perm = torch.randperm(N, device=obs.device)  # [N]
+        for start in range(0, N, batch_size):
+            idx = perm[start:start+batch_size]       # [B]，末尾可小于 B
+            obs_b = obs[idx]                         # [B,H,W,C]
+            lab_b = labels[idx]                      # [B,D]
+            logp_b = policy.log_prob(obs_b, lab_b)   # [B]
+            loss = -logp_b.mean()                    # [] 标量
+            optimizer.zero_grad()                    # 清空学生 θ 梯度
+            loss.backward()                          # 只对 StudentVLA 的 θ 反传
+            optimizer.step()                         # 更新 θ；专家/环境没有参数
+    return policy
+
+@torch.no_grad()
+def validation_loss(policy, obs, labels, batch_size):
+    # 输入：policy 为冻结评估的 StudentVLA；obs [N_val,H,W,C]；
+    #       labels [N_val,D]；batch_size 为标量 B。
+    # 输出：value []，验证集平均 NLL 标量，用于选模型。
+    # 为什么：Algorithm 3.1 最后按验证集选最佳 π̂_i，避免只看训练拟合。
+    # 用途：main 比较各轮候选；不执行 optimizer.step。
+    total = torch.zeros((), device=obs.device)    # [] 标量累加器
+    count = 0                                     # int，已评样本数
+    for start in range(0, obs.shape[0], batch_size):
+        obs_b = obs[start:start+batch_size]       # [B,H,W,C]
+        lab_b = labels[start:start+batch_size]    # [B,D]
+        total = total - policy.log_prob(obs_b, lab_b).sum()  # [] 累加
+        count += obs_b.shape[0]                   # int
+    return total / count                          # [] 标量
+
+def main(expert, env, policy, optimizer, beta_schedule, val_obs, val_labels,
+         rounds, episodes_per_round, horizon, batch_size, epochs, rng):
+    # 输入：
+    #   expert/env/policy/optimizer 同上；beta_schedule [R] 为每轮 β_i 的标量列表；
+    #   val_obs [N_val,H,W,C]、val_labels [N_val,D]；
+    #   rounds=R、episodes_per_round=m、horizon=T、batch_size=B、epochs 均为 int；
+    #   rng：随机源对象。
+    # 输出：best_policy StudentVLA；验证 NLL 最低的轮次候选。
+    # 为什么：把采集→聚合→监督训练→验证串成 Algorithm 3.1 的完整外循环。
+    # 用途：本页唯一入口；不调用真实硬件时可用模拟器替代 env。
+    all_obs = torch.empty((0, *val_obs.shape[1:]), device=val_obs.device)  # [0,H,W,C]
+    all_labels = torch.empty((0, val_labels.shape[1]), device=val_labels.device)  # [0,D]
+    best_policy = copy.deepcopy(policy)          # StudentVLA 对象；初始候选
+    best_score = float("inf")                    # 标量，当前最优验证损失
+    for i in range(rounds):
+        beta_i = beta_schedule[i]                # 标量，π_i 的专家混合概率
+        obs_i, labels_i, used_i = collect_round(
+            env, policy, expert, beta_i, episodes_per_round, horizon, rng
+        )                                        # [N_i,H,W,C]、[N_i,D]、[N_i] bool
+        all_obs = torch.cat((all_obs, obs_i), dim=0)         # [N,H,W,C]
+        all_labels = torch.cat((all_labels, labels_i), dim=0) # [N,D]
+        policy = train_policy(
+            all_obs, all_labels, policy, optimizer, batch_size, epochs
+        )                                        # StudentVLA，更新 θ
+        score = validation_loss(policy, val_obs, val_labels, batch_size)  # []
+        if score.item() &lt; best_score:
+            best_policy = copy.deepcopy(policy)  # StudentVLA，保留最优 θ
+            best_score = score.item()            # float
+    return best_policy                           # StudentVLA；可部署学生</code></pre>
+  <p class="foot">代码边界：<code>used_i</code> 在本教学入口中只用于记录混合执行来源，不进入损失；原论文的验证选择不一定要用 NLL，本页只是给一个可计算的选模指标。原论文未规定优化器、学习率、batch、epoch、预热/重置策略，代码把它们全部保留为调用参数。</p>
 </section>
 
-<section>
-  <h2>6. 坑</h2>
-  <ul><li>需要专家可在线查询（人或模拟器）</li><li>学生早期状态分布差时专家标注成本高</li><li>聚合数据不均衡时需重加权</li></ul>
+<section id="results">
+  <h2>7. 原论文结果、定理与实验边界</h2>
+  <p>下面只列原论文能核对到的结果；它们是 2011 年的小型序列决策/游戏实验，不是现代 VLA 基准。</p>
+  <table>
+    <tr><th>来源</th><th>设置</th><th>可核对结果</th><th>限制</th></tr>
+    <tr><td>§2.1，Theorem 2.1</td><td>专家分布上的 0-1 loss 为 ε 的普通监督策略。</td><td>存在最坏情形使 <code>J(π_sup) ≤ J(π*) + T²·ε</code> 的二次项变紧；误差会在策略自己诱导的分布上复合。</td><td>是 baseline 的负面界，不是 DAgger 自身的上界。</td></tr>
+    <tr><td>§3，Algorithm 3.1 后的主定理</td><td>无限样本、损失有界/强凸；β_i 按论文条件衰减；R 为轮数。</td><td>R=Õ(T) 时，存在候选使 <code>E[ℓ] ≤ ε_R + O(1/T)</code>；若 surrogate 与任务代价对应，可得到累计代价的线性界。</td><td>“no-regret” 不是零错误；条件不满足时不能直接套用。</td></tr>
+    <tr><td>§4，有限样本结果</td><td>每轮 m 条轨迹，失败概率 δ；分析使用 Azuma–Hoeffding 不等式。</td><td>结果在训练损失上增加泛化项；一个直接要求是 R=O(T²·log(1/δ))、m=O(1)，更强凸性分析可改善轮数依赖。</td><td>样本复杂度与“实际训练多少轮”是两回事；论文没有承诺固定小预算必然成功。</td></tr>
+    <tr><td>§5.1，Super Tux Kart</td><td>每轮 1 lap，约 1000 个数据点，共 20 轮；采用 <code>β_i=I(i=1)</code>。</td><td>DAgger 在 15 轮后不再掉出赛道；5 轮时已经很少掉出。SMILe 在 20 轮后平均仍约每圈掉出 2 次；纯监督基线不随同类专家数据增加而改善。</td><td>只说明该赛道/设置下的行为；没有 VLA、没有真实机器人。</td></tr>
+    <tr><td>§5.2，Super Mario Bros.</td><td>每轮 5000 个数据点，共 20 轮；4 个线性支持向量分类器；比较不同 β 衰减。</td><td><code>β_i=0.5^{i-1}</code> 的平均前进距离为 3030，<code>β_i=I(i=1)</code> 为 2980；<code>0.9^{i-1}</code> 收敛更慢。DAgger 同样优于对照方法。</td><td>随机生成的简单关卡和手工特征；不能把具体数字外推到机器人任务。</td></tr>
+  </table>
 </section>
 
-<section>
-  <h2>7. 证据级别</h2>
-  <div class="ok">L3：经典算法原文（Ross et al., 2011）。</div>
-  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+<section id="pitfalls">
+  <h2>8. 坑与边界：什么时候会失效</h2>
+  <ul>
+    <li><strong>专家查询成本：</strong>每个被访问状态都要标签；人类遥操作延迟、规划器计算或特权仿真器访问都可成为瓶颈。第 1 轮 β_1=1 时查询量约为一条轨迹的 T 个状态；后续混合轮仍要逐状态查询专家，而不是只在学生报错时才查询。</li>
+    <li><strong>专家质量与可用性：</strong>专家必须在学生访问的状态上仍有定义、且动作正确；若专家只覆盖专家自己的轨迹，或人类在陌生偏差状态上不可靠，DAgger 会把有噪声的标签写入聚合数据。</li>
+    <li><strong>状态分布漂移与安全：</strong>纯学生采集（β_i=0）容易把环境带到危险区域；β 只在部分状态混合、并不保证全局安全。真实机器人还需要急停、恢复、reset 与人工接管；代码没有建模这些安全约束。</li>
+    <li><strong>β 不能随便设：</strong>β_i 长期为 1 会退化为专家数据采集；衰减太快、数据又少，会重新暴露早期学生偏差。理论要求平均 β→0，且 R 与 T 同阶；工程上要按专家成本和任务 horizon 选择。</li>
+    <li><strong>聚合数据不均衡：</strong>旧轮次和近重复状态可能主导梯度；原论文的核心 Algorithm 3.1 在并集上训练，没有规定按轮次、类别或状态难度加权。若要加权，需明确它是额外工程选择，不是原算法定义。</li>
+    <li><strong>损失与输出分布：</strong>原论文不限定 NLL；连续动作用高斯/混合密度、离散动作用交叉熵、回归用平方损失都可能改变梯度尺度。本页的 NLL 代码不应被写成官方 loss。</li>
+    <li><strong>实现选型未公开：</strong>VLA 的视觉骨干、动作头、动作块、优化器、学习率、batch、epoch、是否从上一轮热启动均没有在论文中给定；这些差异会显著影响实际复现。</li>
+    <li><strong>“有理论” ≠ “有现成训练配方”：</strong>no-regret 需要可在线查询的专家、足够多轮次和适配的损失；小规模交互预算、静态离线数据集或无可靠专家的场景不能直接照搬上界。</li>
+    <li><strong>与后续方法的关系：</strong>XPACE 等世界模型方法使用 DAgger 式恢复扩充，但可以只做离线合成数据增强，并不等于在线的逐状态专家查询；本页 <a href="xpace.html">XPACE 页</a>单独拆开这一点。</li>
+  </ul>
+</section>
+
+<section id="sources">
+  <h2>9. 官方材料、证据级别与未公开项</h2>
+  <table>
+    <tr><th>核查项</th><th>结果（截至 2026-12-31）</th></tr>
+    <tr><td>论文原文</td><td><a href="https://proceedings.mlr.press/v15/ross11a.html">PMLR 15:627–635</a>；<a href="https://arxiv.org/abs/1011.0686">arXiv:1011.0686</a>；本页对 Algorithm 3.1、§2–§5 核对过。</td></tr>
+    <tr><td>官方代码</td><td>在 PMLR 页面、arXiv 页面与作者公开材料检索记录中<strong>未检索到官方可运行代码仓库或下载链接</strong>；本页代码为论文重建，不是官方实现。第三方框架内的 DAgger 模块不属本文官方代码。</td></tr>
+    <tr><td>证据口径</td><td>L3 指本页的论文原文/算法/实验陈述逐字核查；它不是语言模型能力等级。VLA 动作分布、优化器和完整 trainer 属于本页重建，证据级别低于论文陈述。</td></tr>
+    <tr><td>数值来源</td><td>理论界来自 §2.1、§3–§4；Super Tux Kart 与 Super Mario 的实验数字来自 §5.1–§5.2。页面没有把小规模实验数字外推到 VLA。</td></tr>
+    <tr><td>已保留的谱系</td><td>论文把 DAgger 与行为克隆、SMILe/SEARN、no-regret 在线学习联系起来；本页保留这一谱系，并把“恢复数据增强”作为后续应用而非原论文贡献。</td></tr>
+  </table>
+  <div class="warn"><strong>未公开 / 未规定的项：</strong>VLA 具体架构和动作分布；在线环境接口、视觉特征、语言/本体条件；优化器、学习率、batch、epoch、模型选择指标；每轮是否从上一轮初始化；聚合数据的重加权/去重策略；β_i 的具体调度和真实机器人安全机制。论文给了算法框架与理论条件，没有给现代 VLA 的可直接复现配方。</div>
+</section>
+
+<section id="abbreviations">
+  <h2>10. 缩写表</h2>
+  <table>
+    <tr><th>缩写 / 记号</th><th>全称与说明</th></tr>
+    <tr><td>DAgger</td><td>Dataset Aggregation，数据集聚合；本页方法名。</td></tr>
+    <tr><td>BC</td><td>Behavior Cloning，行为克隆；在专家轨迹上做监督模仿的基线。</td></tr>
+    <tr><td>VLA</td><td>Vision-Language-Action，视觉—语言—动作；本页用于现代机器人策略实例。</td></tr>
+    <tr><td>VLM</td><td>Vision-Language Model，视觉—语言模型；本页只作为 VLA 可能包含的组件说明。</td></tr>
+    <tr><td>NLL</td><td>Negative Log-Likelihood，负对数似然；本页 VLA 教学损失，不是原论文唯一 loss。</td></tr>
+    <tr><td>MSE</td><td>Mean Squared Error，均方误差；连续动作回归的一种可选监督损失。</td></tr>
+    <tr><td>i.i.d.</td><td>independent and identically distributed，独立同分布；顺序决策中的关键假设失效。</td></tr>
+    <tr><td>AISTATS</td><td>Artificial Intelligence and Statistics，人工智能与统计国际会议；页头已给出全称。</td></tr>
+    <tr><td>L3</td><td>本页证据级别：论文/官方材料逐字核查；不表示语言模型能力等级。</td></tr>
+  </table>
+  <div class="ok">证据结论：DAgger 的核心是<strong>在混合行为策略诱导的状态上查询专家，监督训练并聚合所有轮次</strong>；原论文没有官方代码，也没有规定 VLA 或固定 NLL 训练配方。本页把可核对的理论/实验与重建代码分开。</div>
+  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 相关：<a href="xpace.html">XPACE：固定模拟器的 DAgger 式恢复增强</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
 </section>
 </div>
 </body>
