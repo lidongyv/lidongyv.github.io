@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GigaBrain-R0 精读：冻结 VLA 上的在线 actor–critic 与递归自我改进</title>
+<title>GigaBrain-R0 精读：冻结视觉-语言-动作模型上的在线 actor–critic 与递归自我改进</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -36,9 +36,9 @@
 <div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
 <div class="wrap">
 <header class="hero">
-  <h1>GigaBrain-R0 精读：冻结 VLA 上的在线 actor–critic 与递归自我改进</h1>
-  <p class="sub">HIL / AIL 双监督 · 进度分支的池化特征 z_t 作 RL 状态 · 门控残差 actor + twin critics · 训练期 RTC 续写已提交动作</p>
-  <p class="meta">L2（论文正文；截至 2026-12-27 代码未发布） · <a href="https://arxiv.org/abs/2612.26856">arXiv:2612.26856</a> · 2026-12-16 · GigaBrain Team（13 人）· 项目页 gigaai.cc/blog/gigabrain-r0 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+  <h1>GigaBrain-R0 精读：冻结视觉-语言-动作模型上的在线 actor–critic 与递归自我改进</h1>
+  <p class="sub">GigaBrain-R0：面向视觉-语言-动作模型（Vision-Language-Action，VLA）与世界-动作模型（World-Action Model，WAM）的强化学习（Reinforcement Learning，RL）后训练，冻结 VLA 先验；人在回路（Human-in-the-Loop，HIL）/智能体在回路（Agent-in-the-Loop，AIL）双监督 · 进度分支的池化特征 z_t 作状态 · 门控残差 actor + twin critics · 训练期动作条件化（Training-Time Action Conditioning，RTC）续写已提交动作</p>
+  <p class="meta">L2（论文正文 §3–§4 与 Eq.1–8；截至 2027-01-01 仍未找到公开代码） · <a href="https://arxiv.org/abs/2612.26856">arXiv:2612.26856</a> · 2026-12-16 · GigaBrain Team（13 人）· 项目页 gigaai.cc/blog/gigabrain-r0 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a>
@@ -69,8 +69,8 @@
 </nav>
 
 <div class="tldr"><strong>30 秒速览</strong> · 冻结 VLA（GigaBrain-0.7）+ 冻结进度头；在线只训 <b>轻量残差 actor + twin critics</b>；进度头的 attention-pool 特征 z_t 当 RL 状态；门控 c_t∈{0,1} 决定是否启用残差；人（HIL）或固定 GPT-6 Astra（AIL）判结果/复位；训练期 RTC 学会续写已提交前缀。5 个真机任务最终评估均值 <b>98.0%</b>。</div>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>精细操作上线后仍有位姿、接触与执行误差；需要安全、省交互、不破坏 VLA 先验的真机在线 RL。</td></tr><tr><td class="q">② 问题的价值</td><td>若用少量试错就把成功率推到接近 100% 并稳定节拍，可免去反复采示教与重训大模型。</td></tr><tr><td class="q">③ 为什么能解决</td><td>强 VLA 先验 + 冻结进度分支提供进度特征；只学「已提交前缀之后」的小残差既不破坏先验又能探索；监督者负责复位，让练习可重复。</td></tr><tr><td class="q">④ 怎么解决</td><td>离线联合训动作 + 256-bin 进度头；在线冻结 VLA，gate 选择残差，twin critics + n 步 TD，训练期 RTC 续写已提交前缀；HIL 或固定 GPT-6 Astra 的 AIL。</td></tr></table></div>
-<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 流程图</a><a href="#s3">3. 关键公式与物理意义</a><a href="#s4">4. 核心代码（带物理意义注释）</a><a href="#s5">5. 实现规格（复现清单）</a><a href="#s6">6. 结果数字</a><a href="#s7">7. 坑与边界</a><a href="#s8">8. 证据级别与入口</a></nav>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>精细操作上线后仍有位姿、接触与执行误差；需要安全、省交互、不破坏 VLA 先验的真机在线 RL。</td></tr><tr><td class="q">② 问题的价值</td><td>若用少量试错就把成功率推到接近 100% 并稳定节拍，可免去反复采示教与重训大模型。</td></tr><tr><td class="q">③ 为什么能解决</td><td>强 VLA 先验 + 冻结进度分支提供进度特征；只学「已提交前缀之后」的小残差既不破坏先验又能探索；监督者负责复位，让练习可重复。</td></tr><tr><td class="q">④ 怎么解决</td><td>离线联合训动作 + 256-bin 进度头；在线冻结 VLA，gate 选择残差，twin critics + n 步时序差分（Temporal Difference，TD），训练期 RTC 续写已提交前缀；HIL 或固定 GPT-6 Astra 的 AIL。</td></tr></table></div>
+<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 模型架构与角色</a><a href="#s3">3. 流程图</a><a href="#s4">4. 关键公式与物理意义</a><a href="#s5">5. 核心代码（带物理意义注释）</a><a href="#s6">6. 实现规格（复现清单）</a><a href="#s7">7. 结果数字</a><a href="#s8">8. 坑与边界</a><a href="#s9">9. 更新与梯度边界</a><a href="#s10">10. 证据级别与入口</a><a href="#s11">11. 缩写表</a></nav>
 
 <section id="s1">
   <h2>1. 定位与论文信息<a class="hlink" href="#s1" aria-label="本节链接">#</a></h2>
@@ -80,7 +80,7 @@
 <tr><td>问题</td><td>精细操作（插头插入、装轴承、插吸管、装箱、扎带穿孔）在部署时要适应位姿/接触/执行误差；真机在线 RL 怎样才能又稳又省样本地改进？</td></tr>
 <tr><td>核心主张</td><td>离线准备得到「动作 + 任务进度」双监督的 VLA；在线阶段<b>冻结 VLA 与进度分支</b>，只更新一个轻量 actor（残差）与 twin critics；监督者（人 或 固定 GPT-6 Astra）负责判结果、复位场景与处理异常。</td></tr>
 <tr><td>作者 / 日期</td><td>GigaBrain Team（Angen Ye, Guan Huang, Hengyu Zhong 等 13 人）· arXiv:2612.26856v1 · 2026-12-16</td></tr>
-<tr><td>链接</td><td><a href="https://arxiv.org/abs/2612.26856">arXiv:2612.26856</a> · <a href="https://gigaai.cc/blog/gigabrain-r0">项目页</a> · 代码链接（论文给出 github.com/open-gigaai/giga-brain-r0）：<b>截至 2026-12-27 返回 404，论文写 “Training code will be released”</b></td></tr>
+<tr><td>链接</td><td><a href="https://arxiv.org/abs/2612.26856">arXiv:2612.26856</a> · <a href="https://gigaai.cc/blog/gigabrain-r0">项目页</a> · 代码链接（论文给出 github.com/open-gigaai/giga-brain-r0）：<b>截至 2027-01-01 返回 404，论文写 “Training code will be released”</b></td></tr>
 <tr><td>证据级别</td><td>L2：论文 §3–§4 正文、公式 (1)–(8)、表 1–3；无官方代码，本站代码为<b>依论文重建</b>（逐段标注出处）。</td></tr>
 <tr><td>与本文博客的关系</td><td>前作 <a href="giga-brain.html">GigaBrain RAMP（arXiv:2602.12099）</a> 是离线 KL-RL 闭式解 + HILR 数据采集；R0 不是 RAMP 的放大，而是把「在线」做实的另一条线：冻结 VLA + 进度特征 + 轻量 actor–critic。R0 的对比基线正是 <a href="rl-token.html">RL Token</a>（均值 90.0% vs R0 98.0%）。</td></tr>
 </table>
@@ -89,18 +89,35 @@
 <tr><th>层级</th><th>内容</th></tr>
 <tr><td>L1 计算理论</td><td>从稀疏结局与少量真实交互里改进精细接触动作。天然约束：真机试错贵、VLA 先验很强但细节不到位、动作块按已提交前缀执行不能突变；目标是在<b>不破坏先验</b>的前提下提高成功率与节拍。成功判据是任务标准的二值完成（不是进度阈值）。</td></tr>
 <tr><td>L2 表征与算法</td><td>进度头 attention-pool 出的 z_t=Pool_ψ(H_t,M_t) 作 RL 状态；冻结门 c_t 决定是否允许残差；actor 只在归一化动作空间的「未提交后缀窗口」加残差；twin critics + n 步 TD；训练期 RTC 用带时间向量 τ 的流匹配损失教模型续写已提交前缀。</td></tr>
-<tr><td>L3 实现</td><td>GigaBrain-0.7 基座；256 个进度 bin 的软标签交叉熵；gate 是单层/小型二分类器（论文未给结构）；actor/critic 为小网络（论文未给大小）；GPT-6 Astra 固定且只做判断与调用复位原语；HIL 由人给纠正动作；AIL 由固定监督者驱动完整 RSI 循环。</td></tr>
+<tr><td>L3 实现</td><td>GigaBrain-0.7 基座；256 个进度 bin 的软标签交叉熵；gate 是单层/小型二分类器（论文未给结构）；actor/critic 为小网络（论文未给大小）；GPT-6 Astra 固定且只做判断与调用复位原语；HIL 由人给纠正动作；AIL 由固定监督者驱动完整的递归自我改进（Recursive Self-Improvement，RSI）循环。</td></tr>
 </table>
                 
 </section>
 
 <section id="s2">
-  <h2>2. 流程图<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
-<div class="svgbox"><img src="gigabrain-r0-flow.svg" alt="GigaBrain-R0 在线 actor–critic 与 RTC 流程图" style="max-width:100%"></div><p class="foot">读法：上面 2 步是离线；中间 4 步是在线回合内；最后一行是 RTC 的训练损失（它训练的是 VLA 的 action head，发生在离线准备阶段）。</p>
+  <h2>2. 模型架构与角色<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
+
+<h3>模型架构与角色（§3.1–3.5；详细数据流见 §5.1）</h3>
+<table>
+<tr><th>组件</th><th>输入 → 输出（形状/接口）</th><th>训练/冻结</th><th>角色与边界</th></tr>
+<tr><td>GigaBrain-0.7 VLA 动作支路</td><td>多视角图像 + 指令 + 本体 → 基础动作块 A⁰_raw∈R^{H×d_a}（H、d_a 未给）；同时给 prefix 特征 H_t∈R^{T×D} 与 padding mask M_t∈{0,1}^T</td><td>Stage 1 离线联合训练（RTC 动作损失 + 进度头）；Stage 2 冻结</td><td>提供动作先验和任务 prefix。实际执行使用 postprocess 后的 A⁰_t；actor 只改未提交窗口。在线不再更新 VLA 参数。</td></tr>
+<tr><td>进度头（attention-pool + 256-bin 预测层）</td><td>H_t、M_t → 池化特征 z_t∈R^{D_z}；预测层 → 256 个 bin 的概率 q_t∈Δ^255</td><td>Stage 1 用进度交叉熵训练（与动作联合）；Stage 2 冻结；池化特征供 actor/critics</td><td>z_t 是 RL 状态中的任务表征；预测分布只用于执行监控，不直接作成功判据。论文未给 z 维度和 L_progress 是否 detach 的说明。</td></tr>
+<tr><td>Gate 二分类器</td><td>(z_t, 本体状态) → 概率；超过阈值且执行允许时 c_t=1</td><td>Stage 1 之后用人工标注的 actor-activation 区间单独训练；Stage 2 冻结</td><td>决定是否允许残差；gate=0 的样本仍可用于 critic，但不向 actor 回传梯度。结构、阈值、正负比例未给。</td></tr>
+<tr><td>Actor 残差小网络</td><td>(z_t, 本体, 基础动作窗口、已提交前缀与 mask) → 归一化残差 dA，只填已提交前缀后的固定窗口；与 A⁰_raw 合成后再走同一 postprocess</td><td>Stage 2 在线训练；一次 attempt 内参数快照固定，结果确认的 episode 边界才同步新参数</td><td>只改动作，不改 VLA 表征；加动作正则；gate=0 时输出不进执行也不拿 actor 梯度。网络大小、学习率未给。</td></tr>
+<tr><td>Twin critics + target critics</td><td>(z_t, 本体, 归一化/后处理后的执行窗, 已提交命令及 mask) → Q1、Q2 标量；target Q′ 输入下一状态与存下的参考命令窗</td><td>Stage 2 在线训练；target critics 慢更新（论文称双延迟深度确定性策略梯度（Twin Delayed Deep Deterministic Policy Gradient，TD3）风格；速率未给）</td><td>多步回报 + 用 target critics 对存储参考命令窗 bootstrap；不调用 target actor，也不重新过 gate。层数、宽度、学习率、batch、更新-数据比（Update-to-Data，UTD）未给。</td></tr>
+<tr><td>Replay、执行运行时与监督者</td><td>记录推理决策间的新命令窗、pending committed、累计奖励与后继观测；人/GPT-6 Astra 给结局、复位与异常处理</td><td>非学习参数；GPT-6 Astra 固定</td><td>attempt 内用固定 actor 参数，episode 边界同步；HIL/AIL 负责试验管理。递归自我改进（Recursive Self-Improvement，RSI）只循环「交互→更新→再交互」，不改监督者、不生成学习代码。</td></tr>
+</table>
+<p class="foot">上表来自正文 §3.1–3.5。训练期 RTC 的后缀损失用均方误差（Mean Squared Error，MSE）；网络大小/优化器等未给数值见 §5.2。上表把网络与非学习执行/监督组件分开，不能把 supervisor 当成被训练的策略或价值网络。</p>
+
 </section>
 
 <section id="s3">
-  <h2>3. 关键公式与物理意义<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+  <h2>3. 流程图<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+<div class="svgbox"><img src="gigabrain-r0-flow.svg" alt="GigaBrain-R0 在线 actor–critic 与 RTC 流程图" style="max-width:100%"></div><p class="foot">读法：上面 2 步是离线；中间 4 步是在线回合内；最后一行是 RTC 的训练损失（它训练的是 VLA 的 action head，发生在离线准备阶段）。</p>
+</section>
+
+<section id="s4">
+  <h2>4. 关键公式与物理意义<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
 <div class="eq">Eq.(1)  L_offline = L_action + λ_p · L_progress</div><p class="foot">物理：动作监督建立操作先验；进度监督让网络学到「还剩多远」的可复用特征，供在线 actor/critic 当状态用。</p>
 <div class="eq">Eq.(2)  L_progress = −(1/N) Σ_n Σ_b y_{n,b} log q_{n,b},  b=1..256</div><p class="foot">物理：把连续进度变成相邻两个 bin 的软标签；q 是进度头 softmax。进度估计=bin 中心的概率加权均值。</p>
 <div class="eq">Eq.(3)  z_t = Pool_ψ(H_t, M_t)</div><p class="foot">物理：H_t 是 VLA prefix 特征、M_t 是 padding mask；attention-pool 在离线时随进度监督学出，在线时冻结，作为 actor 与 critics 共用的任务表征。</p>
@@ -112,98 +129,174 @@
 
 </section>
 
-<section id="s4">
-  <h2>4. 核心代码（带物理意义注释）<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
-
-<p class="foot"><b>代码解读</b>：物理意义=在冻结先验旁边学一个「小脑」；为什么=全量在线微调贵且会遗忘，进度特征把任务进展暴露给 RL 头；出处=论文 §3.3（Eq.1–2）、§3.4（Eq.3–5）、§3.5（Eq.6–8）；<b>依论文重建，非官方源码</b>；优势=小网络+冻结 VLA，易部署；代价=要离线进度标注 + gate 标注，仍需真机交互与监督者。</p>
-
-<h3>4.1 离线：联合训练动作与进度头</h3>
-<table>
-<tr><th>变量</th><th>形状</th><th>物理意义</th></tr>
-<tr><td>obs / lang</td><td>图像 + 指令 token</td><td>当前观测与任务语言</td></tr>
-<tr><td>H</td><td>[T, d_model]</td><td>VLA prefix 的逐 token 特征（动作条件 + 观测/指令上下文）</td></tr>
-<tr><td>M</td><td>[T] bool</td><td>padding mask：哪些位置是有效 token</td></tr>
-<tr><td>action</td><td>[H_a, d_a]</td><td>成功示教的动作块</td></tr>
-<tr><td>progress</td><td>标量 ∈[0,1]</td><td>成功示教内的归一化帧位置（剔除人工干预时间段）</td></tr>
-<tr><td>y</td><td>[256]</td><td>连续 progress 在两个相邻 bin 上的软标签，其余 bin=0</td></tr>
-<tr><td>q</td><td>[256]</td><td>进度头 softmax 输出</td></tr>
-<tr><td>λ_p</td><td>标量</td><td>进度损失权重（论文未给数值）</td></tr>
-</table>
-<pre><code># 输入：成功示教 (obs, lang, action, progress)；输出：离线联合损失标量
-def offline_step(vla, progress_head, demo, lam_p):
-    # ① 动作分支：RTC 条件化的流匹配（Eq.8，见 4.2）
-    H, M = vla.prefix(demo.obs, demo.lang)        # [T,d_model]；[T]
-    L_action = vla.rtc_loss(demo.obs, demo.lang, demo.action)   # 物理：学「给已提交前缀续写动作」
-    # ② 进度分支：只看成功轨迹的有效帧
-    q = progress_head.attn_pool(H, M).softmax(-1)  # [N,256]；注意池化前的特征将留给在线 RL
-    y = soft_two_bin(demo.progress, bins=256)      # 物理：进度落在哪 = 任务完成了多少
-    L_progress = -(y * (q + 1e-8).log()).sum(-1).mean()   # Eq.2
-    return L_action + lam_p * L_progress           # Eq.1；物理：既学动作也学「还剩多远」
-</code></pre>
-<p class="foot">实现细节：进度头 = attention-pool（学习的池化 ψ）→ 预测层；<b>池化后的向量</b>被 online actor/critic 复用；预测分布本身只用于监控。另有 gate 分类器用「人工标注的 actor 可激活区间」训练（区间内=1，外=0），在线冻结，阈值论文未给。</p>
-
-<h3>4.2 在线：进度特征上的门控 actor–critic（重建）</h3>
-<table>
-<tr><th>变量</th><th>形状</th><th>物理意义</th></tr>
-<tr><td>z</td><td>[d_z]</td><td>进度头池化特征 z_t；RL 对任务的压缩状态</td></tr>
-<tr><td>s_p</td><td>[d_p]</td><td>机器人本体状态（关节/夹爪等）</td></tr>
-<tr><td>A⁰</td><td>[H_a, d_a]</td><td>VLA 基础动作块（已做命令后处理）</td></tr>
-<tr><td>Ã</td><td>[H_a, d_a]</td><td>actor 加残差后的候选块（同样过程序处理）</td></tr>
-<tr><td>c</td><td>{0,1}</td><td>冻结 gate 的二值输出</td></tr>
-<tr><td>n</td><td>int</td><td>n 步 TD 的步数（论文未给）</td></tr>
-<tr><td>r_k, γ</td><td>标量</td><td>第 k 步累计奖励；折扣</td></tr>
-<tr><td>Q1,Q2 / Q1⁻,Q2⁻</td><td>标量</td><td>twin critics / 目标 critics</td></tr>
-<tr><td>λ_reg</td><td>标量</td><td>动作正则权重（论文未给）</td></tr>
-</table>
-<pre><code># 输入：冻结 VLA+进度头、可训 actor、twin critics、replay 批次；输出：critic 与 actor 的损失
-def online_step(vla, progress_head, actor, q1, q2, q1_t, q2_t, gate, buf,
-                gamma, n, lam_reg):
-    b = buf.sample()
-    z = progress_head.pool_features(b.H, b.M)             # Eq.3：冻结特征
-    s = cat([z, b.proprio])                                # 物理：任务进度 + 本体状态 = RL 状态
-    # ① VLA 出基础块；actor 只对已提交前缀之后的窗口输出归一化残差
-    A0 = postprocess(vla.act(b.obs, b.lang))              # [H_a,d_a]
-    dA = actor(s, b.proprio, A0, b.committed_mask)        # 仅窗口内非零
-    At = insert_residual(A0, dA, after=b.committed)       # 同形状候选
-    c = gate(s)                                            # 冻结 [1]；门关闭不学 actor
-    A_exec = (1 - c) * A0 + c * At                         # Eq.4
-    # ② twin critics：状态 = z + 本体 + 归一化执行窗 + 已提交前缀及其有效掩码
-    x = critic_state(s, A_exec, b.committed, b.committed_mask)
-    # ③ n 步 TD 目标：bootstrap 只用 target critics（不调用 target actor、不重新过 gate）
-    k = min(n, b.steps_to_end)
-    ret = sum(gamma**i * b.reward[i] for i in range(k))
-    y = ret + gamma**k * min(q1_t.next(x_next), q2_t.next(x_next))
-    # ④ 只让 gate=1 的样本把梯度回传给 actor；其余样本仍学 critic
-    Lq = ((q1(x) - y).pow(2) + (q2(x) - y).pow(2)).mean()
-    La = (-(c * min(q1(x), q2(x))).mean()
-          + lam_reg * ((At - A0) * b.committed_mask).pow(2).mean())
-    return Lq, La
-</code></pre>
-<p class="foot">注：论文只给到 Eq.5 的期望回报目标与「TD3 风格 + 延迟 actor 更新 + twin critics + 多步回报 + 用记录的基础动作窗 bootstrap + actor 上加动作正则」的文字描述；上式逐行对应 §3.4 的文字，<b>不是官方 loss 公式</b>。论文未给 actor/critic 的结构、层数、学习率、batch、UTD、λ_reg、n、γ。</p>
-
-<h3>4.3 训练期 RTC 损失（Eq.6–8）</h3>
-<pre><code># 输入：动作块 A [H,d_a]、观测/指令、随机 d&lt;H、τ~U(0,1)、ε~N(0,I)；输出：标量损失
-def rtc_loss(vla, obs, lang, A):
-    H = A.shape[0]
-    d = randint(1, H - 1)                                    # 物理：前缀是从示教中切出的「已提交」段
-    tau = rand(())
-    eps = randn_like(A)
-    X = cat([A[:d], (1 - tau) * A[d:] + tau * eps[d:]], 0)   # Eq.6–7（数据→噪声）
-    tau_vec = cat([zeros(d), full((H - d,), tau)])           # 前缀 0，后缀 τ
-    v = vla.flow(X, tau_vec, obs, lang)                      # [H,d_a]
-    return mse(v[d:], eps[d:] - A[d:])                       # Eq.8；只算有效后缀
-</code></pre>
-<p class="foot">在线执行时，下一轮推理的 prefix 取「仍在等待执行的已提交命令」——包括 actor 改过的那部分；机器人实际运动只通过观测进入，不替换命令序列（§3.5）。</p>
-
-</section>
-
 <section id="s5">
-  <h2>5. 实现规格（复现清单）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
-<h3>5.1 模块与数据流（谁训练、谁冻结、输入输出）</h3><table><tr><th>模块</th><th>何时训练 / 在线状态</th><th>输入 → 输出</th><th>实现要点</th></tr><tr><td>VLA 动作支路（GigaBrain-0.7）</td><td>离线用成功示教微调；在线<b>冻结</b></td><td>多视角图像 + 指令 ℓ + 本体 → 基础动作块 A⁰_t [H_a,d_a]</td><td>动作监督 = RTC 条件化流匹配（Eq.8）；在线只读它的输出与 prefix 特征 H_t</td></tr><tr><td>进度头</td><td>离线与动作<b>联合训练</b>；在线<b>冻结</b></td><td>H_t [T,d_model] + mask M_t → q_t ∈ Δ^255</td><td>attention-pool ψ → 预测层；目标=成功示教内的归一化帧位置，剔除人工干预段；256 个均匀 bin，线性分到相邻两个 bin（Eq.2）；进度估计 = Σ_b b·q_b</td></tr><tr><td>gate 分类器</td><td>离线单独训练；在线<b>冻结</b></td><td>(pooled 特征 + 机器人状态) → c_t∈{0,1}</td><td>标签来自人工标注的 actor-activation 区间（区间内=正），再传播到其它示教；仅当预测概率超阈值且执行允许时启用残差</td></tr><tr><td>actor</td><td>在线可训（小网络）</td><td>(z_t, 本体, 基础动作窗) → 残差 ΔA（只覆盖已提交前缀后的固定窗口）</td><td>在<b>归一化动作空间</b>加残差；与 A⁰ 走同一命令后处理；训练时与推理走同一个 gate；gate=0 的样本不回传 actor 梯度</td></tr><tr><td>twin critics + targets</td><td>在线可训 / 目标网络</td><td>(z_t, 本体, 归一化后处理动作窗, 已提交前缀 + 有效 mask) → Q1,Q2</td><td>TD3 风格：twin critics、延迟 actor 更新、多步回报；bootstrap 用「存下来的基础 VLA 命令窗」，<b>不调用 target actor、不重新过 gate</b>；committed 命令留在 critic 状态里</td></tr><tr><td>replay / 运行时</td><td>在线写入</td><td>推理决策之间的 transition：新命令窗 + pending committed 命令 + 累计奖励 + 后继观测</td><td>warmup 用一小组成功+失败轨迹初始化 replay；尝试内用固定 actor 参数快照；仅在「结果确认的 episode 边界」同步新 actor 参数；执行与训练异步</td></tr><tr><td>HIL supervisor</td><td>人</td><td>观察 → 接管/纠正动作 + 成功/失败标签</td><td>人在快失败时接管；记录纠正动作</td></tr><tr><td>AIL supervisor</td><td>固定 GPT-6 Astra（不训练）</td><td>任务标准 + 图像 → outcome 标签、场景复位请求、异常恢复请求</td><td>outcome 可区分 failure / 失败后重试最终成功 / 直接成功，再映射为任务数值奖励；复位：场景复位 routine + 回零（回零是规则式）；异常三类：反馈中断（等待/重试）、接触不确定（继续尝试）、物体滑落（按新位置重规划）</td></tr></table><p class="foot">上表全部出自 §3.1–§3.5 的文字/公式；「轻量」「小网络」是论文原词，<b>没有给层数/宽度/学习率</b>。</p><h3>5.2 训练配置（论文给出 vs 未给）</h3><table><tr><th>配置项</th><th>论文给出的值 / 说明</th></tr><tr><td>输入本体 p_t 的维度</td><td>未给（论文只写 images + robot state）</td></tr><tr><td>动作块 H_a × d_a</td><td>未给；论文只说向「已提交前缀之后的固定长度窗口」加残差</td></tr><tr><td>进度 bin</td><td>256 个，均匀覆盖 [0,1]；软标签=相邻两 bin 线性分配（恰在 bin 上则 one-hot）</td></tr><tr><td>进度监督帧</td><td>只保留「标注为成功片段」的有效帧；归一化帧位置为进度目标；人工干预时间段被排除</td></tr><tr><td>损失权重 λ_p</td><td>未给（在线只训 actor+critics，λ_p 仅离线）</td></tr><tr><td>折扣 γ、n 步 TD 的 n</td><td>未给</td></tr><tr><td>actor / critic 结构、学习率、batch、UTD</td><td>全部未给</td></tr><tr><td>门控阈值、gate 的正负样本比例</td><td>未给</td></tr><tr><td>RTC 前缀 d 的采样</td><td>任意 d &lt; H（采样分布未给）；τ 的分布未给</td></tr><tr><td>动作正则权重 λ_reg</td><td>未给（论文只写「with action regularization」）</td></tr><tr><td>评估口径</td><td>每任务 N=10 次评估；成功率 = 100·k/N；评估禁用学习；统一任务时限；成功由物理标准判定，与奖励预测器独立</td></tr><tr><td>HIL 训练轮次</td><td>首次达到连续 10 次成功：plug 27 / bearing 37 / straw 41 / box 46 / zip-tie 49 episodes</td></tr><tr><td>AIL 评估</td><td>6 个任务的判奖准确率、假成功、p95 延迟；复位首次/预算内成功率、重试、时长（表 2）；不是「自主训练到 98%」的数字</td></tr></table><p class="foot"><b>缺失项（论文未给）</b>：λ_p、γ、n、λ_reg、gate 阈值、actor/critic 宽度与优化器、H_a×d_a、batch、UTD、RTC 的 d/τ 采样分布、示教小时数。</p>
+  <h2>5. 核心代码（带物理意义注释）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
+
+<p class="foot"><b>代码解读</b>：物理意义=在冻结 VLA 与进度特征旁学一个小脑，只改仍未提交的动作窗口，并把下一轮推理条件在真正要执行的 committed 命令上；为什么=全量在线微调贵且易破坏先验，进度特征提供任务表征，RTC 保证异步推理不打断正在执行的命令；出处=论文 §3.3（Eq.1–2）、§3.4（Eq.3–5）、§3.5（Eq.6–8）与 §5.1–5.2；<b>依论文重建，非官方源码</b>；优势=冻结大模型、只训小网络且 RTC 支持连续执行；代价=需要离线进度与 gate 标注、真机交互和 HIL/AIL 监督者，多处超参未公开。</p>
+<h3>4.1 离线准备变量表</h3>
+<table>
+<tr><th>变量</th><th>形状/取值</th><th>物理意义</th></tr>
+<tr><td>obs / lang</td><td>多视角图像 + 指令 token</td><td>当前观测与任务语言</td></tr>
+<tr><td>H_t / M_t</td><td>[B,T,D] / [B,T] 布尔</td><td>VLA prefix 的逐 token 特征 / padding mask；D 未给</td></tr>
+<tr><td>action</td><td>[B,H,d_a]</td><td>成功示教的归一化动作块；H、d_a 未给</td></tr>
+<tr><td>progress</td><td>[B]，值在 [0,1]</td><td>成功片段内的归一化帧位置；人工干预时间段已排除</td></tr>
+<tr><td>z_t</td><td>[B,D_z]</td><td>进度头 attention-pool 后的任务特征；之后供在线 actor/critics 复用</td></tr>
+<tr><td>q / y</td><td>[B,256] / [B,256]</td><td>256 bin 的预测概率 / 相邻两个 bin 上的软标签</td></tr>
+<tr><td>d / τ / ε</td><td>[B] int（1≤d&lt;H）/ [B] / [B,H,d_a]</td><td>每条样本的已提交前缀长度 / 流时间 / 高斯噪声</td></tr>
+<tr><td>X^τ / τ_vec</td><td>[B,H,d_a] / [B,H]</td><td>前缀保持为 A、后缀线性加噪的输入 / 每位置时间向量（前缀 0、后缀 τ）</td></tr>
+<tr><td>v_θ / λ_p</td><td>[B,H,d_a] 输出 / 标量</td><td>VLA 流场预测速度 / 进度损失权重（未给数值）</td></tr>
+</table>
+<h3>4.2 在线适配变量表</h3>
+<table>
+<tr><th>变量</th><th>形状/取值</th><th>物理意义</th></tr>
+<tr><td>z / s_p</td><td>[B,D_z] / [B,D_p]</td><td>冻结进度头的池化特征 / 机器人本体状态（位置、速度等；D_p 未给）</td></tr>
+<tr><td>A⁰_raw / A⁰</td><td>[B,H_a,d_a] / [B,H_a,d_a]</td><td>VLA 基础动作块（归一化空间）/ 同一 postprocess 后的 base 候选</td></tr>
+<tr><td>dA / Ã_raw / Ã</td><td>[B,H_a,d_a] / 同左 / 同左</td><td>actor 的归一化残差 / 插入未提交窗口后的动作块 / postprocess 后的 adjusted 候选</td></tr>
+<tr><td>mod_mask</td><td>[B,H_a] 布尔</td><td>可修改的固定窗口与关节；已提交前缀不在其中</td></tr>
+<tr><td>committed / committed_mask</td><td>[B,H_a,d_a] / [B,H_a] 布尔</td><td>pending 已提交命令 / 其有效位置；critic 状态会保留它们</td></tr>
+<tr><td>c_t</td><td>[B]，取值 {0,1}</td><td>冻结 gate 的启用开关；1 才能用 Ã，0 用 A⁰。阈值未给</td></tr>
+<tr><td>A_exec</td><td>[B,H_a,d_a]</td><td>(1−c)A⁰+c·Ã 的最终执行命令（Eq.4）；critic 以此为动作条件</td></tr>
+<tr><td>rewards / steps_to_end</td><td>[B,n] / [B]</td><td>推理决策之间的累计奖励窗 / 距终止的步数，用来构造 n 步 target</td></tr>
+<tr><td>next_ref / next_committed</td><td>[B,H_a,d_a] / [B,H_a,d_a]</td><td>下一状态存下的参考命令窗（自主 rollout 为 postprocess 后的基础 VLA 命令）/ 下一状态已提交命令</td></tr>
+<tr><td>Q1,Q2 / Q′1,Q′2</td><td>[B] 标量</td><td>twin critics / 目标 critics；target 用 next_ref 与 next_committed，无 target actor/gate</td></tr>
+<tr><td>n, γ, λ_reg</td><td>int / 标量 / 标量</td><td>n 步回报长度 / 折扣 / 动作正则权重；均未给</td></tr>
+</table>
+<h3>4.3 完整调用链（离线 RTC/进度联合训练 + 在线 gated actor–critic，重建）</h3>
+<pre><code>import torch
+import torch.nn.functional as F
+
+# 输入：vla、obs/lang、动作块 A [B,H,d_a]；输出：RTC 标量 MSE（Eq.8）
+# 为什么：训练期必须让模型学会在已有已提交前缀下续写后缀，而不是重画整个 chunk
+# 用途：Stage 1 的 L_action；对 VLA flow 输出做梯度更新，只监督有效后缀
+def rtc_loss(vla, obs, lang, A):
+    B, H, d_a = A.shape
+    d = torch.randint(1, H, (B,), device=A.device)                 # [B]；前缀长度 d&lt;H
+    tau = torch.rand(B, device=A.device)                           # [B]；流时间
+    eps = torch.randn_like(A)                                     # [B,H,d_a]
+    pos = torch.arange(H, device=A.device).unsqueeze(0)            # [1,H]
+    prefix = pos &lt; d.unsqueeze(1)                                 # [B,H] bool
+    t = tau.view(B, 1, 1)
+    X = torch.where(prefix.unsqueeze(-1), A, (1.0 - t) * A + t * eps)  # [B,H,d_a]
+    zeros = torch.zeros_like(tau).unsqueeze(1).expand(B, H)
+    tau_vec = torch.where(prefix, zeros, tau.unsqueeze(1).expand(B, H))  # [B,H]
+    v = vla.flow(X, tau_vec, obs, lang)                           # [B,H,d_a]
+    suffix = (~prefix).to(A.dtype).unsqueeze(-1)                  # [B,H,1]
+    numerator = (suffix * (v - (eps - A)).pow(2)).sum()
+    denominator = suffix.sum() * d_a                              # 后缀位置数 × 动作维
+    return numerator / denominator.clamp_min(1.0)
+
+# 输入：vla、progress_head、demo（obs/lang/action/progress）、λ_p；输出：联合标量损失
+# 为什么：动作监督建立操作先验，进度监督让 attention-pool 学出可复用任务特征
+# 用途：Stage 1 联合训练 VLA 与进度头；H 保留到 loss 计算，未额外 detach
+def offline_step(vla, progress_head, demo, lam_p):
+    H_feat, M = vla.prefix(demo.obs, demo.lang)                   # [B,T,D] / [B,T]
+    z = progress_head.pool(H_feat, M)                             # [B,D_z]
+    q = torch.softmax(progress_head.predict(z), dim=-1)           # [B,256]
+    y = soft_two_bin(demo.progress)                                # [B,256] 软标签
+    L_progress = -(y * (q + 1e-8).log()).sum(dim=-1).mean()        # Eq.2
+    L_action = rtc_loss(vla, demo.obs, demo.lang, demo.action)     # Eq.8
+    return L_action + lam_p * L_progress                           # Eq.1
+
+# 输入：target/online 两个 Module、系数 τ；输出：target 参数原地更新
+# 为什么：target critics 需要慢更新以稳定 TD 目标；用途：每次 critic 更新后调用；τ 未给
+def soft_update(target, online, tau):
+    with torch.no_grad():
+        for p_t, p_o in zip(target.parameters(), online.parameters()):
+            p_t.mul_(1.0 - tau).add_(p_o, alpha=tau)
+
+# 输入：冻结 vla/progress_head/gate，在线 actor/twin Q/target Q，replay batch、两套 optimizer、cfg
+# batch.obs/next_obs、lang/next_lang、proprio/next_proprio、rewards [B,n]、steps_to_end [B]、
+# committed/next_committed [B,H_a,d_a]、committed_mask/next_committed_mask [B,H_a]、
+# next_ref [B,H_a,d_a]、mod_mask [B,H_a]、exec_allowed [B]；输出：(Lq, La) 两个标量
+# 为什么：critic 学多步价值，actor 只通过冻结 gate 的候选改动作；gate=0 的样本留给 critic
+# 用途：Stage 2 一次更新；actor/critic 各用自己的 optimizer，延迟 actor 更新用 actor_delay 控制
+def online_update(vla, progress_head, gate, actor, q1, q2, q1_t, q2_t, batch,
+                  actor_opt, critic_opt, cfg, step):
+    with torch.no_grad():
+        H_cur, M_cur = vla.prefix(batch.obs, batch.lang)          # [B,T,D] / [B,T]
+        z = progress_head.pool(H_cur, M_cur)                       # [B,D_z]；Eq.3
+        A0_raw = vla.act(batch.obs, batch.lang)                    # [B,H_a,d_a]；基础动作
+        A0 = postprocess(A0_raw, cfg)                              # [B,H_a,d_a]
+        gate_prob = gate(z, batch.proprio)                         # [B]；冻结 gate
+        c = ((gate_prob &gt; cfg.gate_threshold) &amp; batch.exec_allowed).to(A0.dtype)  # [B]
+        H_next, M_next = vla.prefix(batch.next_obs, batch.next_lang)
+        z_next = progress_head.pool(H_next, M_next)                # [B,D_z]
+    dA = actor(z, batch.proprio, A0_raw, batch.mod_mask)          # [B,H_a,d_a]；归一化残差
+    At_raw = insert_residual(A0_raw, dA, batch.mod_mask)          # [B,H_a,d_a]；只改未提交窗口
+    At = postprocess(At_raw, cfg)                                 # [B,H_a,d_a]；与 A0 同一后处理
+    c3 = c.view(-1, 1, 1)
+    A_exec = (1.0 - c3) * A0 + c3 * At                            # Eq.4；[B,H_a,d_a]
+    q1_val = q1(z, batch.proprio, A_exec.detach(), batch.committed, batch.committed_mask)  # [B]
+    q2_val = q2(z, batch.proprio, A_exec.detach(), batch.committed, batch.committed_mask)  # [B]
+    n = cfg.n
+    k = torch.minimum(torch.full_like(batch.steps_to_end, n), batch.steps_to_end)  # [B]
+    idx = torch.arange(n, device=A0.device)                       # [n]
+    valid = (idx.unsqueeze(0) &lt; k.unsqueeze(1)).to(A0.dtype)      # [B,n]
+    disc = (cfg.gamma ** idx).to(A0.dtype).unsqueeze(0)           # [1,n]
+    returns = (batch.rewards * disc * valid).sum(dim=1)           # [B]
+    with torch.no_grad():
+        qn1 = q1_t(z_next, batch.next_proprio, batch.next_ref,
+                   batch.next_committed, batch.next_committed_mask)  # [B]
+        qn2 = q2_t(z_next, batch.next_proprio, batch.next_ref,
+                   batch.next_committed, batch.next_committed_mask)  # [B]
+        target = returns + (cfg.gamma ** k) * torch.minimum(qn1, qn2)  # [B]；无 target actor/gate
+    Lq = F.mse_loss(q1_val, target) + F.mse_loss(q2_val, target)
+    q_actor = torch.minimum(q1(z, batch.proprio, A_exec, batch.committed, batch.committed_mask),
+                            q2(z, batch.proprio, A_exec, batch.committed, batch.committed_mask))  # [B]；gate 先于 critic
+    reg = (dA * batch.mod_mask.unsqueeze(-1)).pow(2).mean()       # 归一化残差正则；形式为重建
+    La = -q_actor.mean() + cfg.lam_reg * reg                      # gate=0 时 A_exec=A0，无 actor 梯度
+    critic_opt.zero_grad()
+    Lq.backward()
+    critic_opt.step()
+    if step % cfg.actor_delay == 0:                               # TD3 风格延迟 actor 更新；步数未给
+        actor_opt.zero_grad()
+        La.backward()
+        actor_opt.step()
+    soft_update(q1_t, q1, cfg.target_tau)                         # target 更新率未给
+    soft_update(q2_t, q2, cfg.target_tau)
+    return Lq.detach(), La.detach()
+
+# 输入：cfg 与外部工厂；输出：完成离线准备与在线训练后的 actor
+# 为什么：明确两阶段依赖：先联合学 VLA/进度头，再冻结、单独训 gate，最后在线只训 actor/critics
+# 用途：展示 Eq.1–8 的调用关系与参数归属；数据采集与 HIL/AIL 管理在外部 runtime
+def main():
+    cfg = load_config()
+    vla = load_vla(cfg)
+    progress_head = load_progress_head(cfg)
+    offline_opt = make_optimizer(list(vla.parameters()) + list(progress_head.parameters()), cfg)
+    for demo in load_demos(cfg):
+        loss = offline_step(vla, progress_head, demo, cfg.lam_p)
+        offline_opt.zero_grad()
+        loss.backward()
+        offline_opt.step()
+    freeze(vla)
+    freeze(progress_head)
+    gate = train_gate_from_frozen(vla, progress_head, cfg)        # 论文：用冻结 z_t + 本体单独训 gate
+    freeze(gate)
+    actor = make_actor(cfg)
+    q1, q2 = make_twin_critics(cfg)
+    q1_t, q2_t = copy_networks(q1, q2)
+    actor_opt = make_optimizer(list(actor.parameters()), cfg)
+    critic_opt = make_optimizer(list(q1.parameters()) + list(q2.parameters()), cfg)
+    replay = load_warmup_replay(cfg)
+    for step, b in enumerate(replay_loader(replay, cfg)):
+        online_update(vla, progress_head, gate, actor, q1, q2, q1_t, q2_t, b,
+                      actor_opt, critic_opt, cfg, step)
+    return actor
+
+main()
+</code></pre>
+<p class="foot"><b>边界说明</b>：① Stage 1 按“jointly training”把 VLA 与进度头一起反传；论文没有单独说 L_progress 对 prefix 特征 detach，本重建不额外 detach，并把 VLA 全部参数列入 offline optimizer，是否只训 action head/冻结视觉语言骨干论文未展开，实际参数组须以原文/未来官方实现为准；② gate 是冻结的独立分类器，代码把它作为 Module 调用但不更新；③ actor loss 把固定 gate 用于候选执行动作，gate=0 时 A_exec=A0、没有 actor 路径，但样本仍通过 Lq 更新 critics；④ target 只调用 target critics，输入是存下的基础参考窗与已提交命令，没有 target actor 或重新过 gate；⑤ 目标用 next_ref 是依据论文“bootstrap on stored reference command windows”的重建接口；⑥ 论文未给 λ_p、γ、n、λ_reg、gate 阈值、actor/critic 宽度与学习率、batch、UTD、H_a×d_a、RTC 的 d/τ 采样分布、target 更新率、warmup 数据量，均由 cfg 提供而不能当论文默认值。</p>
+
 </section>
 
 <section id="s6">
-  <h2>6. 结果数字<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
+  <h2>6. 实现规格（复现清单）<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
+<h3>5.1 模块与数据流（谁训练、谁冻结、输入输出）</h3><table><tr><th>模块</th><th>何时训练 / 在线状态</th><th>输入 → 输出</th><th>实现要点</th></tr><tr><td>VLA 动作支路（GigaBrain-0.7）</td><td>离线用成功示教微调；在线<b>冻结</b></td><td>多视角图像 + 指令 ℓ + 本体 → 基础动作块 A⁰_t [H_a,d_a]</td><td>动作监督 = RTC 条件化流匹配（Eq.8）；在线只读它的输出与 prefix 特征 H_t</td></tr><tr><td>进度头</td><td>离线与动作<b>联合训练</b>；在线<b>冻结</b></td><td>H_t [T,d_model] + mask M_t → q_t ∈ Δ^255</td><td>attention-pool ψ → 预测层；目标=成功示教内的归一化帧位置，剔除人工干预段；256 个均匀 bin，线性分到相邻两个 bin（Eq.2）；进度估计 = Σ_b b·q_b</td></tr><tr><td>gate 分类器</td><td>离线单独训练；在线<b>冻结</b></td><td>(pooled 特征 + 机器人状态) → c_t∈{0,1}</td><td>标签来自人工标注的 actor-activation 区间（区间内=正），再传播到其它示教；仅当预测概率超阈值且执行允许时启用残差</td></tr><tr><td>actor</td><td>在线可训（小网络）</td><td>(z_t, 本体, 基础动作窗) → 残差 ΔA（只覆盖已提交前缀后的固定窗口）</td><td>在<b>归一化动作空间</b>加残差；与 A⁰ 走同一命令后处理；训练时与推理走同一个 gate；gate=0 的样本不回传 actor 梯度</td></tr><tr><td>twin critics + targets</td><td>在线可训 / 目标网络</td><td>(z_t, 本体, 归一化后处理动作窗, 已提交前缀 + 有效 mask) → Q1,Q2</td><td>TD3 风格：twin critics、延迟 actor 更新、多步回报；bootstrap 用「存下来的基础 VLA 命令窗」，<b>不调用 target actor、不重新过 gate</b>；committed 命令留在 critic 状态里</td></tr><tr><td>replay / 运行时</td><td>在线写入</td><td>推理决策之间的 transition：新命令窗 + pending committed 命令 + 累计奖励 + 后继观测</td><td>warmup 用一小组成功+失败轨迹初始化 replay；尝试内用固定 actor 参数快照；仅在「结果确认的 episode 边界」同步新 actor 参数；执行与训练异步</td></tr><tr><td>HIL supervisor</td><td>人</td><td>观察 → 接管/纠正动作 + 成功/失败标签</td><td>人在快失败时接管；记录纠正动作</td></tr><tr><td>AIL supervisor</td><td>固定 GPT-6 Astra（不训练）</td><td>任务标准 + 图像 → outcome 标签、场景复位请求、异常恢复请求</td><td>outcome 可区分 failure / 失败后重试最终成功 / 直接成功，再映射为任务数值奖励；复位：场景复位 routine + 回零（回零是规则式）；异常三类：反馈中断（等待/重试）、接触不确定（继续尝试）、物体滑落（按新位置重规划）</td></tr></table><p class="foot">上表全部出自 §3.1–§3.5 的文字/公式；「轻量」「小网络」是论文原词，<b>没有给层数/宽度/学习率</b>。</p><h3>5.2 训练配置（论文给出 vs 未给）</h3><table><tr><th>配置项</th><th>论文给出的值 / 说明</th></tr><tr><td>输入本体 p_t 的维度</td><td>未给（论文只写 images + robot state）</td></tr><tr><td>动作块 H_a × d_a</td><td>未给；论文只说向「已提交前缀之后的固定长度窗口」加残差</td></tr><tr><td>进度 bin</td><td>256 个，均匀覆盖 [0,1]；软标签=相邻两 bin 线性分配（恰在 bin 上则 one-hot）</td></tr><tr><td>进度监督帧</td><td>只保留「标注为成功片段」的有效帧；归一化帧位置为进度目标；人工干预时间段被排除</td></tr><tr><td>损失权重 λ_p</td><td>未给（在线只训 actor+critics，λ_p 仅离线）</td></tr><tr><td>折扣 γ、n 步 TD 的 n</td><td>未给</td></tr><tr><td>actor / critic 结构、学习率、batch、UTD</td><td>全部未给</td></tr><tr><td>门控阈值、gate 的正负样本比例</td><td>未给</td></tr><tr><td>RTC 前缀 d 的采样</td><td>任意 d &lt; H（采样分布未给）；τ 的分布未给</td></tr><tr><td>动作正则权重 λ_reg</td><td>未给（论文只写「with action regularization」）</td></tr><tr><td>评估口径</td><td>每任务 N=10 次评估；成功率 = 100·k/N；评估禁用学习；统一任务时限；成功由物理标准判定，与奖励预测器独立</td></tr><tr><td>HIL 训练轮次</td><td>首次达到连续 10 次成功：plug 27 / bearing 37 / straw 41 / box 46 / zip-tie 49 episodes</td></tr><tr><td>AIL 评估</td><td>6 个任务的判奖准确率、假成功、p95 延迟；复位首次/预算内成功率、重试、时长（表 2）；不是「自主训练到 98%」的数字</td></tr></table><p class="foot"><b>缺失项（论文未给）</b>：λ_p、γ、n、λ_reg、gate 阈值、actor/critic 宽度与优化器、H_a×d_a、batch、UTD、RTC 的 d/τ 采样分布、示教小时数。</p>
+</section>
+
+<section id="s7">
+  <h2>7. 结果数字<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>实验</th><th>数字（原文）</th><th>出处</th></tr>
@@ -217,13 +310,13 @@ def rtc_loss(vla, obs, lang, A):
 
 </section>
 
-<section id="s7">
-  <h2>7. 坑与边界<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
+<section id="s8">
+  <h2>8. 坑与边界<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
 
 <ul>
 <li><b>RSI 不是「模型改自己代码」</b>：论文 §3.1 明确「recursive self-improvement 指交互→更新→再交互的重复循环，不需要改监督者或生成新的学习代码」，被更新的只有 actor + critics；监督者 GPT-6 Astra 固定。</li>
 <li><b>进度 ≠ 成功</b>：成功判定走任务显式标准；进度估计只在轨迹里给稠密监控/特征，论文 §4.4 还展示失败轨迹上进度可能上升。</li>
-<li><b>无官方代码</b>（2026-12-27 查 404）；上面的 actor/critic 伪代码是文字重建，别当实现照抄。</li>
+<li><b>无官方代码</b>（2027-01-01 复查 404）；上面的 actor/critic 伪代码是文字重建，别当实现照抄。</li>
 <li><b>超参缺口大</b>：λ_p、γ、n、λ_reg、actor/critic 宽度与学习率、gate 阈值全部未给。</li>
 <li><b>AIL 慢</b>：判奖 &gt;10 s、复位 &gt;200 s（论文原话），且部分异常状态处理不了；HIL 更快但离不开人。</li>
 <li><b>评估样本小</b>：主表每任务 N=10 次评估；论文自述 future work 要量化组件级增益与重复运行可靠性。</li>
@@ -231,11 +324,50 @@ def rtc_loss(vla, obs, lang, A):
 
 </section>
 
-<section id="s8">
-  <h2>8. 证据级别与入口<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
+<section id="s9">
+  <h2>9. 更新与梯度边界<a class="hlink" href="#s9" aria-label="本节链接">#</a></h2>
 
-<div class="warn">L2：arXiv:2612.26856v1 正文（§3–§4，Eq.1–8，表 1–3）。代码仓库链接 404（截至 2026-12-27）；代码块为依论文重建。</div>
+<h3>更新与梯度边界（Stage 1–2）</h3>
+<table>
+<tr><th>阶段/对象</th><th>损失或信号</th><th>更新/冻结与优化器归属</th><th>梯度边界/未知项</th></tr>
+<tr><td>Stage 1：VLA 动作支路</td><td>L_action = L_RTC（Eq.8）在有效后缀上的 MSE；与 L_progress 相加（Eq.1）</td><td>Stage 1 离线联合训练，更新 VLA 与进度头；优化器配置未给</td><td>RTC 前缀保持干净且不进入 loss，只有后缀位置/动作维回传；L_progress 经 H_t 是否回写 VLA，论文只写 jointly training，未单列 stop-gradient，重建不额外加 detach。</td></tr>
+<tr><td>Stage 1：进度头</td><td>L_progress：软标签 256-bin 交叉熵（Eq.2）</td><td>与动作联合训练；attention-pool 与预测层属于进度头，之后冻结</td><td>只对成功片段的有效帧计 loss，人工干预时间段排除；z_t 是池化特征，q_t 是监控输出，二者不混。λ_p 未给。</td></tr>
+<tr><td>Stage 1 后半：Gate</td><td>二元分类损失（来自人工 actor-activation 区间标签及传播标签）</td><td>用冻结的 z_t 与本体状态单独训练；在线冻结；结构、阈值未给</td><td>gate 参数不接收 actor/critic 梯度；标签是人工动作区间，不是任务成功标签。论文未给阈值与类别平衡。</td></tr>
+<tr><td>Stage 2：Actor</td><td>带固定 gate 的候选 Q 目标 + λ_reg·动作正则；期望回报 J 见 Eq.5</td><td>只更新 actor 小网络；actor 在一个 attempt 内固定，结果确认的 episode 边界同步；延迟 actor 更新是 TD3 风格</td><td>gate=0 的样本只用于 critic，不把动作输出梯度传给 actor；参考 VLA、进度头、gate 都不更新。λ_reg、网络结构、学习率、优化器未给。</td></tr>
+<tr><td>Stage 2：Twin critics / target critics</td><td>Q 回归到多步回报 + γ^k·min(target Q1, target Q2)；target 用存储的参考命令窗</td><td>在线更新 twin critics；target critics 慢更新；不调用 target actor，也不重新过 gate</td><td>目标只用 target critics，没有目标 actor 路径；replay 的 committed commands 保留在 critic 状态。γ、n、UTD、延迟步数、target 更新率、batch 未给；无公开实现。</td></tr>
+<tr><td>Stage 2：执行期 RTC 前缀</td><td>下一轮 prefix = 仍在 pending 的已提交命令（含 actor 修正）</td><td>不改参数；只影响推理条件</td><td>机器人实际运动通过观测进入，不替换 committed command。RTC 的训练损失在 Stage 1，在线 RTC 是推理/执行协调，不是额外 RL 损失。</td></tr>
+<tr><td>监督者与数据</td><td>HIL 人工动作/结局，或 AIL 固定 GPT-6 Astra 的结局、复位/异常请求；结局映射任务奖励</td><td>不训练；GPT-6 Astra 固定；HIL/AIL 只产生数据与试验管理动作</td><td>奖励不由进度头生成，成功以任务标准为准；复位/回零不由策略梯度更新。AIL 的 RSI 是交互循环，不是改监督者或生成代码。</td></tr>
+</table>
+<p class="foot">论文未给：λ_p、γ、n、λ_reg、gate 阈值、actor/critic 宽度/层数/学习率/batch/UTD、H_a×d_a、RTC 的 d/τ 采样分布、warmup 数据量。代码块按 §3.3–3.5 与 §5.1 重建，不是官方源码。</p>
+
+</section>
+
+<section id="s10">
+  <h2>10. 证据级别与入口<a class="hlink" href="#s10" aria-label="本节链接">#</a></h2>
+
+<div class="warn">L2：arXiv:2612.26856v1 正文（§3–§4，Eq.1–8，表 1–3）。代码仓库链接 404（截至 2027-01-01 复核）；代码块为依论文重建。</div>
 <p class="foot">相关：<a href="giga-brain.html">GigaBrain RAMP（离线 KL-RL）</a> ｜ <a href="rl-token.html">RL Token（在线小 actor–critic 的来源）</a> ｜ <a href="index.html">Wiki 索引</a> ｜ <a href="../wam-rl-posttraining.html">博客：RL 后训练</a></p>
+
+</section>
+
+<section id="s11">
+  <h2>11. 缩写表<a class="hlink" href="#s11" aria-label="本节链接">#</a></h2>
+
+<table>
+<tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+<tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作模型</td></tr>
+<tr><td>WAM</td><td>World-Action Model</td><td>世界-动作模型</td></tr>
+<tr><td>RL</td><td>Reinforcement Learning</td><td>强化学习</td></tr>
+<tr><td>HIL</td><td>Human-in-the-Loop</td><td>人在回路</td></tr>
+<tr><td>AIL</td><td>Agent-in-the-Loop</td><td>智能体在回路</td></tr>
+<tr><td>RSI</td><td>Recursive Self-Improvement</td><td>递归自我改进</td></tr>
+<tr><td>RTC</td><td>Training-Time Action Conditioning</td><td>训练期动作条件化</td></tr>
+<tr><td>TD</td><td>Temporal Difference</td><td>时序差分</td></tr>
+<tr><td>TD3</td><td>Twin Delayed Deep Deterministic Policy Gradient</td><td>双延迟深度确定性策略梯度</td></tr>
+<tr><td>MSE</td><td>Mean Squared Error</td><td>均方误差</td></tr>
+<tr><td>UTD</td><td>Update-to-Data ratio</td><td>更新-数据比</td></tr>
+</table>
+<p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型后训练实现版</a></p>
 
 </section>
 

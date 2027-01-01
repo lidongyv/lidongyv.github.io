@@ -10,8 +10,8 @@
 <div class="wrap">
 <header class="hero">
   <h1>PIVOT 精读：用信任域流匹配优化（TRFO）做真实机器人迭代后训练</h1>
-  <p class="sub">异质部署数据（示教 + 纠正 + 自主 rollout）→ 稀疏二值结局 → 分布式价值专家 → 带符号优势加权 / 信任域拒斥的流匹配损失</p>
-  <p class="meta">L2（正文 + Appendix 6.4–6.10 与 Algorithm 1；未找到公开代码） · <a href="https://arxiv.org/abs/2612.13002">arXiv:2612.13002</a> · 2026-12-08 · Shenghan Lin 等 9 人（Tsinghua IIIS / Shanghai Qi Zhi Institute / PokeBot）· 项目页 linshey.com/pivot/ · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+  <p class="sub">面向视觉-语言-动作模型（Vision-Language-Action，VLA）与世界-动作模型（World-Action Model，WAM）的强化学习（Reinforcement Learning，RL）后训练，用信任域流匹配优化（Trust-Region Flow Matching Optimization，TRFO）：异质部署数据（示教 + 纠正 + 自主 rollout）→ 稀疏二值结局 → 分布式价值专家 → 带符号优势加权 / 信任域拒斥的流匹配损失</p>
+  <p class="meta">L2（正文 + Appendix 6.4–6.10 与 Algorithm 1；截至 2027-01-01 未找到公开代码） · <a href="https://arxiv.org/abs/2612.13002">arXiv:2612.13002</a> · 2026-12-08 · Shenghan Lin 等 9 人（Tsinghua IIIS / Shanghai Qi Zhi Institute / PokeBot）· 项目页 linshey.com/pivot/ · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a>
@@ -41,9 +41,9 @@
   <a href="native-rua.html">Native-RUA</a>
 </nav>
 
-<div class="tldr"><strong>30 秒速览</strong> · 把示教、人纠正、自主成功/失败 rollout 都放进一个流匹配损失：<b>正优势按 Â 加权模仿，负优势按 (1−ℓ_θ/(ηℓ_ref+ε)) 渐变拒斥</b>；价值是共享 VLM prefix KV 的 512-bin 分布式专家。4 个双臂接触任务 3 轮内单调提升。</div>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>真机部署数据是异质的（示教、人纠正、自主成功/失败 rollout），怎样稳定转成策略改进？</td></tr><tr><td class="q">② 问题的价值</td><td>能把每次部署产生的失败与纠正都变成下一次提升，而不是丢掉或只做模仿。</td></tr><tr><td class="q">③ 为什么能解决</td><td>稀疏二值结局可用共享 VLM 的分布式价值头变成稠密带符号优势；flow 策略没有可算似然比，但逐样本流匹配损失差可当局部置信度。</td></tr><tr><td class="q">④ 怎么解决</td><td>512-bin 价值专家 + chunk bootstrap → Â（Gaussian σ=15 平滑）；TRFO <code>sg(w)·ℓ_θ</code>，正优势加权模仿、负优势 <code>Â·max(0,1−ℓ_θ/(ηℓ_ref+ε))</code> 信任域拒斥；部署用时间对齐松弛 + QP 拼接。</td></tr></table></div>
-<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 流程图</a><a href="#s3">3. 关键公式与物理意义</a><a href="#s4">4. 核心代码（带物理意义注释）</a><a href="#s5">5. 实现规格（复现清单）</a><a href="#s6">6. 结果数字</a><a href="#s7">7. 坑与边界</a><a href="#s8">8. 证据级别与入口</a></nav>
+<div class="tldr"><strong>30 秒速览</strong> · 把示教、人纠正、自主成功/失败 rollout 都放进一个流匹配损失：<b>正优势按 Â 加权模仿，负优势按 (1−ℓ_θ/(ηℓ_ref+ε)) 渐变拒斥</b>；价值是共享视觉-语言模型 prefix 键值缓存的 512-bin 分布式专家。4 个双臂接触任务 3 轮内单调提升。</div>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>真机部署数据是异质的（示教、人纠正、自主成功/失败 rollout），怎样稳定转成策略改进？</td></tr><tr><td class="q">② 问题的价值</td><td>能把每次部署产生的失败与纠正都变成下一次提升，而不是丢掉或只做模仿。</td></tr><tr><td class="q">③ 为什么能解决</td><td>稀疏二值结局可用共享视觉-语言模型的分布式价值头变成稠密带符号优势；flow 策略没有可算似然比，但逐样本流匹配损失差可当局部置信度。</td></tr><tr><td class="q">④ 怎么解决</td><td>512-bin 价值专家 + chunk bootstrap → Â（Gaussian σ=15 平滑）；TRFO <code>sg(w)·ℓ_θ</code>，正优势加权模仿、负优势 <code>Â·max(0,1−ℓ_θ/(ηℓ_ref+ε))</code> 信任域拒斥；部署用时间对齐松弛 + 二次规划拼接。</td></tr></table></div>
+<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 模型架构与角色</a><a href="#s3">3. 流程图</a><a href="#s4">4. 关键公式与物理意义</a><a href="#s5">5. 核心代码（带物理意义注释）</a><a href="#s6">6. 实现规格（复现清单）</a><a href="#s7">7. 结果数字</a><a href="#s8">8. 坑与边界</a><a href="#s9">9. 更新与梯度边界</a><a href="#s10">10. 证据级别与入口</a><a href="#s11">11. 缩写表</a></nav>
 
 <section id="s1">
   <h2>1. 定位与论文信息<a class="hlink" href="#s1" aria-label="本节链接">#</a></h2>
@@ -53,26 +53,44 @@
 <tr><td>问题</td><td>真机后训练的数据是异质的：人工示教、人纠正、自主成功/失败 rollout 混在一起，怎么变成稳定、单调的策略改进？</td></tr>
 <tr><td>核心主张</td><td>不估 flow 策略的似然比：直接用当前策略与冻结参考策略的<b>逐样本流匹配损失差</b>做信任域代理。正优势 → 加权模仿；负优势 → 在 ℓ_θ/(ηℓ_ref) 还小的时候「推开」，超过信任域就停止。示教/纠正自动退化为监督流匹配。</td></tr>
 <tr><td>作者 / 日期</td><td>Shenghan Lin, Qicheng Xu, Zhecheng Yuan, Xiangchen Tian, Chenhao Lu 等 9 人 · arXiv:2612.13002v1 · 2026-12-08</td></tr>
-<tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2612.13002">arXiv:2612.13002</a> · <a href="https://linshey.com/pivot/">项目页</a>（只找到视频/图；页面无 github 链接）· <b>未找到公开代码</b>，本文按 Algorithm 1 重建</td></tr>
+<tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2612.13002">arXiv:2612.13002</a> · <a href="https://linshey.com/pivot/">项目页</a>（只找到页面/视频/图；2027-01-01 复查页面无 github 链接）· <b>未找到公开代码</b>，本文按 Algorithm 1 重建</td></tr>
 <tr><td>证据级别</td><td>L2：正文 §2（Eq.1–3）+ Appendix 6.4–6.10（架构、损失、超参、完整算法）</td></tr>
 </table>
 <h3>Marr 三层</h3>
 <table>
 <tr><th>层级</th><th>内容</th></tr>
 <tr><td>L1 计算理论</td><td>从真实部署产生的成功/失败/纠正经验中改进接触密集的双臂操作策略。天然约束：只拿得到稀疏二值结局；flow 策略没有闭式似然；异质数据中既不能丢掉失败经验，也不能被失败样本推出先验分布。</td></tr>
-<tr><td>L2 表征与算法</td><td>chunk 级分布式 TD 价值 V(o)（512 categorical bins）→ 对每条 transition 标带符号优势 Â → TRFO：正优势按 Â 加权流匹配、负优势按 (1−ℓ_θ/(ηℓ_ref+ε)) 衰减的拒斥；示教/纠正的 Â 恒为 1（纯模仿）。</td></tr>
-<tr><td>L3 实现</td><td>π0.5 backbone；价值专家 = Gemma decoder 共享 VLM prefix KV-cache + 聚合 token e_V + 残差 MLP（hidden 1024 / 2 blocks）；H=40、γ=0.998、η=1.1、α=0.2、b∈[−5,5]、K=512、σ=15、UTD≈1@30Hz；部署加 temporal alignment relaxation 的 chunk 混合。</td></tr>
+<tr><td>L2 表征与算法</td><td>chunk 级分布式时序差分（Temporal Difference，TD）价值 V(o)（512 categorical bins）→ 对每条 transition 标带符号优势 Â → TRFO：正优势按 Â 加权流匹配、负优势按 (1−ℓ_θ/(ηℓ_ref+ε)) 衰减的拒斥；示教/纠正的 Â 恒为 1（纯模仿）。</td></tr>
+<tr><td>L3 实现</td><td>π0.5 backbone；价值专家 = Gemma decoder 共享视觉语言模型（Vision-Language Model，VLM）prefix KV（Key-Value，键值）缓存 + 聚合 token e_V + 残差多层感知机（Multi-Layer Perceptron，MLP）（hidden 1024 / 2 blocks）；H=40、γ=0.998、η=1.1、α=0.2、b∈[−5,5]、K=512、σ=15、更新-数据比（Update-to-Data，UTD）≈1@30Hz；部署加 temporal alignment relaxation 的 chunk 混合。</td></tr>
 </table>
                 
 </section>
 
 <section id="s2">
-  <h2>2. 流程图<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
-<div class="svgbox"><img src="pivot-flow.svg" alt="PIVOT 迭代后训练与 TRFO 流程图" style="max-width:100%"></div>
+  <h2>2. 模型架构与角色<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
+
+<h3>模型架构与角色（§2、Appendix 6.1–6.5）</h3>
+<table>
+<tr><th>组件</th><th>输入 → 输出（形状）</th><th>训练/冻结</th><th>角色与边界</th></tr>
+<tr><td>π0.5 VLA / flow policy</td><td>观测 o、动作块 a∈R^{H×d}、噪声 ε、时间 τ → x_τ∈R^{H×d}；f_θ(o,x_τ,τ) → 速度场 [H,d]；推理 10 步 Euler 得动作块，实验 H=40</td><td>Stage 0 用 D0 做监督流匹配（基础监督微调（Supervised Fine-Tuning，SFT））；每轮 TRFO 更新 action expert；π_ref=上一轮策略冻结</td><td>flow 策略没有闭式似然比；它输出动作 chunk，不是 value。论文明确 TRFO 更新 action expert、参考策略冻结；VLM backbone 与 action expert 的逐参数共享/冻结未展开。</td></tr>
+<tr><td>分布式 value expert</td><td>视觉语言模型（Vision-Language Model，VLM）prefix KV（Key-Value，键值）缓存 + 学习聚合 token e_V∈R^d → Gemma decoder hidden [B,1,d]；残差多层感知机（Multi-Layer Perceptron，MLP）head → K=512 logits [B,512]；p=softmax，V̂=Σ p_k c_k∈[V_min,V_max]</td><td>每轮在 D_i 上训练；类别交叉熵（Cross-Entropy，CE）；目标网络为 Polyak 平均；不输出动作</td><td>不是独立 VLM 重新编码整幅图，而是复用同一 prefix KV-cache。K=512、MLP hidden 1024 / 2 个残差块；d 数值、哪些 decoder 层可训未给。</td></tr>
+<tr><td>Target value expert</td><td>下一观测的 prefix KV-cache → V(o_{t+H}) 标量</td><td>φ⁻ 是在线 value 的 Polyak 平均；stop-gradient；τ_target=0.005</td><td>只用于 chunk-level bootstrap 目标，不接收梯度。</td></tr>
+<tr><td>数据与稀疏奖励</td><td>D_i = 示教 + 人纠正 + 自主 success/fail rollout；每个 episode 只标一个二值 terminal outcome，再展开为 step rewards</td><td>不训练；每轮部署后追加 ΔD_i；示教和纠正的 Â 恒为 1</td><td>任务无关奖励：非终止 −1，成功 0，失败 −1/(1−γ)，return 界 [−1/(1−γ),0]；不是 learned reward model。</td></tr>
+<tr><td>分布式价值与 Advantage labeler</td><td>V̂(o_t) 沿轨迹 Gaussian 平滑（σ=15）→ Ṽ；Â_t=clip(α(γ^H Ṽ(o_{t+H})−Ṽ(o_t)+Σ_{j=0}^{H−1}γ^j r_{t+j}+b),−1,1)；expert 强制 1</td><td>无参数；每轮训练 value 后计算，供 TRFO 的 stop-gradient 权重使用</td><td>不是网络输出层或 reward；b 的采样分布未给；Â 只修饰流匹配 loss 权重，不由其反传。分布式价值训练属于时序差分（Temporal Difference，TD）。</td></tr>
+<tr><td>TRFO 与冻结参考</td><td>ℓ_θ=‖f_θ(o,x_τ,τ)−(ε−a)‖²；ℓ_ref 用冻结的 π_{i−1}；w=Â（Â&gt;0）或 Â·max(0,1−ℓ_θ/(ηℓ_ref+ε))（Â≤0）</td><td>只更新 TRFO 的 action expert；参考策略冻结；w 用 stop-gradient</td><td>负优势在 ℓ_θ 超过 ηℓ_ref 后不再推离；论文只把 ℓ_θ/ℓ_ref 当局部损失空间启发式，不宣称严格 KL 散度（Kullback–Leibler，KL）信任域或闭式似然比。η=1.1。</td></tr>
+<tr><td>Temporal alignment + blending</td><td>新 chunk 与在途轨迹做偏移搜索 c*，截断后用二次规划（Quadratic Programming，QP）混合</td><td>训练-free；不更新参数</td><td>只在部署时拼 chunk，不属于 TRFO loss 或 value training；w_smooth、λ、k 未给。</td></tr>
+</table>
+<p class="foot">上表以 §2、§6.2–6.5、Table 2 为准；π0.5 基座在实验节明确给出。论文明确的是 TRFO 更新 action expert 与 π_ref 冻结；没有明确说明整个 VLM prefix backbone 在所有阶段都冻结。</p>
+
 </section>
 
 <section id="s3">
-  <h2>3. 关键公式与物理意义<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+  <h2>3. 流程图<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+<div class="svgbox"><img src="pivot-flow.svg" alt="PIVOT 迭代后训练与 TRFO 流程图" style="max-width:100%"></div>
+</section>
+
+<section id="s4">
+  <h2>4. 关键公式与物理意义<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
 <div class="eq">Eq.(1)  ℓ_θ(o,a) = E_{τ,ε} ‖ f_θ(o, x_τ, τ) − (ε − a) ‖²,  x_τ = τ ε + (1−τ) a</div><p class="foot">物理：流匹配损失：给加噪插值 x_τ，网络 f_θ 回归速度 ε−a（注意这是「数据→噪声」方向的时间约定）。</p>
 <div class="eq">Eq.(2)  L_TRFO(θ) = E_{(o,a)∼D}[ sg(w(Â, ℓ_θ, ℓ_ref)) · ℓ_θ(o,a) ]</div><p class="foot">物理：权重不过梯度；正的拉向数据动作，负的在信任域里推离。</p>
 <div class="eq">Eq.(3)  w = Â, 若 Â&gt;0；w = Â·max(0, 1 − ℓ_θ/(ηℓ_ref+ε)), 若 Â≤0</div><p class="foot">物理：η 控信任域大小：ℓ_θ 越超过 η·ℓ_ref，负样本的拒斥权重越快归零，防止被失败样本推到无支持的动作区。</p>
@@ -81,73 +99,186 @@
 <div class="eq">r_t = −1（非终止）；r_n = 0（成功）；r_n = −1/(1−γ)（失败）</div><p class="foot">物理：任务无关的稀疏奖励：成功 0，失败重罚，每步扣 1；折扣回报被界在 [−1/(1−γ), 0]，所以一个价值头可服务所有任务。</p>
 </section>
 
-<section id="s4">
-  <h2>4. 核心代码（带物理意义注释）<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
+<section id="s5">
+  <h2>5. 核心代码（带物理意义注释）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
 
-<p class="foot"><b>代码解读</b>：物理意义=「好的按优势比例模仿，坏的只在还能拉回时推开」；为什么=flow 策略的似然比难算，而逐样本损失差天然可算且与监督接口一致；出处=§2.1–2.4、Appendix 6.4–6.9、Algorithm 1；<b>按论文 Algorithm 1 重建，非官方源码</b>；优势=单一 flow-matching 损失接口、异质数据统一、无似然比；代价=依赖价值精度与 UTD 调参、需大量真机数据。</p>
+<p class="foot"><b>代码解读</b>：物理意义=把部署时遇到的失败与纠正，转成“正优势按比例模仿、负优势在还能拉回时推开”的 flow 策略更新；为什么=flow 策略的似然比不可直接算，而逐样本流匹配损失差可作局部损失空间信号；出处=§2.1–2.4、Appendix 6.2–6.9、Algorithm 1；<b>按论文 Algorithm 1 重建，非官方源码</b>；优势=统一示教/纠正/自主 rollout 的损失接口、无需 flow 似然比；代价=依赖价值精度与约 1 UTD 的调参、每轮需真机部署采样和人纠正。</p>
 <h3>4.1 变量表</h3>
 <table>
-<tr><th>变量</th><th>形状</th><th>物理意义</th></tr>
-<tr><td>o</td><td>图像 + 本体</td><td>当前观测</td></tr>
-<tr><td>a</td><td>[H, d_a]</td><td>动作块（H=40）</td></tr>
-<tr><td>ε, τ, x_τ</td><td>ε 同 a；τ 标量</td><td>高斯噪声、流时间、插值潜</td></tr>
-<tr><td>f_θ / f_ref</td><td>网络</td><td>当前策略 / 上一轮冻结参考的流场</td></tr>
-<tr><td>ℓ_θ, ℓ_ref</td><td>标量</td><td>同一 (o,a,τ,ε) 下当前/参考的流匹配 MSE</td></tr>
-<tr><td>V̂ / Ṽ</td><td>标量</td><td>价值专家预测 / 沿轨迹高斯平滑（σ=15）后的价值</td></tr>
-<tr><td>V_tgt</td><td>标量</td><td>chunk 级 bootstrap 目标</td></tr>
-<tr><td>Â</td><td>标量 ∈[−1,1]</td><td>带符号优势；示教 ≡1</td></tr>
-<tr><td>w</td><td>标量（sg）</td><td>TRFO 逐样本权重</td></tr>
-<tr><td>η, α, b, γ, H</td><td>标量</td><td>1.1 / 0.2 / 采样区间 [−5,5] / 0.998 / 40</td></tr>
-<tr><td>K, c_k, p_k</td><td>512</td><td>价值 bin 数、bin 中心、预测概率</td></tr>
+<tr><th>变量</th><th>形状/取值</th><th>物理意义</th></tr>
+<tr><td>o / a / ε / τ / x_τ</td><td>o 为观测；a、ε、x_τ∈R^{H×d_a}；τ∈[0,1]</td><td>观测 / 动作块（H=40）/ 噪声 / 流时间 / 线性插值 x_τ=τε+(1−τ)a</td></tr>
+<tr><td>f_θ / f_ref</td><td>网络；输出速度 [B,H,d_a]</td><td>当前 flow 策略 / π_{i−1} 的冻结参考</td></tr>
+<tr><td>ℓ_θ / ℓ_ref</td><td>[B] 标量</td><td>同一 (o,a,τ,ε) 下当前/参考的 MSE；ℓ_ref 无梯度</td></tr>
+<tr><td>w</td><td>[B]，stop-gradient</td><td>TRFO 逐样本权重；正/负 Â 分支不同</td></tr>
+<tr><td>value.logits / p / centers</td><td>[B,512] / [B,512] / [512]</td><td>分布式价值头的 logits / 概率 / 512 个 bin 中心</td></tr>
+<tr><td>V̂ / V_tgt / p̂</td><td>[B] / [B] / [B,512]</td><td>预测标量价值 / H 步回报加 bootstrap / 把 V_tgt 线性投影到相邻两 bin 的分类目标</td></tr>
+<tr><td>prefix_cache</td><td>VLM backbone 的 KV 结构（类型未公开）</td><td>由观测的视觉-语言 prefix 产生；动作与价值 head 共享，避免重复编码</td></tr>
+<tr><td>V̂(o_t) / Ṽ / rewards</td><td>[T] / [T] / [T]</td><td>一段 episode 的预测价值 / Gaussian 平滑（σ=15）后的价值 / 每步稀疏奖励</td></tr>
+<tr><td>Â / is_expert</td><td>[T−H] ∈[−1,1] / [T] 布尔</td><td>非 expert 的带符号优势 / 示教与人纠正标 True，自主 rollout 标 False</td></tr>
+<tr><td>η, α, b, γ, H, σ, τ_target</td><td>1.1 / 0.2 / [−5,5] / .998 / 40 / 15 / .005</td><td>信任域 margin / 优势尺度 / 优势偏置 / 折扣 / chunk 长度 / 平滑宽度 / Polyak 系数；b 的分布未给</td></tr>
 </table>
-<h3>4.2 一轮迭代（Algorithm 1 重建）</h3>
-<pre><code># 输入：预训练 VLA、D0（示教+纠正）、轮数 N；输出：π_N
-def pivot_train(vla, D0, N, gamma=0.998, H=40, eta=1.1, alpha=0.2, b=0.0):
-    pi = sft_flow(vla, D0)                       # Phase 0：监督流匹配 → π0
-    D = D0
-    for i in range(1, N + 1):                    # Phase 1：迭代
-        # ① 部署 π_{i-1}：自主 rollout + HG-DAgger 人纠正；每条只标一个结局
-        new = collect_on_robot(pi) + collect_human_corrections(pi)
-        new = label_binary_outcome(new, success_r=0.0, fail_r=-1.0/(1-gamma))
-        D = D + new                               # 物理：失败经历也进来，后面用 Â 区分好坏
-        # ② 价值专家：分布式 TD，~1 update-to-data（30Hz）
-        V = init_value_from(pi); V_t = copy(V)
-        for batch in epoch(D, steps=len(D)//B):   # 约 N/B 步
-            V_tgt = sum(gamma**j * batch.r[:, j] for j in range(H)) +                     gamma**H * V_t(batch.o_next)  # chunk 级 bootstrap，stop-grad
-            target_p = two_bin_project(V_tgt, K=512)
-            loss_V = -(target_p * V(batch.o).log_softmax(-1)).sum(-1).mean()
-            step(V, loss_V); polyak(V_t, V, tau=0.005)
-        # ③ 优势标注：示教/纠正=1，其余=平滑价值 + TD
+<h3>4.2 一轮迭代的完整调用链（Algorithm 1 重建）</h3>
+<pre><code>import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+# 输入：共享 VLM prefix_cache（KV 结构）、可学聚合 token e_v [1,1,d]、Gemma decoder、残差 MLP head、bin 中心 [K]
+# 输出：forward -&gt; logits [B,K]；value -&gt; V̂ [B]；为什么：只让聚合 token 交叉读取一次 VLM prefix 缓存
+# 用途：分布式价值训练（value_update）与每轮优势标注（label_advantages）
+class ValueExpert(nn.Module):
+    def __init__(self, decoder, e_v, head, centers):
+        super().__init__()
+        self.decoder = decoder
+        self.e_v = nn.Parameter(e_v)                         # [1,1,d]
+        self.head = head
+        self.register_buffer(&quot;centers&quot;, centers)             # [K]
+
+    def forward(self, prefix_cache, batch_size):
+        token = self.e_v.expand(batch_size, -1, -1)          # [B,1,d]
+        hidden = self.decoder(token, kv_cache=prefix_cache)  # [B,1,d]；decoder 接口未公开，此为示意 wrapper
+        return self.head(hidden[:, 0, :])                    # [B,K] logits
+
+    def value(self, prefix_cache, batch_size):
+        p = torch.softmax(self.forward(prefix_cache, batch_size), dim=-1)  # [B,K]
+        return (p * self.centers.unsqueeze(0)).sum(dim=-1)   # [B]；Σ p_k c_k
+
+# 输入：flow policy、观测、动作块 a [B,H,d_a]、时间 τ [B]、噪声 ε [B,H,d_a]
+# 输出：每样本流匹配损失 ℓ [B]（对 H×d_a 取均值）；为什么：当前/参考必须在同一 (o,a,τ,ε) 上比较
+# 用途：Stage 0 监督流匹配与 Stage 1d TRFO 的 ℓ_θ、ℓ_ref；policy.flow 输出速度 [B,H,d_a]
+def flow_loss(policy, obs, a, tau, eps):
+    tau3 = tau.view(-1, 1, 1)                                # [B,1,1]
+    x_tau = tau3 * eps + (1.0 - tau3) * a                    # [B,H,d_a]，Eq.1 的插值
+    v = policy.flow(obs, x_tau, tau)                         # [B,H,d_a]
+    return (v - (eps - a)).pow(2).flatten(1).mean(dim=1)     # [B]
+
+# 输入：标量目标 v_tgt [B]、bin 中心 centers [K]；输出：相邻两 bin 的分类目标 p_hat [B,K]
+# 为什么：标量 bootstrap 目标要变成分布式交叉熵标签，线性投影还定期望价值
+# 用途：value_update 的监督目标；V_tgt 落在支撑内时无需裁剪
+def two_bin_project(v_tgt, centers):
+    K = centers.numel()
+    B = v_tgt.shape[0]
+    idx = (torch.searchsorted(centers, v_tgt, right=True) - 1).clamp(0, K - 2)  # [B]
+    c0 = centers[idx]                                        # [B]
+    c1 = centers[idx + 1]                                    # [B]
+    p_hat = torch.zeros(B, K, device=v_tgt.device, dtype=v_tgt.dtype)  # [B,K]
+    p0 = (c1 - v_tgt) / (c1 - c0)                            # [B]
+    p1 = (v_tgt - c0) / (c1 - c0)                            # [B]
+    p_hat.scatter_(1, idx.unsqueeze(1), p0.unsqueeze(1))
+    p_hat.scatter_(1, (idx + 1).unsqueeze(1), p1.unsqueeze(1))
+    return p_hat
+
+# 输入：target_value / online value 两个 Module、τ_target；输出：target 参数原地 Polyak 更新
+# 为什么：稳定分布式 TD bootstrap；用途：每次 value 梯度步后调用
+def polyak_update(target_value, online_value, tau_target):
+    with torch.no_grad():
+        for p_t, p_o in zip(target_value.parameters(), online_value.parameters()):
+            p_t.mul_(1.0 - tau_target).add_(p_o, alpha=tau_target)
+
+# 输入：value/target_value、共享 VLM、batch.obs/next_obs、batch.rewards [B,H]、value optimizer、cfg
+# 输出：本次 value loss 标量；为什么：chunk 级 bootstrap 把稀疏 terminal 结局变成每个 transition 的分布式价值
+# 用途：Stage 1b；只用 value expert 参数更新，prefix_cache 视为冻结上下文（论文未逐项说明其冻结）
+def value_update(value, target_value, vlm, batch, opt, cfg):
+    B = batch.rewards.shape[0]
+    with torch.no_grad():
+        cache = vlm.prefix(batch.obs)                        # 当前观测的共享 prefix KV-cache
+        next_cache = vlm.prefix(batch.next_obs)              # 下一观测的共享 prefix KV-cache
+        v_next = target_value.value(next_cache, B)           # [B]；目标网络，stop-gradient
+    logits = value(cache, B)                                 # [B,K]；由 value expert 产生
+    disc = (cfg.gamma ** torch.arange(cfg.H, device=batch.rewards.device)).to(batch.rewards.dtype)  # [H]
+    v_tgt = (batch.rewards * disc.unsqueeze(0)).sum(dim=1) + (cfg.gamma ** cfg.H) * v_next  # [B]；Eq.6 target
+    p_hat = two_bin_project(v_tgt, value.centers.detach())   # [B,K]
+    loss = -(p_hat * torch.log_softmax(logits, dim=-1)).sum(dim=-1).mean()  # Eq.6
+    opt.zero_grad()
+    loss.backward()
+    opt.step()
+    polyak_update(target_value, value, cfg.target_tau)
+    return loss.detach()
+
+# 输入：value expert、共享 VLM、单条 episode（obs、rewards [T]、is_expert [T]）、cfg；输出：Â [T−H]
+# 为什么：价值估计沿轨迹有噪声；先 Gaussian 平滑，再取 H 步 TD 差并裁到 [−1,1]
+# 用途：Stage 1c；expert 示教/纠正强制 Â≡1，只对具备完整 H 步回报窗的 transition 标注
+def label_advantages(value, vlm, episode, cfg):
+    T = episode.rewards.shape[0]
+    if T &lt;= cfg.H:
+        raise ValueError(&quot;episode shorter than H-step bootstrap window&quot;)
+    with torch.no_grad():
+        cache = vlm.prefix(episode.obs)
+        v_hat = value.value(cache, T)                       # [T]
+        v_s = gaussian_smooth(v_hat, cfg.smooth_sigma)      # [T]，σ=15
+        H = cfg.H
+        disc = (cfg.gamma ** torch.arange(H, device=episode.rewards.device)).to(episode.rewards.dtype)  # [H]
+        returns = torch.stack([(episode.rewards[t:t + H] * disc).sum() for t in range(T - H)])  # [T−H]
+        delta = (cfg.gamma ** H) * v_s[H:] - v_s[:-H] + returns + cfg.b  # [T−H]
+        adv = (cfg.alpha * delta).clamp(-1.0, 1.0)          # [T−H]
+        expert = episode.is_expert[:T - H]                 # 前 T−H 个 transition
+        return torch.where(expert, torch.ones_like(adv), adv)  # [T−H]
+
+# 输入：当前 policy、冻结 ref_policy、batch.obs、batch.a [B,H,d_a]、batch.adv [B]、flow optimizer、cfg
+# 输出：本次 TRFO loss 标量；为什么：复用同一流匹配 loss，正优势加权模仿、负优势仅在信任域内拒斥
+# 用途：Stage 1d；w 与 ℓ_ref 无梯度，只有当前 flow 策略的 action expert 更新
+def trfo_update(policy, ref_policy, batch, opt, cfg):
+    B = batch.a.shape[0]
+    tau = torch.rand(B, device=batch.a.device)              # [B]
+    eps = torch.randn_like(batch.a)                         # [B,H,d_a]
+    ell = flow_loss(policy, batch.obs, batch.a, tau, eps)   # [B] 当前 ℓ_θ
+    with torch.no_grad():
+        ell_ref = flow_loss(ref_policy, batch.obs, batch.a, tau, eps)  # [B] 冻结参考 ℓ_ref
+    trust = torch.clamp(1.0 - ell / (cfg.eta * ell_ref + cfg.eps_num), min=0.0)  # [B]
+    w = torch.where(batch.adv &gt; 0.0, batch.adv, batch.adv * trust).detach()     # [B]，sg(w)
+    loss = (w * ell).mean()                                # Eq.2–3
+    opt.zero_grad()
+    loss.backward()
+    opt.step()
+    return loss.detach()
+
+# 输入：cfg 与外部环境/数据工厂；输出：完成 N 轮 PIVOT 的 policy
+# 为什么：同一 policy 交替经历部署采样、value 训练、优势标注、TRFO；每轮参考固定在上一个 checkpoint
+# 用途：Algorithm 1 的入口；部署 chunk blending 在 collect_with_corrections 中，不影响训练图
+def main():
+    cfg = load_config()
+    policy = build_pi05_flow_policy(cfg)                    # π0.5 的 flow action expert
+    D = load_initial_data(cfg)                              # D0：示教 + 人工纠正，标 expert_mask
+    flow_opt = make_optimizer(policy.action_expert.parameters(), cfg)
+    for _ in range(cfg.sft_steps):                          # Phase 0：监督流匹配
+        batch = sample_flow_batch(D, cfg)
+        B = batch.a.shape[0]
+        tau = torch.rand(B, device=batch.a.device)
+        eps = torch.randn_like(batch.a)
+        loss = flow_loss(policy, batch.obs, batch.a, tau, eps).mean()
+        flow_opt.zero_grad()
+        loss.backward()
+        flow_opt.step()
+    for it in range(cfg.iterations):
+        new = collect_with_corrections(policy, cfg)         # 自主 rollout + HG-DAgger 纠正；含部署拼 chunk
+        D = merge(D, new)                                   # 累积 D_i，每个 episode 自带稀疏二值结局
+        value = init_value_expert(policy, cfg)              # Gemma decoder 共享 VLM prefix；e_V + MLP head
+        target_value = copy_network(value)
+        value_opt = make_optimizer(value.parameters(), cfg)
+        for _ in range(cfg.value_steps):                    # 约 1 UTD；先训价值至收敛
+            vb = sample_value_batch(D, cfg)                 # obs/next_obs/rewards [B,H]
+            value_update(value, target_value, policy.vlm, vb, value_opt, cfg)
         for ep in D:
-            if ep.is_expert: ep.A[:] = 1.0
-            else:
-                V_hat = V(ep.o)                   # [T]
-                V_s = gaussian_smooth(V_hat, sigma=15)
-                ep.A = clip(alpha * (gamma**H * V_s[H:] - V_s[:-H]
-                              + discounted_sum(ep.r, gamma, H) + b), -1, 1)
-        # ④ TRFO 更新：参考 = 上一轮 checkpoint（冻结）
-        pi = copy(pi); pi_ref = freeze(pi)
-        for batch in epoch(D):
-            tau = rand(len(batch)); eps = randn_like(batch.a)
-            x = tau * eps + (1 - tau) * batch.a
-            ell = mse(pi.flow(batch.o, x, tau), eps - batch.a)        # Eq.1
-            ell_ref = mse(pi_ref.flow(batch.o, x, tau), eps - batch.a)  # no grad
-            w = batch.A if batch.A &gt; 0 else batch.A * clamp(1 - ell/(eta*ell_ref + 1e-8), min=0)
-            loss = (w.detach() * ell).mean()                          # Eq.2–3
-            step(pi, loss)
-        return pi
+            ep.adv = label_advantages(value, policy.vlm, ep, cfg)  # [T−H]；expert=1
+        ref_policy = copy_network(policy)
+        freeze(ref_policy)                                  # π_ref=π_{i−1}
+        for _ in range(cfg.trfo_steps):                     # 每轮约 40k 步
+            pb = sample_policy_batch(D, cfg)                # obs/a [B,H,d_a]/adv [B]
+            trfo_update(policy, ref_policy, pb, flow_opt, cfg)
+    return policy
+
+main()
 </code></pre>
-<p class="foot">论文 §2.4 / §6.9 的文字与我上面三处标注的对应：① 数据采集（§2.4）；② 价值训练（Appendix 6.5，Eq.6–7）；③ 优势标注（Algorithm 1 第 27–36 行；高斯平滑 σ=15）；④ TRFO（Eq.2–3）。<b>超参考细节</b>：Appendix 6.10 明确说 TRFO 是「局部损失空间」的启发式解释，不构成 KL 信任域的严格保证、也不假定 flow loss 等于负对数似然。</p>
+<p class="foot"><b>边界说明</b>：① Table 2 的 “Shared (all stages)” 是优化器/调度/超参配置层面的共享；代码用同一个 flow optimizer 更新 Stage 0 与 Stage 1d 的 action expert，但 value expert 单独建 optimizer，且 value loss 与 TRFO loss 不相加。论文未说明 optimizer state、参数组是否完全相同，也未逐项说明 Stage 0 SFT 的可训子模块（重建只把 action expert 放入 optimizer）；只把 TRFO 更新 action expert 与 π_ref 冻结写作明确边界。② value_update/label_advantages 复用 VLM prefix 时对 cache 用 no_grad，并按“冻结上下文”实现；论文未逐项列出 VLM backbone 在所有阶段是否冻结，若官方训练 prefix backbone 需改这一点。③ ValueExpert.decoder 的调用签名是接口级 wrapper，因为论文没有公开 Gemma decoder 的具体 API。④ label_advantages 只对 t=0…T−H−1 且拥有完整 H 步回报窗的 transition 标注，episode 末尾不足 H 步的处理在数据管线里完成；论文未单列该边界。⑤ 超参来自 Table 2；b 的采样分布、w_smooth、λ、k 未给。⑥ TRFO 的信任域是局部损失空间启发式，不是严格 KL 信任域或闭式似然比证明。</p>
 
-</section>
-
-<section id="s5">
-  <h2>5. 实现规格（复现清单）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
-<h3>5.1 平台与部署接口（§6.1）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>双臂平台</td><td>① bimanual YAM i2rt：两条 6-DoF 臂；② 两条 Universal Robots 6-DoF 臂（Paper Box）</td></tr><tr><td>相机</td><td>两平台都是 3× Intel RealSense RGB：1 头置 + 2 腕置</td></tr><tr><td>控制频率</td><td>策略 30 Hz</td></tr><tr><td>示教采集</td><td>GELLO 遥操（两条主臂与从臂运动学匹配）</td></tr><tr><td>控制回路</td><td>关节空间 PD 控制器；策略输出 delta chunk：a'_{t+j}=a_{t+j}−s_t（相对 chunk 起点测得关节 s_t）；本地控制器加回 s_t 得绝对 setpoint；推理在远端服务器（异步）</td></tr><tr><td>动作块 / 采样</td><td>H=40；推理 10 步 Euler</td></tr></table><h3>5.2 训练配方（Table 2 + Appendix 6.4–6.8）</h3><table><tr><th>组件</th><th>配置</th></tr><tr><td>共享优化器</td><td>AdamW (β1=.9, β2=.95, ε=1e-8)；峰值 lr 2.5e-5；cosine 降到 2.5e-6；warmup 1,000 步；batch 64</td></tr><tr><td>Base SFT</td><td>约 40,000 步；流时间 τ∼U(0,1)</td></tr><tr><td>每轮顺序</td><td>先训价值专家至收敛 → 再用 TRFO 更新 action expert；两者共享同一套优化器/调度</td></tr><tr><td>TRFO（action expert）</td><td>每轮约 40,000 步；γ=0.998；H=40；10 次采样；η=1.1；α=0.2；b 的取值区间 [−5,5]</td></tr><tr><td>价值专家</td><td>Gemma decoder 共享 VLM prefix KV-cache；学一个聚合 token e_V∈R^d 追加在 prefix 后；残差 MLP head：hidden 1024 / 2 个残差块；K=512 个均匀 bin，支撑集 [−1/(1−γ), 0]；Polyak τ_target=0.005</td></tr><tr><td>价值损失</td><td>类别交叉熵（Eq.6）；目标是标量 V_tgt 的两 bin 线性投影（Eq.7），期望还原 V_tgt；bootstrap 用目标价值专家 + stop-grad</td></tr><tr><td>UTD（关键）</td><td>约 1 UTD @30 Hz 数据频率：N 条 transition 约训 N/B 步；3–5× UTD 会导致价值高估与策略变差（作者自述）</td></tr><tr><td>优势平滑</td><td>对 V̂(o_t) 沿轨迹做 Gaussian 平滑，σ=15；Ṽ 用于 Â（Eq. 在 §2.3）</td></tr><tr><td>数据集（Table 1）</td><td>Laundry 842 eps / 8.6h（D0 示教 254）；Zip Tie 727 / 7.2h（200）；Paper Box 353 / 5.2h（200）；Sachet 690 / 5.2h（453）；每轮新增纠正+rollout 的明细见原表</td></tr></table><h3>5.3 部署：时序对齐松弛 + QP 混合（§6.2）</h3><p class="foot">问题：远端推理有延迟，新 chunk 的索引时刻落后 k 个控制步，直接切换会命令位置跳变。做法：</p><table><tr><th>步骤</th><th>公式 / 参数</th></tr><tr><td>搜索时间偏移 c∈[−K,K]</td><td>argmin_c Σ_{j=0}^{M−1} ‖ a_{t+j} − a'_{t+c+j} ‖²，K=5、M=3（只用新 chunk 前 3 步对在途轨迹）</td></tr><tr><td>截断</td><td>新 chunk 截成 [a'_{t+c*}, …, a'_{t−k+H−1}]；只改时间索引，不改动作值</td></tr><tr><td>QP 混合</td><td>min_z w_smooth Σ‖z_{j+1}−2z_j+z_{j−1}‖² + Σ [λ^j‖z_j−x_j‖² + (1−λ^j)‖z_j−y_j‖²]，约束 z_0=a_prev（最近执行动作）；x=旧 chunk 余段、y=对齐后的新 chunk；λ 控过渡速度；w_smooth 抑 jerk；SLSQP 求解</td></tr><tr><td>首 chunk</td><td>无旧 chunk 时用简化单 chunk QP：只最小化加速度惩罚，约束从当前机器人构型连续</td></tr><tr><td>论文未给</td><td>w_smooth、λ 的数值；k 的典型值；远程服务器延迟</td></tr></table><p class="foot"><b>缺失项</b>：b 的采样分布、每轮的人纠正比例、多 seed 方差、硬件型号以外的控制器增益、w_smooth 与 λ。</p>
 </section>
 
 <section id="s6">
-  <h2>6. 结果数字<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
+  <h2>6. 实现规格（复现清单）<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
+<h3>5.1 平台与部署接口（§6.1）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>双臂平台</td><td>① bimanual YAM i2rt：两条 6-DoF 臂；② 两条 Universal Robots 6-DoF 臂（Paper Box）</td></tr><tr><td>相机</td><td>两平台都是 3× Intel RealSense RGB：1 头置 + 2 腕置</td></tr><tr><td>控制频率</td><td>策略 30 Hz</td></tr><tr><td>示教采集</td><td>GELLO 遥操（两条主臂与从臂运动学匹配）</td></tr><tr><td>控制回路</td><td>关节空间 PD 控制器；策略输出 delta chunk：a'_{t+j}=a_{t+j}−s_t（相对 chunk 起点测得关节 s_t）；本地控制器加回 s_t 得绝对 setpoint；推理在远端服务器（异步）</td></tr><tr><td>动作块 / 采样</td><td>H=40；推理 10 步 Euler</td></tr></table><h3>5.2 训练配方（Table 2 + Appendix 6.4–6.8）</h3><table><tr><th>组件</th><th>配置</th></tr><tr><td>共享优化器配置/调度（Table 2）</td><td>AdamW (β1=.9, β2=.95, ε=1e-8)；峰值 lr 2.5e-5；cosine 降到 2.5e-6；warmup 1,000 步；batch 64。论文称三阶段共享 optimizer 与 LR schedule；没有把 value loss 与 TRFO loss 相加，具体参数组/optimizer state 是否相同未展开</td></tr><tr><td>Base SFT</td><td>约 40,000 步；流时间 τ∼U(0,1)</td></tr><tr><td>每轮顺序</td><td>先训价值专家至收敛 → 再用 TRFO 更新 action expert；两者分阶段、不相加；共享的是 Table 2 的超参配置/调度</td></tr><tr><td>TRFO（action expert）</td><td>每轮约 40,000 步；γ=0.998；H=40；10 次采样；η=1.1；α=0.2；b 的取值区间 [−5,5]</td></tr><tr><td>价值专家</td><td>Gemma decoder 共享 VLM prefix KV-cache；学一个聚合 token e_V∈R^d 追加在 prefix 后；残差 MLP head：hidden 1024 / 2 个残差块；K=512 个均匀 bin，支撑集 [−1/(1−γ), 0]；Polyak τ_target=0.005</td></tr><tr><td>价值损失</td><td>类别交叉熵（Eq.6）；目标是标量 V_tgt 的两 bin 线性投影（Eq.7），期望还原 V_tgt；bootstrap 用目标价值专家 + stop-grad</td></tr><tr><td>UTD（关键）</td><td>约 1 UTD @30 Hz 数据频率：N 条 transition 约训 N/B 步；3–5× UTD 会导致价值高估与策略变差（作者自述）</td></tr><tr><td>优势平滑</td><td>对 V̂(o_t) 沿轨迹做 Gaussian 平滑，σ=15；Ṽ 用于 Â（Eq. 在 §2.3）</td></tr><tr><td>数据集（Table 1）</td><td>Laundry 842 eps / 8.6h（D0 示教 254）；Zip Tie 727 / 7.2h（200）；Paper Box 353 / 5.2h（200）；Sachet 690 / 5.2h（453）；每轮新增纠正+rollout 的明细见原表</td></tr></table><h3>5.3 部署：时序对齐松弛 + QP 混合（§6.2）</h3><p class="foot">问题：远端推理有延迟，新 chunk 的索引时刻落后 k 个控制步，直接切换会命令位置跳变。做法：</p><table><tr><th>步骤</th><th>公式 / 参数</th></tr><tr><td>搜索时间偏移 c∈[−K,K]</td><td>argmin_c Σ_{j=0}^{M−1} ‖ a_{t+j} − a'_{t+c+j} ‖²，K=5、M=3（只用新 chunk 前 3 步对在途轨迹）</td></tr><tr><td>截断</td><td>新 chunk 截成 [a'_{t+c*}, …, a'_{t−k+H−1}]；只改时间索引，不改动作值</td></tr><tr><td>QP 混合</td><td>min_z w_smooth Σ‖z_{j+1}−2z_j+z_{j−1}‖² + Σ [λ^j‖z_j−x_j‖² + (1−λ^j)‖z_j−y_j‖²]，约束 z_0=a_prev（最近执行动作）；x=旧 chunk 余段、y=对齐后的新 chunk；λ 控过渡速度；w_smooth 抑 jerk；SLSQP 求解</td></tr><tr><td>首 chunk</td><td>无旧 chunk 时用简化单 chunk QP：只最小化加速度惩罚，约束从当前机器人构型连续</td></tr><tr><td>论文未给</td><td>w_smooth、λ 的数值；k 的典型值；远程服务器延迟</td></tr></table><p class="foot"><b>缺失项</b>：b 的采样分布、每轮的人纠正比例、多 seed 方差、硬件型号以外的控制器增益、w_smooth 与 λ；VLM prefix backbone 是否冻结/哪些子模块训练在论文中未逐项说明，参数组与 optimizer state 的共享细节也未展开。</p>
+</section>
+
+<section id="s7">
+  <h2>7. 结果数字<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>任务</th><th>指标</th><th>提升</th></tr>
@@ -167,11 +298,11 @@ def pivot_train(vla, D0, N, gamma=0.998, H=40, eta=1.1, alpha=0.2, b=0.0):
 
 </section>
 
-<section id="s7">
-  <h2>7. 坑与边界<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
+<section id="s8">
+  <h2>8. 坑与边界<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
 
 <ul>
-<li><b>项目页无代码链接</b>（2026-12-27 查证）；本文是 Algorithm 1 + 正文重建。</li>
+<li><b>项目页无代码链接</b>（2027-01-01 复查）；本文是 Algorithm 1 + 正文重建。</li>
 <li><b>UTD 是关键</b>：value expert 约 1 UTD @30Hz；论文自述更高 UTD（3–5×）会价值高估、策略变差（§6.8）。</li>
 <li><b>没有信任域的负优势会发散</b>；<b>丢掉负优势样本又会明显掉点</b>——两边都要（§3.2）。</li>
 <li>TRFO 的「损失差 ≈ 对数似然比」只是<b>局部启发式</b>（Appendix 6.10）：不要引用成「TRFO = 证明过的 KL 信任域」。</li>
@@ -182,11 +313,51 @@ def pivot_train(vla, D0, N, gamma=0.998, H=40, eta=1.1, alpha=0.2, b=0.0):
 
 </section>
 
-<section id="s8">
-  <h2>8. 证据级别与入口<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
+<section id="s9">
+  <h2>9. 更新与梯度边界<a class="hlink" href="#s9" aria-label="本节链接">#</a></h2>
 
-<div class="warn">L2：arXiv:2612.13002v1（§2 Eq.1–3、§3、Appendix 6.3–6.10、Algorithm 1）。未找到公开代码，代码为按 Algorithm 1 重建。</div>
+<h3>更新与梯度边界（Stage 0 → 每轮价值→TRFO）</h3>
+<table>
+<tr><th>阶段/对象</th><th>损失或信号</th><th>更新/冻结与优化器归属</th><th>梯度边界/未知项</th></tr>
+<tr><td>Stage 0（Phase 0）：基础策略</td><td>监督流匹配 ℓ_θ（Eq.1）在 D0 上；D0 含示教与 HG-DAgger 式人纠正</td><td>更新 flow policy（实验为 π0.5；论文强调 TRFO 的更新对象是 action expert）；约 40k 步；AdamW 峰值 lr 2.5e-5、cosine→2.5e-6、warmup 1k、batch 64</td><td>没有 value/advantage；每轮当前策略可作为下一轮参考的起点。VLM prefix backbone 与 action expert 的逐参数共享/冻结未展开；“共享优化器/调度”是否同一 optimizer state 未说明。</td></tr>
+<tr><td>Stage 1a：数据</td><td>π_{i−1} 自主 rollout + HG-DAgger 人纠正，追加 ΔD_i；每个 episode 只标二值结局</td><td>不更新参数；奖励映射固定为非终止 −1、成功 0、失败 −1/(1−γ)</td><td>失败也在 D_i；示教/纠正的 Â=1，自主 rollout 才用价值优势。没有 reward model 或 per-task shaping。</td></tr>
+<tr><td>Stage 1b：Value expert</td><td>L_value=−Σ_k p̂_k log p_k（Eq.6）；目标为 chunk H 步回报 + γ^H 目标价值</td><td>只训练 value expert（Gemma decoder + e_V + 残差 MLP head）；值网络约 1 UTD @30Hz；目标价值网络 Polyak τ=0.005；每轮先训至收敛</td><td>target value 对未来价值 stop-gradient；复用 prefix KV-cache；论文未逐项指定哪些 VLM/decoder 层被冻结。高 UTD（3–5×）会高估且变差（作者自述）。</td></tr>
+<tr><td>Stage 1c：Advantage</td><td>V̂ 沿轨迹 Gaussian 平滑 σ=15；expert Â≡1；非 expert Â=clip(α(γ^H Ṽ(o_{t+H})−Ṽ(o_t)+Σγ^j r+b),−1,1)</td><td>无参数；每轮值训练后标注；b 取值区间 [−5,5]，分布未给</td><td>Â 只当 TRFO 权重和标签，不对 V̂ 反传；代码对具备完整 H 步回报窗的 transition 标注，末尾窗口的数据管线边界论文未单列。</td></tr>
+<tr><td>Stage 1d：TRFO</td><td>ℓ_θ 与 ℓ_ref 在同一 (o,a,τ,ε) 上计算；权重 sg(w)</td><td>更新当前 action expert；π_{i−1} 为冻结参考；按阶段先 value 后 TRFO，损失不相加；每轮约 40k 步</td><td>w 与 ℓ_ref 无梯度；正优势只保留 Â；负优势额外乘 max(0,1−ℓ_θ/(ηℓ_ref+ε))；不更新 value expert 或冻结参考。AdamW 配置共享，但具体参数组/调度状态未展开。</td></tr>
+<tr><td>部署：Chunk blending</td><td>时间偏移搜索 + QP 平滑混合</td><td>训练-free，不改参数；只在推理使用</td><td>不是 TRFO 的信任域实现，不反传到策略或价值；w_smooth/λ/k 未给。</td></tr>
+</table>
+<p class="foot">Table 2 的 “Shared (all stages)” 给出 AdamW 超参（β=.9,.95、ε=1e-8、lr 调度、batch）共享；论文没有把 value loss 与 TRFO loss 放在同一反向图。可复核的明确项是：TRFO 更新 action expert、π_ref 冻结、value target Polyak .005、UTD≈1；VLM prefix backbone 在所有阶段是否冻结未逐项说明。</p>
+
+</section>
+
+<section id="s10">
+  <h2>10. 证据级别与入口<a class="hlink" href="#s10" aria-label="本节链接">#</a></h2>
+
+<div class="warn">L2：arXiv:2612.13002v1（§2 Eq.1–3、§3、Appendix 6.3–6.10、Algorithm 1）。截至 2027-01-01 未找到公开代码，代码为按 Algorithm 1 重建。</div>
 <p class="foot">相关：<a href="giga-brain.html">GigaBrain RAMP（离线 KL-RL / 二值优势条件的谱系）</a> ｜ <a href="dapc.html">DAPC（flow 去噪步信用）</a> ｜ <a href="index.html">Wiki 索引</a> ｜ <a href="../wam-rl-posttraining.html">博客：RL 后训练</a></p>
+
+</section>
+
+<section id="s11">
+  <h2>11. 缩写表<a class="hlink" href="#s11" aria-label="本节链接">#</a></h2>
+
+<table>
+<tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+<tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作模型</td></tr>
+<tr><td>WAM</td><td>World-Action Model</td><td>世界-动作模型</td></tr>
+<tr><td>RL</td><td>Reinforcement Learning</td><td>强化学习</td></tr>
+<tr><td>TRFO</td><td>Trust-Region Flow Matching Optimization</td><td>信任域流匹配优化</td></tr>
+<tr><td>VLM</td><td>Vision-Language Model</td><td>视觉语言模型</td></tr>
+<tr><td>KV</td><td>Key-Value</td><td>键值</td></tr>
+<tr><td>MLP</td><td>Multi-Layer Perceptron</td><td>多层感知机</td></tr>
+<tr><td>TD</td><td>Temporal Difference</td><td>时序差分</td></tr>
+<tr><td>CE</td><td>Cross-Entropy</td><td>交叉熵</td></tr>
+<tr><td>SFT</td><td>Supervised Fine-Tuning</td><td>监督微调</td></tr>
+<tr><td>QP</td><td>Quadratic Programming</td><td>二次规划</td></tr>
+<tr><td>UTD</td><td>Update-to-Data ratio</td><td>更新-数据比</td></tr>
+<tr><td>KL</td><td>Kullback–Leibler</td><td>KL 散度</td></tr>
+</table>
+<p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型后训练实现版</a></p>
 
 </section>
 
