@@ -3,15 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>闭环数据采集精读：HILR / DAgger / XPACE / CoachSI</title>
+<title>闭环数据采集精读：HILR、DAgger、XPACE、CoachSI</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="wrap">
 <header class="hero">
-  <h1>闭环数据采集精读：HILR / DAgger / XPACE / CoachSI</h1>
-  <p class="sub">人机接力、学生状态分布、模拟器恢复、语言教练重标注——四类把「执行后果」变成训练数据的做法</p>
-  <p class="meta">L2（GigaBrain/XPACE/CoachSI） · 综合页 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <h1>闭环数据采集精读：把执行后果变成训练监督的四种做法</h1>
+  <p class="sub">DAgger 在策略访问的状态查询专家动作 · HILR 真人只在失败附近接管并清洗切换边界 · XPACE 用自梯度适配后的世界模拟器合成偏离—恢复段 · CoachSI 让冻结视觉语言模型只改「下一步」的语言，再把成功轨迹重标注后训练视频自注意力</p>
+  <p class="meta">L3/L2 混合（DAgger 原论文；HILR 为 GigaBrain-0.5M* Stage 3–4；XPACE 技术报告；CoachSI 论文；后三者的采集/恢复代码均未公开） · 综合页 · 核查日期 2027-01-01</p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
@@ -27,73 +27,239 @@
   <a href="data-loops.html">闭环数据</a>
 
 </nav>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>策略在部署时会进入示范数据里没有的状态；只靠专家示教会在自身误差积累处缺少监督。让策略自己执行可以得到它的真实状态分布，但失败状态需要额外监督；让专家为每个状态标动作、让人不断接管、用模拟器合成、或用外部模型给语言提示，分别对应四种不同的可得性约束。</td></tr><tr><td class="q">② 问题的价值</td><td>四种方法把「执行后果」转成训练信号的接口不同：专家动作标签、人工恢复动作、世界模拟器的想象后果、视觉语言模型选择的下一原子技能。理解它们各自拿到什么监督、谁被更新，才能判断一个数据闭环是真正补了分布覆盖，还是只多收了同分布数据、把伪影当成示范。</td></tr><tr><td class="q">③ 为什么能解决</td><td>DAgger 用混合行为策略覆盖学生未来会访问的状态，并在这些状态查专家标签；HILR 用策略自由执行覆盖自身分布，再在失败附近由人纠正，采集软件清理切换处不连续；XPACE 学到动作条件世界模拟器后生成偏离—恢复未来，用视觉一致性过滤；CoachSI 的教练只选择已有技能的语言指令，成功轨迹事后重标为任务级指令，新增的是语言条件下的未来。</td></tr><tr><td class="q">④ 怎么解决</td><td>DAgger 累积学生访问状态与专家动作、监督重训；HILR 用人机混合轨迹，Stage 4 中策略在清洗后的 HILR 上微调、世界模型在 HILR+基础数据上续训；XPACE 用自梯度强制适配模拟器，合成偏差—恢复段，过滤后按 8% 混入策略微调；CoachSI 只更新视频 self-attention，训练只用视频损失，动作骨干冻结。</td></tr></table></div>
 
 <section>
-  <h2>1. 定位</h2>
-  <p>闭环训练的第一步是「拿到策略自己会遇到的失败/纠正数据」。本页把四类采集方式放在一起：HILR（人接管）、DAgger（学生状态+专家标签）、XPACE（模拟器恢复）、CoachSI（VLM 命名）。</p>
+  <h2>1. 定位：四种监督来源，不是四种同义 DAgger</h2>
+  <p>这四者都能把「策略执行后收集的数据」回流训练，但监督来自不同老师，写入的参数也不同。把它们都叫 DAgger 会掩盖关键差异：谁产生动作、谁提供标签、是否需要模拟器、最后更新哪个网络。</p>
   <table>
-    <tr><th>项</th><th>值</th></tr>
-    <tr><td>HILR</td><td>人只在快失败时接管；剔除切换伪影（GigaBrain §3.2.2）</td></tr><tr><td>DAgger</td><td>Dataset Aggregation：学生状态 + 专家动作，迭代聚合</td></tr><tr><td>XPACE</td><td>注入偏差 + 模拟器推演恢复 + 一致性过滤；恢复数据 ~8%</td></tr><tr><td>CoachSI</td><td>冻结 VLM 给成功轨迹命名「下一步」，补语义监督</td></tr>
+    <tr><th>方法</th><th>老师/监督来源</th><th>新增数据的关键内容</th><th>更新对象与阶段</th><th>证据</th></tr>
+    <tr><td>DAgger（Dataset Aggregation，数据集聚合）</td><td>可查询的专家策略 π*</td><td>策略访问状态上的专家动作标签；历史数据不断并集</td><td>只更新学生策略的监督目标</td><td>Ross et al.，AISTATS（Artificial Intelligence and Statistics）2011；L3 论文</td></tr>
+    <tr><td>HILR（Human-in-the-Loop Rollout，人类在环 rollout）</td><td>在线人工接管动作</td><td>策略原生状态 + 人工失败恢复；清洗干预边界伪影</td><td>世界模型条件化策略强化学习（Reinforcement leArning via world Model-conditioned Policy，RAMP）Stage 4：策略用 HILR，世界模型用 HILR+base</td><td>GigaBrain-0.5M* §3.2.2；L2，无采集代码</td></tr>
+    <tr><td>XPACE</td><td>自梯度强制（Self-Gradient Forcing，SGF）适配的世界模拟器</td><td>在专家 pivot 周围合成的“偏离—恢复”视觉段；过滤后与专家尾部拼接</td><td>Stage III-policy 只更新策略副本；模拟器固定</td><td>XPACE 技术报告；L2，无代码</td></tr>
+    <tr><td>CoachSI</td><td>冻结的视觉语言模型（Vision-Language Model，VLM）只给原子语言指令</td><td>教练在环的成功轨迹；事后把所有指令替换为任务 g</td><td>只更新视频骨干 self-attention；动作骨干冻结</td><td>CoachSI 论文；L2，项目页 Code coming soon</td></tr>
+  </table>
+  <h3>Marr 三层：四条数据闭环</h3>
+  <table>
+    <tr><th>层级</th><th>DAgger</th><th>HILR</th><th>XPACE</th><th>CoachSI</th></tr>
+    <tr><td>L1 计算理论</td><td>把模仿学习分布漂移归约为学生访问状态上的监督学习。</td><td>策略自己的分布最接近部署；错误状态的恢复需要人的局部纠正。</td><td>策略在连贯执行中遇到偏离时需要恢复；世界模拟器可低成本的产生反事实未来。</td><td>长任务卡住可能不是不会技能，而是没有调用下一步；语言是可低带宽干预。</td></tr>
+    <tr><td>L2 表征/算法</td><td>混合行为策略 π_i；数据并集；监督重训与验证选择。</td><td>自主/接管段 + 边界清洗；RAMP 用 (I,z_future) 条件化策略。</td><td>共享视频 MoT；模拟器自回归适配；偏差轨迹、三指标过滤、8% 混入。</td><td>教练选候选语言或 KEEP；成功轨迹的 hindsight relabel；视频损失仅更新视频自注意力。</td></tr>
+    <tr><td>L3 实现/边界</td><td>需要环境与专家 oracle；无神经网络层型规定。</td><td>需要人在线介入；采集软件/边界检测未公开。</td><td>需要可信模拟器与过滤阈值；无公开代码或权重。</td><td>依赖任务分解 V(g) 与成功筛选；无公开代码。</td></tr>
   </table>
 </section>
 
 <section>
   <h2>2. 流程图</h2>
-  <div class="svgbox"><img src="data-loops-flow.svg" alt="闭环数据采集精读：HILR / DAgger / XPACE / CoachSI 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：四种方式都在回答同一个问题——「策略会在哪里失败、失败后该怎么纠正」。</p>
+  <div class="svgbox"><img src="data-loops-flow.svg" alt="闭环数据采集四种方法：DAgger、HILR、XPACE、CoachSI" style="max-width:100%"></div>
+  <p class="foot">共同的闭环不是「多采数据」：DAgger 把专家的动作标签写到学生状态上；HILR 把人的恢复动作和策略自主轨迹拼起来并清洗；XPACE 把模拟器的后果变成恢复监督；CoachSI 把人的下一步技能选择转成语言条件下的成功轨迹。</p>
 </section>
 
 <section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">HILR=Human-in-the-Loop Rollout</div><p class="foot">物理：人机接力：只在边界上采集，样本价值最高。</p>
-<div class="eq">DAgger=Dataset Aggregation</div><p class="foot">物理：在线聚合学生访问到的状态与专家动作，解决分布漂移。</p>
-<div class="eq">L_BC = −E_{(s,a*)∼D}[log π(a*|s)]</div><p class="foot">物理：在聚合后的状态分布上最大化专家动作似然。</p>
-<div class="eq">CoachSI: 步骤 = VLM(轨迹段, 任务)</div><p class="foot">物理：把成功轨迹切成子任务并命名，作为下一步指令监督。</p>
+  <h2>3. 架构与角色：谁产生动作、谁给监督</h2>
+  <table>
+    <tr><th>方法</th><th>主网络/策略</th><th>外部老师</th><th>关键数据模块</th><th>部署时保留什么</th></tr>
+    <tr><td>DAgger</td><td>可训练学生策略（原论文不限层型）</td><td>专家动作 oracle；仅在查询时调用</td><td>不断增长的状态—专家动作集合</td><td>学生策略；不需要专家在线</td></tr>
+    <tr><td>HILR</td><td>世界模型条件化策略与世界模型</td><td>人类接管；不更新参数</td><td>HILR 采集软件、边界伪影清理、Stage 4 数据加载</td><td>策略；世界模型可按需旁路/启用</td></tr>
+    <tr><td>XPACE</td><td>视频 Transformer + action Transformer；模拟器是视频模式的独立副本</td><td>固定 SGF 模拟器；不是在线老师</td><td>偏差—恢复合成、三指标过滤、8% 数据混合</td><td>策略副本；SGF 模拟器不参与部署（可作离线数据源）</td></tr>
+    <tr><td>CoachSI</td><td>冻结策略的世界-动作模型（World-Action Model，WAM）</td><td>冻结 VLM 选语言；不输出动作</td><td>成功轨迹筛选、指令重标、视频自注意力微调</td><td>只接收任务 g 的策略；无教练</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">HILR 依 GigaBrain §3.2.2 重建；DAgger 为标准算法（Ross et al., 2011）；XPACE/CoachSI 依论文描述重建。</p>
-  <pre><code>def hilr_episode(policy, env, human):
-    # 物理：策略自主跑；人判断快失败就接管
-    traj, obs, done = [], env.reset(), False
-    while not done:
-        a = policy.act(obs); flag = 0
-        if human.wants_control(obs):
-            a, flag = human.act(obs), 1
-        traj.append((obs, a, flag)); obs, done = env.step(a)
-    return scrub(traj)                    # 剔除切换边界
-
-def dagger(expert, D, N):
-    # 物理：学生状态 + 专家标签，聚合重训
-    pi = train_bc(D)
-    for i in range(N):
-        states = rollout_states(pi)
-        labels = [expert.act(s) for s in states]
-        D = D + list(zip(states, labels))
-        pi = train_bc(D)
-    return pi
-
-def coach_relabel(traj, vlm, task):
-    # 物理：VLM 把成功轨迹命名成「下一步」
-    steps = [vlm.describe(seg.frames, task, &quot;next step?&quot;) for seg in segment(traj)]
-    return [(seg.obs, seg.action, s) for seg, s in zip(segment(traj), steps)]</code></pre>
+  <h2>4. 数据格式与张量形状</h2>
+  <table>
+    <tr><th>方法</th><th>样本内容与形状</th><th>标签/目标</th></tr>
+    <tr><td>DAgger</td><td>状态 <code>s_t</code>（如图像 <code>[H,W,C]</code>）、执行动作、专家标签 <code>a*_t [D]</code>；状态来自混合行为策略访问的轨迹</td><td>专家动作（或原论文的一般监督替代损失标签）</td></tr>
+    <tr><td>HILR</td><td>观测/动作序列，动作来源为策略或人；成功后动作区间；清洗后的完整轨迹</td><td>策略的人机混合；RAMP 加上优势指示 I 和未来 latent 条件</td></tr>
+    <tr><td>XPACE</td><td>anchor latent z0、预测 chunk z^m（4 latent 帧=16 视频帧）、动作 chunk <code>[16,D_a]</code>、骨架/相机条件</td><td>记录的 chunk flow 目标；恢复数据以专家尾部组成 clip</td></tr>
+    <tr><td>CoachSI</td><td>采集时每段 <code>(o_t,a_t,l_t)</code>；成功后把 <code>l_t</code> 改成 g；视频训练目标</td><td>视频预测；不是教练动作标签</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>5. 结果数字</h2>
-  <ul><li>XPACE 恢复消融 61.7→86.7（异套件）</li><li>CoachSI 长程未见场景 47.4→59.3（论文自评）</li></ul>
+  <h2>5. 关键公式：监督如何写进目标</h2>
+  <div class="eq">DAgger：π_i = β_i π* + (1−β_i)π̂_i；D ← D ∪ {(s_t,a*_t)}；θ ← argmin_θ Σ_D ℓ(s,a*;θ)</div><p class="foot">物理：β 控制本轮执行时专家的比例；数据是在混合策略实际访问的状态上采集；训练仍是监督学习，不是奖励梯度。β 的衰减和验证选择是算法的一部分。</p>
+  <div class="eq">HILR/RAMP：L_π = E_D[−log π_θ(a|o,z,l) − α log π_θ(a|I,o,z,l)]，I=1[A(s,a)>ε]</div><p class="foot">物理：策略不仅拟合动作，还拟合带改进指示的条件分布；优势由稀疏奖励与价值做 n 步时间差分（Temporal Difference，TD）得到；Stage 4 世界模型用 HILR+base 续训，推理固定 I=1。</p>
+  <div class="eq">XPACE：D_policy = 0.92·D_II-c + 0.08·D_dagger；恢复过滤要求 Δq&gt;0 且 R_q≥τ_q（q∈DINOv3、峰值信噪比（Peak Signal-to-Noise Ratio，PSNR）、结构相似性指标（Structural Similarity Index Measure，SSIM））</div><p class="foot">物理：只有三项一致性都改善且足够接近专家 pivot 的恢复段才进入数据；原配方仍占 92%，避免只拟合合成恢复而遗忘专家行为。</p>
+  <div class="eq">CoachSI：min_θv (1−α)E_Dhuman[L_video] + αE_Dcoach[L_video]</div><p class="foot">物理：只通过视频损失把「在 g 下会发生的未来」蒸馏进视频 self-attention；动作骨干冻结，没有动作损失，部署时只给 g。</p>
 </section>
 
 <section>
-  <h2>6. 坑与边界</h2>
-  <ul><li>HILR 切换伪影必须剔除</li><li>DAgger 需要专家可在线查询</li><li>XPACE 模拟器需适配策略视觉上下文</li><li>CoachSI 只解决指令接地，不解决技能</li></ul>
+  <h2>6. 核心代码：四种闭环的共同接口与差异</h2>
+  <table>
+    <tr><th>代码解读项</th><th>内容</th></tr>
+    <tr><td>物理意义</td><td>四种方法的共同结构是「策略执行 → 某种老师提供额外监督 → 数据集过滤/合并 → 只更新指定网络」，区别在老师是专家动作、人、模拟器还是语言。</td></tr>
+    <tr><td>为什么这么做</td><td>DAgger 解决状态分布偏移；HILR 解决真实失败恢复和切换伪影；XPACE 解决恢复监督的规模化；CoachSI 解决「会技能但不会调用」且无法取得专家动作时的行为改变。</td></tr>
+    <tr><td>方法出处</td><td>DAgger Algorithm 3.1（Ross et al.，2011）；HILR GigaBrain-0.5M* §3.2.2；XPACE §3.4；CoachSI §3.2–3.3。后三者的具体采集/恢复代码未公开。</td></tr>
+    <tr><td>优势与代价</td><td>DAgger 理论清晰但需查询专家；HILR 覆盖真实失败但需人工介入；XPACE 不依赖在线人但依赖世界模型保真；CoachSI 只改语言且不训练动作，但需要任务分解和成功样例。没有一种在所有可获监督下都占优。</td></tr>
+  </table>
+  <pre><code># 单环境、单轨迹；B=批；h=动作视界；Da=动作维。函数是四方法的对照重建，不是官方实现。
+def dagger_round(student, expert, env, beta, horizon):
+    # 输入：student 为当前学生 π̂；expert 为专家策略（冻结）；env；beta 为执行专家动作的概率；horizon 为回合长度
+    # 输出：states [N_i,...]、labels [N_i,Da]、sources [N_i]；标签总由专家给，状态由混合行为策略访问
+    # 为什么：学生学习自己会访问的状态上的专家动作，而非只拟合专家轨迹
+    # 用途：DAgger 第 i 轮采集；只追加数据，不更新 student
+    states, labels, sources = [], [], []
+    for episode in range(1):
+        obs = env.reset()
+        for t in range(horizon):
+            expert_action = expert.act(obs)              # [Da]
+            use_expert = torch.rand(()).lt(beta)
+            action = expert_action if bool(use_expert) else student.act(obs)
+            states.append(obs); labels.append(expert_action)
+            sources.append(bool(use_expert))
+            obs, done = env.step(action)
+            if done:
+                break
+    return states, labels, sources
+
+def hilr_round(policy, env, human, max_steps):
+    # 输入：policy 为世界模型条件化策略；env；human 可局部接管；max_steps 为上限
+    # 输出：清洗后的 HILR 轨迹；动作来源保留供边界检测
+    # 为什么：策略自由执行覆盖自己的分布，人工只在失败/偏移处提供恢复
+    # 用途：Stage 3 采集；policy/human 都不更新
+    raw = []
+    obs = env.reset()
+    for t in range(max_steps):
+        action = policy.act(obs)
+        source = "policy"
+        if human.needs_control(obs):
+            action = human.act(obs)
+            source = "human"
+        raw.append((obs, action, source))
+        obs, done, info = env.step(action)
+        if done:
+            break
+    return clean_intervention_boundaries(raw)
+
+def xpace_recovery_clip(expert_clip, simulator, k, mu):
+    # 输入：expert_clip 含真实视频、pivot 位置/后续专家运动；simulator 为已 SGF 适配的固定模拟器；
+    #       k∈{8,16} 为偏离/恢复视界；mu 为步长
+    # 输出：候选恢复 clip 与三质量指标；满足过滤标准后才成为 D_dagger 样本
+    # 为什么：模拟器在动作条件下生成专家数据缺少的偏离—恢复，但必须过滤未恢复和视觉断裂
+    # 用途：Stage III-policy 数据合成；策略和模拟器在合成时都不更新
+    aug_pos = deviate_and_return(expert_clip.pivot_pos, k=k, mu=mu)
+    generated = simulator.generate(skeleton=render_skeleton(aug_pos), camera=expert_clip.camera)
+    clip = compose(expert_clip.frames, expert_clip.pivot, k, generated)
+    quality = measure_consistency(clip, expert_clip.pivot, metrics=("DINO", "PSNR", "SSIM"))
+    return clip, quality
+
+def coachsi_collect(policy, coach, env, goal, candidates, n_scenes):
+    # 输入：policy 为冻结 WAM；coach 为冻结 VLM；env 可重置/判成功；candidates 为原子技能列表 V(g)
+    # 输出：成功轨迹，每条保存观测、策略动作和训练时接收的指令；失败轨迹丢弃
+    # 为什么：教练只说明该调用哪个已有技能，动作仍全由策略产生；成功过滤给出 g 下可用的经验
+    # 用途：D_coach 采集；不更新 policy 或 coach
+    successes = []
+    for scene in range(n_scenes):
+        obs, done = env.reset(scene), False
+        trajectory = []
+        while not done:
+            z = coach.choose(goal=goal, choices=candidates, views=env.views(obs))
+            instruction = goal if z == -1 else candidates[z]
+            action = policy.act(obs, instruction)
+            trajectory.append((obs, action, instruction))
+            obs, done, info = env.step(action)
+        if info["success"]:
+            successes.append(trajectory)
+    return successes
+
+def update_from_data(kind, policy, world_model, data, base_loader, gen, alpha):
+    # 输入：kind 为 "dagger"/"hilr"/"xpace"/"coachsi"；policy/world_model 为可训练对象；data/base_loader/gen；
+    #       alpha 为 RAMP 策略损失中带 I 项的权重（论文未给数值）
+    # 输出：对应方法的更新损失（或更新后的对象）；不是把四种 loss 相加
+    # 为什么：四方法监督写进不同参数集，决定谁该接收梯度
+    # 用途：对照 update boundary；HILR/XPACE/CoachSI 只重建接口，不是官方训练器
+    if kind == "dagger":
+        return policy.supervised_loss(data.states, data.labels)
+    if kind == "hilr":
+        policy_loss = policy.ramp_loss(data.hilr, alpha=alpha)
+        wm_loss = world_model.flow_loss(data.hilr, base_loader)
+        return policy_loss, wm_loss
+    if kind == "xpace":
+        return policy.policy_loss(data.phase_iic, data.dagger, dagger_fraction=0.08)
+    if kind == "coachsi":
+        return policy.video_loss(data.human, data.coach_relabelled, alpha=0.2)
+    raise ValueError("unknown kind")
+
+def main():
+    # 选择哪种闭环取决于老师是否可得；不是同一任务上依次叠加四种监督
+    teacher_setup = "expert+env"                 # 也可为 human / simulator / vlm+task_graph
+    if teacher_setup == "expert+env":
+        D = dagger_round(student, expert, env, beta=1.0, horizon=1000)
+    elif teacher_setup == "human":
+        D = hilr_round(policy, env, human, max_steps=10000)
+    elif teacher_setup == "simulator":
+        D = xpace_recovery_clip(expert_clip, simulator, k=8, mu=0.02)
+    else:
+        D = coachsi_collect(policy, coach, env, goal, candidates, n_scenes=100)
+    return D
+</code></pre>
+  <p class="foot">这段代码用于对齐四种闭环的<strong>角色与数据流</strong>，不是可运行的统一训练器。DAgger 的 <code>student/expert</code>、HILR 的采集清洗、XPACE 的 SGF 模拟器和恢复过滤、CoachSI 的教练提示都依赖各自论文中未完整公开的接口。特别地，HILR 的边界清洗不能简化为删除几个固定帧；XPACE 的 Clip 不能只保留模拟器生成的长段；CoachSI 的 <code>video_loss</code> 不能替换成动作损失。</p>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="warn">L2：GigaBrain §3.2.2、XPACE 摘要/项目页、CoachSI 摘要；DAgger 为经典算法。</div>
-  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+  <h2>7. 更新边界对照：谁只产生数据，谁被训练</h2>
+  <table>
+    <tr><th>方法</th><th>采集阶段</th><th>训练阶段更新</th><th>不更新的部分</th></tr>
+    <tr><td>DAgger</td><td>混合行为策略访问状态，专家给动作标签；数据并集</td><td>学生策略（监督损失；通常验证选择）</td><td>专家、环境；无世界模型。</td></tr>
+    <tr><td>HILR / RAMP</td><td>策略自主 + 人接管；软件边界清洗</td><td>Stage 4：策略用 HILR；世界模型用 HILR+base</td><td>人工接管策略；Stage 3 不更新模型。论文未给共享优化器/detach。</td></tr>
+    <tr><td>XPACE</td><td>SGF 模拟器固定后合成并过滤恢复数据</td><td>Stage III-policy 只更新策略副本；混合 92% 原配方 + 8% 恢复</td><td>SGF 模拟器、视频/动作结构在恢复微调阶段；不是从 SGF checkpoint 初始化。</td></tr>
+    <tr><td>CoachSI</td><td>VLM 选语言；策略执行；只保留成功轨迹，重标指令</td><td>只更新视频骨干 self-attention；视频损失</td><td>教练、动作骨干、其余视频层；没有动作损失。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>8. 结果与可比性</h2>
+  <table>
+    <tr><th>方法</th><th>论文报告的代表数字</th><th>不能怎么读</th></tr>
+    <tr><td>DAgger</td><td>Super Tux Kart 2011：20 轮实验，15 轮后不再掉出赛道；β_i=I(i=1)</td><td>不是现代视觉-语言-动作模型或机器人基准，不能与下表现代任务横向比百分点。</td></tr>
+    <tr><td>HILR / RAMP</td><td>RAMP 在 Box Packing、Espresso Preparation、Laundry Folding 上 near-perfect，相比对照方法约高 30 个点（按任务）</td><td>这是四阶段 RAMP 的总结果；没有 HILR-only 消融，不能归因给 HILR。</td></tr>
+    <tr><td>XPACE</td><td>恢复微调后平均 SR 61.7%→86.7%，进度 0.81→0.93；主评测 68.3%</td><td>补充优化预算未与恢复数据效应分离；主结果包含 Stage I 适配。</td></tr>
+    <tr><td>CoachSI</td><td>未见场景 47.4%→59.3%（state-based）；图像-only 56.8%；测试时保留教练 41.9%</td><td>微调证据来自 OpenWAM；视觉-语言-动作模型只做停滞/指令对照，不是 CoachSI 微调。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>9. 坑与边界</h2>
+  <ul>
+    <li><b>四种方法不能混成一个「DAgger loss」：</b>DAgger 的标签固定是专家动作；HILR 记录自主/人工混合动作；XPACE 的监督是模拟器在未来条件上生成的；CoachSI 的监督是视频未来，连动作标签都没有新增。</li>
+    <li><b>老师的类型决定失效模式：</b>专家查询太贵或状态不可达时 DAgger 不适用；HILR 依赖人工能否在恰当边界介入；XPACE 依赖模拟器保真与过滤阈值；CoachSI 依赖任务分解、成功筛选和策略原本就具备原子技能。</li>
+    <li><b>人工接管不是免费标签：</b>HILR 的清洗软件未公开；若直接使用切换瞬间动作，会把时间不连续误当示范。不能把「flag=1」当成已经处理边界。</li>
+    <li><b>模拟器恢复不是真机恢复：</b>XPACE 的 8% 片段来自世界模型并在三指标过滤后使用；不做过滤或让长程生成段替代专家尾部，会把模拟错误带回策略。</li>
+    <li><b>教练不产生新技能：</b>CoachSI 的 VLM 只在已有原子指令中选；它不输出动作；成功轨迹仍需成功过滤，且动作骨干冻结。其收益不能理解为「用 VLM 强化学习了动作」。</li>
+    <li><b>数据量不是唯一指标：</b>DAgger 增加专家查询、HILR 增加人工介入、XPACE 增加模拟与过滤算力、CoachSI 增加教练查询和任务失败筛选；每种方法的数据成本结构不同。</li>
+    <li><b>结果不可横向比较：</b>DAgger 是 2011 年游戏；HILR 是 RAMP 四阶段整体；XPACE 是 IRON 真机；CoachSI 是 RoboCasa365 模拟。任务、基线和评测都不同，不能按成功率表把四者排序。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>10. 证据级别与页面入口</h2>
+  <table>
+    <tr><th>方法</th><th>论文/来源</th><th>代码核查</th><th>级别</th></tr>
+    <tr><td>DAgger</td><td>Ross、Gordon、Bagnell，AISTATS（Artificial Intelligence and Statistics）2011；Algorithm 3.1、§2–§5</td><td>未检索到作者维护的可运行实现</td><td>L3（论文逐字）</td></tr>
+    <tr><td>HILR</td><td>GigaBrain-0.5M* arXiv:2602.12099v2 §3.2.2 Stage 3–4</td><td>项目 repo 当前 main 无 HILR 采集/清洗实现</td><td>L2</td></tr>
+    <tr><td>XPACE</td><td>arXiv:2609.17372v1 §3.1–3.4；项目页技术报告</td><td>XPENG 组织无 XPACE 专用仓库</td><td>L2</td></tr>
+    <tr><td>CoachSI</td><td>arXiv:2611.25529 §3.2–3.3；项目页 Code coming soon</td><td>项目页仓库只有静态页面</td><td>L2</td></tr>
+  </table>
+  <p class="foot">分页精读见 <a href="dagger.html">DAgger</a>、<a href="hilr.html">HILR</a>、<a href="xpace.html">XPACE</a>、<a href="coachsi.html">CoachSI</a>；本页为横向对照与更新边界综合。</p>
+</section>
+
+<section>
+  <h2>11. 缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+    <tr><td>DAgger</td><td>Dataset Aggregation</td><td>数据集聚合</td></tr>
+    <tr><td>HILR</td><td>Human-in-the-Loop Rollout</td><td>人类在环 rollout</td></tr>
+    <tr><td>RAMP</td><td>Reinforcement leArning via world Model-conditioned Policy</td><td>世界模型条件化策略强化学习</td></tr>
+    <tr><td>SGF</td><td>Self-Gradient Forcing</td><td>自梯度强制</td></tr>
+    <tr><td>VLM</td><td>Vision-Language Model</td><td>视觉语言模型</td></tr>
+    <tr><td>WAM</td><td>World-Action Model</td><td>世界-动作模型</td></tr>
+    <tr><td>TD</td><td>Temporal Difference</td><td>时间差分</td></tr>
+    <tr><td>PSNR</td><td>Peak Signal-to-Noise Ratio</td><td>峰值信噪比</td></tr>
+    <tr><td>SSIM</td><td>Structural Similarity Index Measure</td><td>结构相似性指标</td></tr>
+    <tr><td>AISTATS</td><td>Artificial Intelligence and Statistics</td><td>人工智能与统计学会议</td></tr>
+  </table>
+  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型后训练实现版</a></p>
 </section>
 </div>
 </body>
