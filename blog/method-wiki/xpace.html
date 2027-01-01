@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>XPACE 精读：deviation–recovery 恢复数据</title>
+<title>XPACE 精读：异构世界-动作建模与模拟器恢复数据</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -36,76 +36,312 @@
 <div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
 <div class="wrap">
 <header class="hero">
-  <h1>XPACE 精读：deviation–recovery 恢复数据</h1>
-  <p class="sub">模拟器适配策略上下文 → 注入偏差 → 推演恢复 → 一致性过滤 → 约 8% 混合微调</p>
-  <p class="meta">L2（论文摘要/项目页，无公开代码） · DAgger 式恢复微调 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <h1>XPACE 精读：异构经验联合世界-动作建模与模拟器恢复数据</h1>
+  <p class="sub">5,000 小时人类/机器人异构数据 · 共享视频 Transformer 的混合世界-动作模型 · Stage III 用自梯度强制适配模拟器 · 合成 deviation–recovery 轨迹，经一致性过滤后以 8% 混入策略微调</p>
+  <p class="meta">L2（论文全文 + 项目页；未检索到公开训练/推理代码或权重） · arXiv:2609.17372v1 · <a href="https://xpeng-robotics.github.io/xpace/" style="color:#bcd6ef">项目页</a> · 核查日期 2027-01-01</p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
   <a href="helix.html">Helix</a><a href="pi0.html">π0 / π0.5</a><a href="astra.html">ASTRA</a><a href="fast-wam.html">Fast-WAM</a>
-  <a href="giga-brain.html">GigaBrain</a><a href="vampo.html">VAMPO</a><a href="eva.html">EVA</a>
-  <a href="creflow.html">CreFlow</a><a href="worldvln.html">WorldVLN</a><a href="fact.html">FACT</a>
-  <a href="dreamavoid.html">DreamAvoid</a><a href="tau0-wm.html">τ0-WM</a>
-  <a href="hilr.html">HILR</a><a href="dagger.html">DAgger</a><a href="xpace.html">XPACE</a><a href="coachsi.html">CoachSI</a>
-</nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>恢复数据稀缺；策略在偏离后会失败，而不是会回来。</td></tr><tr><td class="q">② 问题的价值</td><td>若能自动造「偏离→恢复」数据，可提升长期鲁棒性而不用真实失误。</td></tr><tr><td class="q">③ 为什么能解决</td><td>在示教中注入偏差可生成学生可能访问的偏态；仿真器可求出从偏态回示教的恢复轨迹；一致性过滤保质量。</td></tr><tr><td class="q">④ 怎么解决</td><td>deviation–recovery：注入偏差 → 模拟恢复 → 约 8% 数据混合 → 一致性过滤；消融 61.7→86.7（异套件）。</td></tr></table></div>
+  <a href="giga-brain.html">GigaBrain</a>
+  <a href="vampo.html">VAMPO</a>
+  <a href="eva.html">EVA</a>
+  <a href="creflow.html">CreFlow</a>
+  <a href="worldvln.html">WorldVLN</a>
+  <a href="fact.html">FACT</a>
+  <a href="dreamavoid.html">DreamAvoid</a>
+  <a href="tau0-wm.html">τ0-WM</a>
+  <a href="data-loops.html">闭环数据</a>
 
+</nav>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>机器人数据昂贵而人类第一视角视频丰富；不同来源的监督程度不同：有的只有视频，有的有人手动作，有的有机器人可执行动作。同时，策略只模仿成功专家示范时，闭环执行进入错误状态后缺少恢复监督；用纯成功数据训练的世界模拟器也会对错误动作预测出「成功未来」。</td></tr><tr><td class="q">② 问题的价值</td><td>如果能用同一视频表征吸收动作无关的人类经验，并让模仿学习共享这种表征，就能用人类数据补足机器人操作技能；如果世界模型能在动作条件下可靠模拟偏离与恢复，就可以在模型内部生成额外的恢复监督，而不必为每个失败状态在真机上反复采集。这样把「经验来源更多」和「策略能从错误中恢复」连成一个闭环。</td></tr><tr><td class="q">③ 为什么能解决</td><td>视频预测可以从无动作标签视频学习视觉动力学；动作 Transformer 通过多层视频特征读取动作，使人类/机器人的不同动作空间能用各自投影共享动作建模；联合训练时动作损失可反传视频骨干。模拟器与策略共享视觉骨干但使用不同条件：模拟器接收骨架动作与相机位姿，策略接收语言与状态。自梯度强制（Self-Gradient Forcing，SGF）让模拟器适应自生成上下文，从而能围绕专家轨迹合成偏离—恢复段；一致性过滤筛掉未恢复或跳变的样本。</td></tr><tr><td class="q">④ 怎么解决</td><td>数据组织成 L1–L4 四层及失败/恢复集 F；Stage I 只预训练视频；Stage II 以 50/50 的视频-动作与模拟模式联合训练，并用课程逐步增加机器人监督。Stage III-sim 从 Phase II-c 复制模拟器，以 8 步常微分方程（Ordinary Differential Equation，ODE）自回归生成前缀并用 stop-gradient 训练 flow matching；Stage III-policy 从 Phase II-c 复制策略，用 SGF 模拟器合成 pivot 处的偏差—恢复段，经过 DINOv3、峰值信噪比（Peak Signal-to-Noise Ratio，PSNR）和结构相似性指标（Structural Similarity Index Measure，SSIM）过滤，和专家尾部拼接后按 8% 混入策略微调。</td></tr></table></div>
 
 <section>
-  <h2>1. 定位</h2>
-  <p>XPACE 不依赖真机犯错：在模拟器里人为制造「偏离专家轨迹」的状态，推演怎么回来，过滤后作为恢复数据（约 8%）与专家数据混合微调。</p>
-  <table><tr><th>项</th><th>值</th></tr><tr><td>输入</td><td>专家轨迹、可自适应模拟器、策略</td></tr><tr><td>输出</td><td>deviation–recovery 恢复轨迹</td></tr><tr><td>比例</td><td>恢复数据约 8%</td></tr><tr><td>结果</td><td>恢复消融 61.7→86.7（异套件）</td></tr></table>
-<h3>Marr 三层</h3>
+  <h2>1. 定位与证据口径</h2>
+  <p>XPACE 是<strong>一个模型、两种接口</strong>：视频-动作模式充当策略，模拟模式充当动作条件世界模型。它同时有数据金字塔、非对称混合 Transformer 架构、两阶段课程和模拟器驱动的恢复数据后训练。共享视频骨干不等于两个接口共同训练所有分支：训练阶段、模拟器适配和策略微调是分离的。</p>
+  <table>
+    <tr><th>项</th><th>内容</th></tr>
+    <tr><td>论文/报告</td><td>XPACE: Joint World and Action Modeling from Heterogeneous Experience；arXiv:2609.17372v1（2026-09-15）；XPENG Robotics 技术报告。</td></tr>
+    <tr><td>数据</td><td>约 5,000 小时具身视频：L1 野生第一视角视频；L2 带手/腕动作标注的人类视频；L3 任务/外观对齐的桥接数据；L4 IRON 机器人遥操作；F 为失败、低进展和恢复集，只用于模拟器。</td></tr>
+    <tr><td>架构</td><td>非对称 Mixture-of-Transformers（MoT）：Wan2.2-TI2V-5B 视频 Transformer + action Transformer；动作 Transformer 的 15 个 block 分别读取视频 block 16–30 的多层特征。策略与模拟器共享视频骨干和输出头；动作投影按 embodiment 区分。</td></tr>
+    <tr><td>时序接口</td><td>冻结视频变分自编码器（Variational Autoencoder，VAE）把片段编码成 anchor latent z0 加 M 个 chunk；每个 chunk 4 个 latent 帧，对应 16 个视频帧；策略动作 chunk [N_a=16, D_a]；chunk 内双向注意、跨 chunk 因果注意。</td></tr>
+    <tr><td>训练课程</td><td>Stage I：视频-only 预训练；Stage II：策略/模拟 50/50 联合训练，三阶段数据课程（II-a/b/c），动作标签可缺；Stage III-sim：SGF 适配模拟器；Stage III-policy：数据集聚合（Dataset Aggregation，DAgger）式恢复数据微调。</td></tr>
+    <tr><td>恢复数据</td><td>k∈{8,16} 的位移—回到轨迹；DINOv3、深度加权 PSNR、SSIM 三项的相对与绝对一致性过滤；恢复样本仅占策略训练的 8%，其余 92% 按 Phase II-c 配方重放。</td></tr>
+    <tr><td>结果</td><td>真机主评测平均成功率 68.3%（DreamZero 40.0%、GR00T 6.7%）；模拟器 SGF 在 193 帧上 PSNR +0.89 dB（同分布，In-Distribution，ID）/+1.01 dB（分布外，Out-of-Distribution，OOD），推理约 3.0×/3.3× 加速；恢复微调后三任务平均成功率 61.7%→86.7%，项目进度分 0.81→0.93。</td></tr>
+    <tr><td>代码与证据</td><td>项目页有论文/技术报告、图表和视频，没有代码或权重入口；<a href="https://github.com/xpeng-robotics">XPENG Robotics 组织</a> 在 2027-01-01 没有 XPACE 专用仓库。Wan2.2 基础模型开源不等于 XPACE 任务化模块或恢复合成代码开源。因此为 <b>L2</b>，页面代码为重建。</td></tr>
+  </table>
+  <h3>Marr 三层</h3>
   <table>
     <tr><th>层级</th><th>内容</th></tr>
-    <tr><td>L1 计算理论</td><td>不依赖真机犯错，在模拟器里生成「偏离-恢复」数据；约束：模拟器必须适配策略自己的视觉上下文。</td></tr>
-    <tr><td>L2 表征与算法</td><td>表征：deviation–recovery 轨迹；算法：注入偏差 + 推演恢复 + 一致性过滤。</td></tr>
-    <tr><td>L3 实现</td><td>恢复数据约 8% 与专家混合微调；过滤阈值未给。</td></tr>
+    <tr><td>L1 计算理论</td><td>策略要在人类经验中学习可迁移的操作技能，并在自己的闭环分布上恢复；模拟器必须能忠实回答「给这串动作会发生什么」，否则生成的恢复数据会把错误后果当作纠正。天然约束是动作标签跨 embodiment 不一致、模拟器自回归会累积误差、真机失败采集昂贵。</td></tr>
+    <tr><td>L2 表征与算法</td><td>视频分支共享视觉动力学；动作分支以共享动作 Transformer + embodiment 专用投影读取多层视频特征。模拟器用骨架/相机位姿条件；SGF 以自生成上下文训练；恢复合成在专家 pivot 处注入先偏离再回到的轨迹；一致性过滤以三种相似度度量筛选。</td></tr>
+    <tr><td>L3 实现</td><td>Wan2.2-TI2V-5B、冻结 VAE、15 个 action block、Na=16、每 chunk 4 latent 帧；5,000 小时数据；SGF 8 步 ODE、M chunks；恢复 k=8/16、过滤的三指标、策略混合 8%；VAE 流式每 4 帧编码、约 10 Hz 命令发布。</td></tr>
   </table>
-  </section>
+</section>
 
 <section>
   <h2>2. 流程图</h2>
-  <div class="svgbox"><img src="xpace-flow.svg" alt="XPACE 精读：deviation–recovery 恢复数据 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：真实部署一定偏离；在模拟器里批量制造偏离-恢复对，比等真机犯错便宜。</p>
+  <div class="svgbox"><img src="xpace-flow.svg" alt="XPACE 精读：异构数据、联合世界动作模型与模拟器恢复数据流程图" style="max-width:100%"></div>
+  <p class="foot">物理：模型先学会「世界会怎么变」和「什么动作可执行」，再让自己的模拟器生成「如果动作偏了，怎样回到专家轨迹」的视觉与动作；这些恢复片段被过滤后，只微调策略，不反过来改写已固定的模拟器。</p>
 </section>
 
 <section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">s_dev = inject(tau, δ)</div><p class="foot">物理：在专家轨迹上注入偏差，模拟学生状态。</p>
-<div class="eq">tau_rec = Sim.rollout_recovery(s_dev)</div><p class="foot">物理：模拟器推演恢复动作（专家标签的代理）。</p>
-<div class="eq">D = D_expert ∪ Filter({tau_rec})</div><p class="foot">物理：一致性过滤后聚合，混合微调。</p>
+  <h2>3. 架构与角色：共享视频骨干，两种条件入口</h2>
+  <pre>视频-动作模式（策略）
+  z0、历史 chunk、当前状态 s^m、语言 g、embodiment e
+    ├─ 视频 Transformer ──▶ 未来视频 latent 特征
+    └─ Action Transformer（读视频 block 16–30 的多层特征）──▶ 动作 chunk a^m [16,D_a]
+
+模拟模式（世界模拟器）
+  z0、历史 chunk、骨架控制 κ^m、相机位姿 c_cam^m（不用语言）
+    └─ 冻结 VAE 编码骨架为 token，与视频 token 做 token addition
+    └─ 视频 Transformer ──▶ 未来视频 latent
+
+Stage III-sim 适配：单独复制 Phase II-c 模拟器；8 步 ODE 自回归前缀 → stop-gradient 上下文 → flow 续训
+Stage III-policy：从 Phase II-c 另复制策略；固定 SGF 模拟器生成恢复数据 → 8% 混入策略微调</pre>
+  <table>
+    <tr><th>模块</th><th>输入 → 输出</th><th>训练/冻结状态</th><th>角色与边界</th></tr>
+    <tr><td>视频 Transformer</td><td>视觉 latent 序列、文本条件（策略模式）、骨架/相机条件（模拟模式）→ 未来视觉 latent / 特征</td><td>Stage I 仅视频训练；Stage II 与动作分支联合训练；Stage III-sim 单独复制后只做模拟目标</td><td>策略与模拟器共享其结构与输出头；动作 loss 可经 action Transformer 反传视频骨干，模拟模式不启用动作分支。</td></tr>
+    <tr><td>Action Transformer</td><td>带噪动作 token [16,D_a]、状态 token、embodiment 选择、视频多层特征 → 动作速度</td><td>Stage II 训练；Stage III-sim 不参与；Stage III-policy 随策略副本微调</td><td>15 个块读取视频 block 16–30；embodiment-specific 输入/输出投影；状态 token 已拼在动作前，训练时以 0.5 概率省略当前状态。前向视频→动作，反向动作 loss→视频特征。</td></tr>
+    <tr><td>冻结 VAE</td><td>彩色片段/骨架渲染 → latent；anchor z0 与 16 帧 chunk latent</td><td>冻结</td><td>把不同来源统一到 latent 时间/空间结构；不因动作或模拟目标更新。</td></tr>
+    <tr><td>模拟器条件</td><td>2D 骨架序列 κ^m、相机位姿 c_cam^m</td><td>SGF 阶段仅训练模拟目标</td><td>骨架经冻结 VAE 编码后与视频 token 相加，patch embedding 零初始化；不输入语言。相机位姿显式注入，而不仅是渲染。</td></tr>
+    <tr><td>SGF 模拟器副本</td><td>自生成前缀 + 记录的未来 chunk + 控制条件 → 未来速度</td><td>从 Phase II-c 复制；仅更新模拟目标；SGF 后固定</td><td>不是策略初始化、不是与策略共享的在线模块；其输出用于恢复数据合成。</td></tr>
+    <tr><td>策略副本</td><td>HILR/恢复数据、Phase II-c 基础数据、语言与状态、视频条件</td><td>从 Phase II-c 复制；Stage III-policy 只更新这一副本</td><td>不载入 SGF 权重；SGF 模拟器只提供数据，不参与其梯度图。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">依 XPACE 摘要/项目页重建；无官方代码。</p>
-  <pre><code>def recovery_data(expert_traj, simulator, policy):
-    # 物理：制造偏离，教机器人怎么回来
-    sim = simulator.adapt_to(policy)          # 对齐策略视觉上下文
-    recs = []
-    for tau in expert_traj:
-        s_dev = inject_deviation(tau, scale=delta)   # 偏离
-        tau_rec = sim.rollout_recovery(s_dev)        # 推演恢复
-        if consistency_filter(tau_rec):              # 物理一致才保留
-            recs.append(tau_rec)
-    return recs                                  # ~8% 混合微调</code></pre>
+  <h2>4. 数据流与张量形状</h2>
+  <pre>L1 野生第一视角视频（无动作标签） ──▶ 只监督视频
+L2 人手/腕动作 ──▶ 共享动作 schema、人专属输入/输出投影 ──▶ 动作 + 视频
+L3 task-/appearance-aligned bridge ──▶ 人类动作 + 视频 + 机器人任务/场景对齐
+L4 IRON 遥操作 ──▶ 机器人原生动作 + 视频
+F 失败/低进展/恢复 ──▶ 只进模拟器，动作不参与策略模仿
+
+每个 chunk：anchor z0 + 历史 z^{&lt;m} → 预测 z^m [B,4,C,H′,W′]、a^m [B,16,D_a]（策略模式）
+           或 z^m [B,4,C,H′,W′]（模拟模式，给定 κ^m、c_cam^m）</pre>
+  <table>
+    <tr><th>符号</th><th>形状与含义</th></tr>
+    <tr><td><code>z0, z^{&lt;m}, z^m</code></td><td>冻结 VAE 输出的 anchor latent 与第 m 个预测 chunk；每个 chunk 含 4 个 latent 帧，对应 16 个视频帧。attention 在 chunk 内双向、跨 chunk 只看此前上下文。</td></tr>
+    <tr><td><code>a^m, N_a, D_a</code></td><td>策略动作 chunk，形状 <code>[B,16,D_a]</code>；N_a=16 固定为动作视界，D_a 随 embodiment 变化。动作维未在正文统一给数值。</td></tr>
+    <tr><td><code>s^m</code></td><td>chunk 起始时的当前状态 token；策略训练时以概率 0.5 随机省略该条件。其具体维度按机器人配置，论文未在正文统一。</td></tr>
+    <tr><td><code>κ^m, c_cam^m</code></td><td>对齐的 2D 骨架动作序列与相机位姿；模拟模式专属条件。κ 经冻结 VAE 再经零初始化 patch embedding，与视频 token 相加。</td></tr>
+    <tr><td><code>M</code></td><td>训练/推理的预测 chunk 数；SGF 用 8 步 ODE 自回归生成每个预测 chunk（K=8），一次只看 prefix 到当前 chunk。</td></tr>
+    <tr><td><code>k, μ, v_d</code></td><td>恢复合成参数：偏离视界 k∈{8,16}，每步大小 μ，偏移方向 v_d∈R³；仅扰动累计末端位移最大的手臂，方向与后续专家运动夹角限制在 90°–150°。</td></tr>
+    <tr><td><code>D_dagger</code></td><td>过滤后的恢复片段集合；策略混合中占 8%，Phase II-c 数据占 92%。</td></tr>
+    <tr><td><code>q</code></td><td>一致性质量指标：DINOv3 特征相似度、深度加权 PSNR、深度加权 SSIM；三个指标分别计算相对与绝对阈值。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>5. 结果与边界</h2>
-  <ul><li>恢复消融 61.7→86.7（异套件，不能与 68.3% 直接比）</li><li>恢复数据占比约 8%</li></ul>
+  <h2>5. 关键公式与物理意义</h2>
+  <div class="eq">Stage I/II  Loss = L_v（仅视频）；策略模式：L_v + L_a；模拟模式：L_v</div><p class="foot">物理：Stage I 先用无动作视频学视觉动力学；Stage II 每步以 50/50 选策略或模拟模式；视频与动作 flow 时间/噪声独立采样，视频 loss 只在未来 chunk、动作 loss 只在有动作标签的样本上平均。F 和数据增强只进模拟模式。</p>
+  <div class="eq">Eq.(3)  自回归生成：ẑ^m = Ψ_θ^K(ε_z^m | z0, ẑ^{&lt;m}, c^m)，ε_z^m~N(0,I)，K=8</div><p class="foot">物理：SGF 的阶段先生成自己的历史；每个 chunk 只从 anchor 和此前生成 chunk 预测，条件 κ/c_cam 由外部给，因此训练分布与推理时的自回归上下文一致。</p>
+  <div class="eq">Eq.(4)  L_III-sim=(1/M)Σ_m w_m E_{u_z,ε_z}||v^z_θ(z^m_u,u_z,c^m | z0, sg(ẑ^{&lt;m})) − v^{z,m*}||²</div><p class="foot">物理：保留对记录目标 chunk 的 L2/flow 对应，但把生成前缀的梯度停掉（sg）；训练的是如何用自生成上下文预测目标，而不是让梯度穿过整个采样器。SGF 不使用分布匹配，因为需要样本级动作对应。</p>
+  <div class="eq">Eq.(5)  p^{aug}_{t_p+j} = p_{t_p} + μ·d(j)·v_d，d(j)=j（1≤j≤k）；2k−j（k&lt;j≤2k）</div><p class="foot">物理：前半段把选中的末端拉离专家 pivot，后半段在同一水平上回到 pivot，得到起点接近专家、过程偏离、最终恢复的轨迹；只动累计位移最大的手臂，方向和幅度受约束。</p>
+  <div class="eq">Eq.(6)  clip = [o_0:t_p (GT) ; ô_{t_p+1:t_p+2k} (WM) ; o_{t_p+1:T} (GT)]</div><p class="foot">物理：模拟器只负责新插入的 2k 帧偏离—恢复段；前缀和后续任务仍用真实专家视频，以免长程自回归漂移污染策略训练。策略训练 crop 从 deviation endpoint t_p+k 开始。</p>
+  <div class="eq">Eq.(7a–b)  Δ_q=q(ô_{t_p+2k}, o_{t_p})−q(ô_{t_p+k}, o_{t_p})&gt;0；R_q=q(ô_{t_p+2k}, o_{t_p})≥τ_q</div><p class="foot">物理：对三个 q（DINO 特征、深度加权 PSNR、深度加权 SSIM）都要求恢复终点比偏移终点更接近专家 pivot，且达到绝对相似度阈值；再对三个 margin 做池内百分位平均选高分，按 k=8/16 任务均衡。</p>
+  <div class="eq">Stage III-policy：D_policy = 0.92·D_{II-c} + 0.08·D_dagger</div><p class="foot">物理：保留原机器人监督和 replay，只加入少量经过验证的恢复经验；只有从 Phase II-c 复制的策略被更新，SGF 模拟器固定。</p>
 </section>
 
 <section>
-  <h2>6. 坑</h2>
-  <ul><li>模拟器必须适配策略自己的视觉上下文</li><li>一致性过滤阈值未给</li><li>异套件对比不可直接横比</li></ul>
+  <h2>6. 核心代码（依论文重建，非官方源码）</h2>
+  <table>
+    <tr><th>代码解读项</th><th>内容</th></tr>
+    <tr><td>物理意义</td><td>先让共享视频表征学会人类与机器人的视觉动力学，再让模拟模式学会「给动作会发生什么」，最后把模拟器当作动作条件下的反事实生成器，围绕专家轨迹造出可恢复的错误并教策略回来。</td></tr>
+    <tr><td>为什么这么做</td><td>无动作标签人类视频仍可训练视频分支；跨 embodiment 的共享 action Transformer 让人类动作辅助策略；自回归需要自生成前缀适配；只做分布匹配无法保证恢复轨迹对应给定动作，故 SGF 保留样本级 flow 回归。</td></tr>
+    <tr><td>方法出处</td><td>论文 §3.2–3.4、Eq.(3)–(7)；官方项目页/技术报告，无公开代码。</td></tr>
+    <tr><td>优势与代价</td><td>用已有视频数据提升覆盖，用模拟器补足闭环恢复监督，无需真机反复失败；代价是模拟器保真度、过滤阈值与分布外误差会影响恢复数据，且恢复微调的真实收益在该论文中与新增优化预算未完全分离。</td></tr>
+  </table>
+  <pre><code># 重建接口，不是官方 XPACE 源码。B=批；Na=16；Da=动作维；K=8=ODE 步数；k=偏离视界。
+def stage2_step(xpace, batch, mode, gen):
+    # 输入：xpace 为共享视频/动作架构；batch 含 z0、z_chunks、actions、action_mask、skeleton、camera_pose、prompt；
+    #       mode 为 "policy" 或 "simulation"；gen 随机源
+    # 输出：对应模式的总损失；视频-动作模式 λv=λa=1
+    # 为什么：Stage II 每步等概率选择策略或模拟；无动作标签样本只算视频项，F 只进模拟项
+    # 用途：Phase II-a/b/c 联合训练；共享视频骨干，按模式启用/关闭 Action Transformer
+    if mode == "policy":
+        loss = xpace.policy_flow_loss(z0=batch["z0"], z_chunks=batch["z_chunks"],
+                                      actions=batch["actions"], action_mask=batch["action_mask"],
+                                      state=batch["state"], prompt=batch["prompt"],
+                                      embodiment=batch["embodiment"], gen=gen)
+    else:
+        loss = xpace.simulator_flow_loss(z0=batch["z0"], z_chunks=batch["z_chunks"],
+                                         skeleton=batch["skeleton"], camera_pose=batch["camera_pose"],
+                                         gen=gen)
+    return loss
+
+def sgf_step(sim, batch, gen, k_ode=8):
+    # 输入：sim 为 Phase II-c 复制出的 SGF 模拟器；batch 含 z0、记录的未来 chunk 目标、skeleton、camera_pose
+    # 输出：SGF 的 flow 损失；前缀由 sim 自回归生成且 stop-gradient
+    # 为什么：训练时记录前缀是真实视频，推理时前缀是自己生成的；SGF 缩小这个上下文分布差
+    # 用途：Stage III-sim 只更新模拟目标；Action Transformer 关闭；不更新策略
+    with torch.no_grad():
+        prefix = sim.rollout_prefix(z0=batch["z0"], skeleton=batch["skeleton"],
+                                    camera_pose=batch["camera_pose"], steps=k_ode)
+        prefix = prefix.detach()
+    return sim.flow_loss_on_recorded_targets(z0=batch["z0"], prefix=prefix,
+                                             target_chunks=batch["z_chunks"],
+                                             skeleton=batch["skeleton"], camera_pose=batch["camera_pose"],
+                                             gen=gen)
+
+def deviation_positions(pivot_pos, expert_motion, k, mu, v_direction):
+    # 输入：pivot_pos [3] 专家 pivot 位置；expert_motion [3] 之后专家运动方向；k∈{8,16}；mu 步长；
+    #       v_direction [3] 候选单位偏移方向
+    # 输出：aug_pos [2k,3]，前 k 步偏离、后 k 步回到 pivot；以及方向是否在 90°–150°
+    # 为什么：生成新的偏离状态，让策略见过「离开专家轨迹后如何回来」，而不是只拟合成功轨迹
+    # 用途：Stage III-policy 恢复合成；只影响选中的手臂，其他通道固定
+    cos_angle = (v_direction * expert_motion).sum() / expert_motion.norm().clamp_min(1e-8)
+    allowed = cos_angle.le(-1e-6) & cos_angle.ge(torch.cos(torch.tensor(2.6179939, device=cos_angle.device)))  # 150°
+    steps = torch.arange(1, 2 * k + 1, device=pivot_pos.device, dtype=torch.float32)
+    d = torch.minimum(steps, 2 * k - steps)
+    aug_pos = pivot_pos.unsqueeze(0) + mu * d.unsqueeze(1) * v_direction.unsqueeze(0)
+    return aug_pos, allowed
+
+def filter_recoveries(rec_quality, dev_quality, thresholds):
+    # 输入：rec_quality/dev_quality [N,3] 为恢复终点/偏差终点对专家 pivot 的 DINO、PSNR、SSIM 相似度；
+    #       thresholds [3] 为 Q 的绝对阈值；三个指标均越大越好
+    # 输出：valid [N] 为满足 Δq>0 且 Rq≥τq 的候选；score [N] 为达标候选的池内百分位均值
+    # 为什么：世界模型可能生成未恢复、弱偏差或视觉断裂的片段；只有三个指标都同时变好且足够像 pivot 的才可用
+    # 用途：Stage III-policy 过滤 D_dagger；阈值 τq 论文未给，必须提供
+    valid = ((rec_quality - dev_quality) > 0).all(dim=1) & (rec_quality >= thresholds).all(dim=1)
+    score = torch.zeros(rec_quality.shape[0], device=rec_quality.device)
+    count = int(valid.sum().item())
+    if count > 0:
+        for metric in range(rec_quality.shape[1]):
+            vals = rec_quality[valid, metric]
+            ranks = vals.argsort().argsort().float() / max(count - 1, 1)
+            score[valid] = score[valid] + ranks
+        score[valid] = score[valid] / rec_quality.shape[1]
+    return valid, score
+
+def compose_recovery_clip(video_real, pivot, k, generated_segment):
+    # 输入：video_real 原始专家视频帧；pivot 为 pivot 帧索引；k 为偏离/恢复视界；generated_segment 为 WM 生成的 2k 帧
+    # 输出：组合后的视频：GT 前缀 + WM 2k 恢复段 + GT 专家尾部；策略训练 crop 从 deviation endpoint 起
+    # 为什么：只替换插入的偏离—恢复段，保持长程任务后续真实；避免世界模型长时间自回归漂移
+    # 用途：构造恢复尾部 clip；生成帧来自固定 SGF 模拟器而非策略
+    prefix = video_real[:pivot + 1]
+    tail = video_real[pivot + 1:]
+    clip = torch.cat([prefix, generated_segment, tail], dim=0)
+    return clip[pivot + k:]
+
+def stage3_policy_step(policy, batch_iic, batch_dagger, gen, dagger_fraction=0.08):
+    # 输入：policy 为从 Phase II-c 复制的策略；batch_iic 基础数据；batch_dagger 过滤后的恢复数据；
+    #       gen 随机源；dagger_fraction=8%
+    # 输出：策略更新损失；SGF 模拟器不进入此图
+    # 为什么：保留原专家/replay 监督，只加入少量恢复经验；初始化从 Phase II-c 开始，不继承 SGF 权重
+    # 用途：Stage III-policy 微调；只有策略副本更新
+    loss_iic = policy.policy_flow_loss(z0=batch_iic["z0"], z_chunks=batch_iic["z_chunks"],
+                                        actions=batch_iic["actions"], action_mask=batch_iic["action_mask"],
+                                        state=batch_iic["state"], prompt=batch_iic["prompt"],
+                                        embodiment=batch_iic["embodiment"], gen=gen)
+    loss_dagger = policy.policy_flow_loss(z0=batch_dagger["z0"], z_chunks=batch_dagger["z_chunks"],
+                                           actions=batch_dagger["actions"], action_mask=batch_dagger["action_mask"],
+                                           state=batch_dagger["state"], prompt=batch_dagger["prompt"],
+                                           embodiment=batch_dagger["embodiment"], gen=gen)
+    return (1.0 - dagger_fraction) * loss_iic + dagger_fraction * loss_dagger
+
+def main():
+    data = build_xpace_data()                         # L1–L4 + F；5000 小时
+    # Stage I：视频-only；Stage II：50/50 策略/模拟模式 + 三阶段课程
+    xpace = train_stage1_video_only(data)
+    xpace = train_stage2_joint(xpace, data, policy_sim_ratio=0.5)
+    phase2c = xpace.state_dict()
+    # Stage III-sim：复制模拟器，单独 SGF；Policy 不共享这个权重
+    sim = clone_simulator_from(phase2c)
+    for batch in simulated_loader(data):
+        loss_sgf = sgf_step(sim, batch, gen, k_ode=8)
+        optimizer_sim.zero_grad(); loss_sgf.backward(); optimizer_sim.step()
+    # Stage III-policy：从 Phase II-c 复制策略；固定 SGF 模拟器生成恢复数据
+    policy = clone_policy_from(phase2c)
+    rec = []
+    for expert_clip in expert_loader(data):
+        for k in (8, 16):
+            aug_pos, allowed = deviation_positions(expert_clip.pivot_pos, expert_clip.expert_motion, k, mu, sample_direction())
+            if not bool(allowed.item()):
+                continue
+            gen_frames = sim.rollout(skeleton=render_skeleton(aug_pos), camera=expert_clip.camera)
+            rec.append(compose_recovery_clip(expert_clip.frames, expert_clip.pivot, k, gen_frames))
+    rec = filter_recoveries(rec_quality=quality_metrics(rec), dev_quality=quality_metrics(rec, endpoint=True),
+                            thresholds=thresholds_from_validation())
+    for batch_iic, batch_dagger in stage3_loader(data, dagger_fraction=0.08):
+        loss = stage3_policy_step(policy, batch_iic, batch_dagger, gen, dagger_fraction=0.08)
+        optimizer_policy.zero_grad(); loss.backward(); optimizer_policy.step()
+    return policy
+</code></pre>
+  <p class="foot">因没有公开源码，页面不写官方超参：Stage I/II/III 的优化器、学习率、batch、SGF 的 chunk 数 M、过滤阈值 τq、μ 的采样分布均未在正文公开。代码的 <code>sim.rollout_prefix</code>、<code>flow_loss_on_recorded_targets</code> 与 <code>quality_metrics</code> 是重建接口；论文明确的是自回归前缀的 stop-gradient、记录目标上的 flow 对应、三指标过滤与 8% 混合。</p>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="warn">L2：XPACE 摘要与项目页；代码为依描述重建。</div>
-  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+  <h2>7. 训练阶段与更新边界</h2>
+  <table>
+    <tr><th>阶段/对象</th><th>数据与模式</th><th>更新谁</th><th>关键边界</th></tr>
+    <tr><td>Stage I</td><td>L1/L2 等参与数据作为视频-only；无动作损失；排除 F/DAgger</td><td>共享视频 Transformer</td><td>动作 Transformer/动作投影尚未加入训练；先适配具身视频。</td></tr>
+    <tr><td>Stage II（II-a/b/c）</td><td>每步 50/50 选策略视频-动作模式或模拟模式；L1–L4 与 F 按课程配比；动作无标签只做视频</td><td>视频骨干、动作分支、模拟条件；F 仅模拟目标</td><td>策略模式 L_v+L_a；模拟模式只 L_v；动作 loss 反传视频骨干，视频 loss 不直接进入动作分支。Phase II-c 保留少量人类/桥接/视频 replay。</td></tr>
+    <tr><td>Stage III-sim</td><td>单独复制 Phase II-c；只模拟目标；骨架/相机条件，不用语言；前缀由自身 8 步 ODE 生成</td><td>只更新模拟器副本；Action Transformer 不活跃</td><td>对生成前缀 stop-gradient；保留记录目标的 L2/flow 对应，不用分布匹配替代。</td></tr>
+    <tr><td>Stage III-policy</td><td>从 Phase II-c 复制策略（不是 SGF 权重）；92% Phase II-c 数据 + 8% 过滤恢复片段</td><td>只更新策略副本；SGF 模拟器固定</td><td>恢复片段来自模拟器，不是真机；模拟器与策略无共享梯度；数据比例 8% 是策略训练混合。</td></tr>
+    <tr><td>F 失败/恢复集</td><td>失败、低进展、恢复轨迹</td><td>只用于模拟器训练</td><td>动作标签不进入策略模仿；不要把 F 当作 policy 数据。</td></tr>
+    <tr><td>VAE / 基础模型</td><td>冻结 VAE、Wan2.2-TI2V-5B 初始化</td><td>Stage I/II 更新 Transformer；VAE 冻结</td><td>基础模型开源不等于任务化 XPACE 权重复现。</td></tr>
+    <tr><td>部署</td><td>策略模式 + streaming VAE</td><td>不更新</td><td>流式每 4 帧产一个 latent；新 16 步计划与已提交命令重叠拼接、约 10 Hz 发布；这些是策略推理，不是模拟器。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>8. 结果数字</h2>
+  <table>
+    <tr><th>设置</th><th>结果</th><th>对照</th><th>来源</th></tr>
+    <tr><td>IRON 真机三任务，每任务 20 次，平均成功率</td><td><b>68.3%</b>；平均 task-progress 0.84</td><td>DreamZero 40.0% / 0.68；GR00T 6.7% / 0.36</td><td>论文 §4.3.1、Fig. 7</td></tr>
+    <tr><td>主评测 caveat</td><td>XPACE 用了 Stage I 视频适配</td><td>论文明确不是纯架构对比</td><td>论文 §4.3.1</td></tr>
+    <tr><td>恢复微调前后（20 次/任务）</td><td>平均 SR 61.7%→<b>86.7%</b>；平均进度 0.81→<b>0.93</b></td><td>Before 是 Phase II-c；After 同一策略副本的 DAgger 微调</td><td>论文 §4.3.6、Fig. 12</td></tr>
+    <tr><td>恢复微调分任务</td><td>Water pouring 50%→95%；Banana 80%→90%；Cola handover 55%→75%</td><td>Water 进度 0.78→0.98</td><td>论文 §4.3.6</td></tr>
+    <tr><td>SGF 对 193 帧长程预测</td><td>PSNR +0.89 dB（ID）、+1.01 dB（OOD）；约 3.00× / 3.30× 加速</td><td>Baseline 用 50 ODE 步；SGF 用 8 步；内存基本不变</td><td>论文 Table 2</td></tr>
+    <tr><td>数据规模</td><td>约 5,000 小时具身视频；IRON-R01-1.11 真机</td><td>L1–L4 + F；仿真图 480×832</td><td>论文 §3.1、§4.1</td></tr>
+  </table>
+  <p class="foot">恢复微调的「After」只有策略副本被训练、SGF 模拟器固定；但论文自己指出，before/after 的差异没有把恢复数据效应与额外优化预算完全分离。主结果也没有做 architecture-only 对照。</p>
+</section>
+
+<section>
+  <h2>9. 坑与边界</h2>
+  <ul>
+    <li><b>共享视频骨干 ≠ 全模型共享：</b>策略与模拟器共享视频 Transformer/输出头，但动作 Transformer 只在策略模式；模拟模式没有动作策略分支。策略与 SGF 模拟器是分别复制的副本。</li>
+    <li><b>模拟器不是 policy 初始化：</b>Stage III-policy 从 Phase II-c 复制策略，而不是从 SGF 模拟器复制权重；模拟器只产生数据。Stage III-sim 的 SGF checkpoint 保留给数据合成。</li>
+    <li><b>动作 loss 会进视频骨干：</b>前向是视频→动作特征，但联合训练时动作 loss 通过 visual readout 反传视频骨干；不要把共享方向写成单向「视频只被视频 loss 训练」。</li>
+    <li><b>F 集不是策略数据：</b>失败/低进展/恢复轨迹的动作标签被排除在 policy imitation 外，只给模拟器监督；若把它们混进策略动作损失，训练目标就变了。</li>
+    <li><b>SGF 不是 DMD/分布匹配：</b>论文专门保留对记录目标的 L2/flow 回归，因为恢复数据需要「给定动作的后果」样本级对应；生成前缀 detach，避免梯度穿过采样器。</li>
+    <li><b>恢复数据 8% 不是 8% 新任务：</b>Stage III-policy 保持 Phase II-c 配方做 92% 重放，只加入 8% 过滤恢复片段；真机收益与额外优化预算未完全分离。</li>
+    <li><b>过滤必须同时看三个指标：</b>DINOv3 语义、深度加权 PSNR、深度加权 SSIM 都要满足相对和绝对标准，且高 margin 只选池内高分；只看 PSNR 或只看终点相似度都可能留下未恢复/跳变样本。</li>
+    <li><b>代码与参数未公开：</b>项目页只有技术报告和演示；XPENG 组织没有 XPACE 仓库。优化器、学习率、batch、过滤阈值 τq、μ 分布、loss 权重数值也无法从正文核对。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>10. 证据级别与入口</h2>
+  <table>
+    <tr><th>项目</th><th>核查结果</th></tr>
+    <tr><td>论文</td><td><a href="https://arxiv.org/abs/2609.17372">arXiv:2609.17372v1</a>；本页读取 HTML 全文，方法 §3.1–3.4、Eq.(3)–(7)、结果 §4.3.1/§4.3.6、Table 2。</td></tr>
+    <tr><td>项目页</td><td><a href="https://xpeng-robotics.github.io/xpace/">xpeng-robotics.github.io/xpace</a> 提供技术报告、overview/训练架构图、结果与视频；没有 code 或 weights 链接。</td></tr>
+    <tr><td>代码组织</td><td>2027-01-01 检查 <a href="https://github.com/xpeng-robotics">xpeng-robotics</a> 公开仓库，未见 XPACE 专用仓库；Wan2.2-TI2V-5B 是开源基础模型，但 XPACE 的任务化 action branch、SGF、恢复过滤、恢复数据没有公开。</td></tr>
+    <tr><td>已核实</td><td>数据金字塔 L1–L4/F、MoT 结构、Action Transformer 15 块读视频 block 16–30、Na=16、SGF stop-gradient、偏差轨迹公式、三指标过滤、8% 混合、Stage I/II/III 复制关系、主要结果。</td></tr>
+    <tr><td>未公开</td><td>优化器/lr/batch/训练步数、模型总参数、过滤 τq、μ 采样分布、SGF 的 M 与部分 loss 权重、恢复数据总量、代码/权重。</td></tr>
+    <tr><td>证据级别</td><td><b>L2</b>：完整技术报告与项目页，但无公开源码、权重或可核对训练实现。旧页「L2（论文摘要/项目页，无公开代码）」的证据分级正确；本页已升级为全文方法、形状与更新边界。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>11. 缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+    <tr><td>MoT</td><td>Mixture-of-Transformers</td><td>多 Transformer 混合</td></tr>
+    <tr><td>SGF</td><td>Self-Gradient Forcing</td><td>自梯度强制</td></tr>
+    <tr><td>DAgger</td><td>Dataset Aggregation</td><td>数据集聚合</td></tr>
+    <tr><td>VAE</td><td>Variational Autoencoder</td><td>变分自编码器</td></tr>
+    <tr><td>PSNR</td><td>Peak Signal-to-Noise Ratio</td><td>峰值信噪比</td></tr>
+    <tr><td>SSIM</td><td>Structural Similarity Index Measure</td><td>结构相似性指标</td></tr>
+    <tr><td>ID</td><td>In-Distribution</td><td>同分布</td></tr>
+    <tr><td>OOD</td><td>Out-of-Distribution</td><td>分布外</td></tr>
+    <tr><td>ODE</td><td>Ordinary Differential Equation</td><td>常微分方程</td></tr>
+  </table>
+  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型后训练实现版</a></p>
 </section>
 </div>
 </body>

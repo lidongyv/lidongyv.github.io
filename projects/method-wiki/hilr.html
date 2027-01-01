@@ -3,89 +3,305 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HILR 精读：Human-in-the-Loop Rollout</title>
+<title>HILR 精读：人类在环 rollout 与持续训练</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="wrap">
 <header class="hero">
-  <h1>HILR 精读：Human-in-the-Loop Rollout</h1>
-  <p class="sub">策略自主执行 + 人只在快失败时接管 · 剔除切换边界伪影 · 数据用于联合续训</p>
-  <p class="meta">L2（GigaBrain §3.2.2，无官方代码） · 人机接力数据采集 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <h1>HILR 精读：人类在环 rollout 与持续训练</h1>
+  <p class="sub">人类在环 rollout（Human-in-the-Loop Rollout，HILR）：策略按自己的分布自主执行，人在失败附近接管，过渡边界伪影由采集软件剔除；成功与纠正数据用于世界模型条件化策略强化学习（Reinforcement leArning via world Model-conditioned Policy，RAMP）的持续训练</p>
+  <p class="meta">L2（GigaBrain-0.5M* 论文 §3.2.2；公开 GigaBrain 仓库当前 main 无 HILR 采集/清洗实现） · arXiv:2602.12099v2 · <a href="https://gigabrain05m.github.io/" style="color:#bcd6ef">项目页</a> · 核查日期 2027-01-01</p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
   <a href="helix.html">Helix</a><a href="pi0.html">π0 / π0.5</a><a href="astra.html">ASTRA</a><a href="fast-wam.html">Fast-WAM</a>
-  <a href="giga-brain.html">GigaBrain</a><a href="vampo.html">VAMPO</a><a href="eva.html">EVA</a>
-  <a href="creflow.html">CreFlow</a><a href="worldvln.html">WorldVLN</a><a href="fact.html">FACT</a>
-  <a href="dreamavoid.html">DreamAvoid</a><a href="tau0-wm.html">τ0-WM</a>
-  <a href="hilr.html">HILR</a><a href="dagger.html">DAgger</a><a href="xpace.html">XPACE</a><a href="coachsi.html">CoachSI</a>
-</nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>遥操作示教全在专家分布上，策略学不到「快失败时怎么救」。</td></tr><tr><td class="q">② 问题的价值</td><td>人只在快失败时接管的样本对策略最有信息量，能用最少人工得到边界纠正。</td></tr><tr><td class="q">③ 为什么能解决</td><td>策略执行时人判断即将失败即接管；这些状态正是策略会访问而示教没覆盖的；记录 (obs,a,flag) 后训练就是 on-policy 纠正数据。</td></tr><tr><td class="q">④ 怎么解决</td><td>策略跑 → 人接管 → 记录 flag → 剔除切换伪影 → 与示教混合训练 / 联合 Stage 4 续训。</td></tr></table></div>
+  <a href="giga-brain.html">GigaBrain</a>
+  <a href="vampo.html">VAMPO</a>
+  <a href="eva.html">EVA</a>
+  <a href="creflow.html">CreFlow</a>
+  <a href="worldvln.html">WorldVLN</a>
+  <a href="fact.html">FACT</a>
+  <a href="dreamavoid.html">DreamAvoid</a>
+  <a href="tau0-wm.html">τ0-WM</a>
+  <a href="data-loops.html">闭环数据</a>
 
+</nav>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>自主策略在长程真实任务中会产生自己的状态分布；纯遥操作示范的动作分布与部署时不同，而策略自主执行又会失败。纯粹“人随时接管”的遥操作数据又偏向人的状态/动作分布，而且人在策略失败点突然切换动作会产生轨迹跳变与伪影，直接训练会把不连续当正常示范。</td></tr><tr><td class="q">② 问题的价值</td><td>人只在策略快失败或已偏离时纠正，策略其余时间按自己的分布运行；这样既得到策略原生状态上的覆盖，也得到失败恢复行为。把切换边界清理后，混合轨迹可作为更稳定的持续训练数据，让策略从自身错误以及人的纠正中迭代提升，而不是只模仿纯专家演示。</td></tr><tr><td class="q">③ 为什么能解决</td><td>HILR 轨迹含两类互补监督：策略动作覆盖自己的状态分布，人的接管提供恢复动作；清理算法去掉切换附近不连续的过渡帧后，轨迹可以按统一时间线训练。RAMP 再把世界模型预测的未来 latent 与优势指示 I 作为策略条件；失败/纠正轨迹若使价值估计失真，就同时用 HILR 数据和基础数据续训世界模型，防止优势坍缩到零。</td></tr><tr><td class="q">④ 怎么解决</td><td>部署世界模型条件化策略，HILR 采集原始观测/动作/接管标记；采集软件自动检测并移除干预边界的过渡伪影。Stage 4 用清洗后的 HILR 数据微调策略，并用 HILR 数据与基础数据共同更新世界模型；训练时对优势指示 I 和未来 latent 做 p=0.2 的随机注意力掩码。推理固定 I=1，世界模型可旁路或启用。</td></tr></table></div>
 
 <section>
-  <h2>1. 定位</h2>
-  <p>HILR（Human-in-the-Loop Rollout）是 GigaBrain RAMP 的 Stage 3：机器人自己跑，人只在「即将失败」时接管；采到的边界样本用于 Stage 4 联合续训。它属于 DAgger 家族的工程化。</p>
-  <table><tr><th>项</th><th>值</th></tr><tr><td>输入</td><td>策略、环境、人类接管策略</td></tr><tr><td>输出</td><td>带干预标记的轨迹（已剔除切换伪影）</td></tr><tr><td>采集位置</td><td>策略快失败的边界样本</td></tr><tr><td>用途</td><td>Stage 4 世界模型+策略联合续训；掩码 p=0.2</td></tr></table>
-<h3>Marr 三层</h3>
+  <h2>1. 定位与证据口径</h2>
+  <p>HILR 不是单独的网络结构，而是 RAMP 的<strong>数据采集阶段</strong>及其触发的一次持续训练：人只提供 episodic correction，不接管整个任务；清洗后的混合数据随后进入 Stage 4。它的价值不在「多收集了一些数据」，而在保留策略原生分布的同时补上纠正信号，并处理切换处的时间不连续。</p>
+  <table>
+    <tr><th>项</th><th>内容</th></tr>
+    <tr><td>论文出处</td><td>GigaBrain-0.5M*: a VLA That Learns From World Model-Based Reinforcement Learning；arXiv:2602.12099v2；§3.2.2 的 Stage 3–4。</td></tr>
+    <tr><td>策略</td><td>GigaBrain-0.5 主干，经 Stage 2 训练为世界模型条件化的视觉-语言-动作模型（Vision-Language-Action，VLA）。Stage 3 直接部署该策略。</td></tr>
+    <tr><td>世界模型 Wφ</td><td>Wan2.2 视频扩散 Transformer（Diffusion Transformer，DiT）；Stage 1 在约 4K 小时机器人操作数据上以 flow matching 联合预测未来 latent 和值；RAMP 记作 Wφ。Stage 4 用 HILR + base 数据共同续训。</td></tr>
+    <tr><td>HILR 数据</td><td>策略自主执行段 + 人工纠正段；论文称轨迹由采集软件自动检测并移除 intervention boundary 的 transitional artifacts，保证时序一致。</td></tr>
+    <tr><td>Stage 4</td><td>策略在清洗后的 HILR 数据上微调；世界模型与基础数据一起训练以抑制优势坍缩；策略对 (I, z_future) 条件化，训练时随机 mask 概率 p=0.2。</td></tr>
+    <tr><td>部署</td><td>固定 I=1（乐观控制）；有两种模式：旁路世界模型的快速模式和启用世界模型 z 的标准模式。</td></tr>
+    <tr><td>官方证据</td><td>项目页链接 <a href="https://github.com/open-gigaai/giga-brain-0">open-gigaai/giga-brain-0</a>。2027-01-01 核查 main commit <code>5f450a9</code>（README 已是 GigaBrain-0.7）时，仓库内没有 HILR、human-in-the-loop rollout 或 intervention boundary 的实现；HILR 采集软件未随仓库提供。</td></tr>
+    <tr><td>证据级别</td><td><b>L2</b>：论文全文与项目页可核查，但无 HILR 官方源码、清洗算法、采集数据或单独消融。旧页标注「L2（GigaBrain §3.2.2，无官方代码）」方向正确；本页改为以 0.5M* 的 RAMP Stage 3–4 原文为准。</td></tr>
+  </table>
+  <h3>Marr 三层</h3>
   <table>
     <tr><th>层级</th><th>内容</th></tr>
-    <tr><td>L1 计算理论</td><td>采集「策略会失败」的边界数据，用最少人工标注换最大信息量；约束：人工成本高、切换瞬间动作突变。</td></tr>
-    <tr><td>L2 表征与算法</td><td>表征：带干预标记的轨迹 (obs, a, flag)；算法：自主执行 + 人接管 + 去伪影。</td></tr>
-    <tr><td>L3 实现</td><td>scrub 去边界；Stage 4 与世界模型联合续训。</td></tr>
+    <tr><td>L1 计算理论</td><td>通用策略必须从自身执行造成的状态分布中学习；只模仿专家会集中于专家可达区域，而纯自主数据缺少纠错示范。天然约束是人的接管只在少数关键时刻出现，切换瞬间的动作突变不是任务本身的动力学，不能当作行为标签。</td></tr>
+    <tr><td>L2 表征与算法</td><td>用策略 rollout + 人工纠正的混合轨迹替代纯专家/纯自主/纯遥操作数据；用边界清洗保留时间一致性。RAMP 用世界模型的未来 latent 和 n 步时间差分（Temporal Difference，TD）优势的离散指示作为策略条件，并在持续训练中协同更新两个模型。</td></tr>
+    <tr><td>L3 实现</td><td>GigaBrain-0.5 的 VLA + Wan2.2 世界模型；HILR 采集软件（未公开）；策略 mask 概率 p=0.2；推理 I=1；具体动作维、采集频率、边界检测窗口、训练混合比例和优化器在论文中未给出。</td></tr>
   </table>
-  </section>
+</section>
 
 <section>
   <h2>2. 流程图</h2>
-  <div class="svgbox"><img src="hilr-flow.svg" alt="HILR 精读：Human-in-the-Loop Rollout 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：只采「机器人不会、人会」的边界；切换瞬间动作会突变，必须剔除，否则策略学到不连续动作。</p>
+  <div class="svgbox"><img src="hilr-flow.svg" alt="HILR 精读：人类在环 rollout 采集、边界清洗与 RAMP 持续训练流程图" style="max-width:100%"></div>
+  <p class="foot">物理：策略自己跑出它真实会遇到的分布；人只在策略做错或卡住时纠正；切换附近被突发事件污染的帧被去掉。训练时同一批轨迹既回答「策略在哪里偏了」，也提供「人怎样拉回来」的监督。</p>
 </section>
 
 <section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">HILR = Human-in-the-Loop Rollout</div><p class="foot">物理：人机接力 rollout：自主执行 + 人工纠正 + 去伪影。</p>
-<div class="eq">L_BC = −E_{(s,a_h)∼D_HILR}[log π(a_h|s)]</div><p class="foot">物理：在 HILR 数据上做行为克隆；物理：在「机器人会失败的边界」上更像人。</p>
-<div class="eq">Stage 4: L = L_WM + L_pi（D_HILR ∪ D_base）</div><p class="foot">物理：世界模型与策略联合续训；物理：价值判断与策略行为保持同步，防优势塌缩。</p>
+  <h2>3. 架构与角色：谁产生数据、谁被更新</h2>
+  <pre>Stage 3（采集，不更新权重）
+  o_t, l ──▶ πθ（世界模型条件化的 VLA）──▶ a_t
+  human 在需要时接管 ──▶ a_human
+  执行 a_t 或 a_human ──▶ o_{t+1}；记录 (o_t, a, source, success)
+  采集软件检测并移除 intervention boundary 附近的过渡伪影
+
+Stage 4（持续训练）
+  HILR 轨迹 ──▶ 策略 πθ 微调
+  HILR 轨迹 + base 数据 ──▶ 世界模型 Wφ 续训
+  Wφ 提供 I（优势指示）与 z_future；训练时随机 mask，p=0.2
+
+部署
+  I=1；πθ(o, z 或空, l) ──▶ a</pre>
+  <table>
+    <tr><th>模块</th><th>输入 → 输出</th><th>训练/冻结状态</th><th>角色与边界</th></tr>
+    <tr><td>策略 πθ</td><td>当前观测、语言、世界模型条件 (I, z_future) → 动作/动作 chunk</td><td>Stage 3 固定；Stage 4 用 HILR 数据微调</td><td>产生自主执行的主导动作；其动作分布与人工接管段混合构成 HILR 数据。</td></tr>
+    <tr><td>世界模型 Wφ</td><td>当前视觉 latent、本体状态、值/动作上下文 → 未来视觉 latent、值</td><td>Stage 1 预训练；Stage 4 用 HILR + base 数据续训</td><td>提供策略条件 I 和 z_future。论文强调不能让它在 HILR 上单独漂移，否则价值/优势会偏。</td></tr>
+    <tr><td>人类接管</td><td>观察当前机器人状态/画面 → 纠正动作或触发接管</td><td>不在线训练；不是网络模块</td><td>只做局部恢复与纠正；采集时优先在策略失败/偏移处介入。接管规则与检测频率未公开。</td></tr>
+    <tr><td>优势指示 I</td><td>n 步 TD 优势 A(s_t,a_t) 与阈值 ε → 二值 {0,1}</td><td>由奖励与世界模型价值计算，不作为独立网络</td><td>部署固定 I=1；训练 p=0.2 随机 mask，迫使策略不依赖该信号。</td></tr>
+    <tr><td>未来 latent z_future</td><td>世界模型预测的未来视觉状态 token</td><td>随 Wφ 更新；stage 4 随 HILR 数据续训</td><td>与 I 一同组成条件；部署可旁路世界模型（z 不可见）或启用。</td></tr>
+    <tr><td>边界清洗软件</td><td>原始含接管标记的轨迹 → 去伪影的连续轨迹</td><td>无学习权重；论文未公开实现</td><td>处理人工介入切换瞬间的动作/视觉不连续；不能把它误当成 RL 惩罚项或动作过滤器。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">依 GigaBrain §3.2.2 Stage 3–4 重建；无官方代码。</p>
-  <pre><code>def hilr_episode(policy, env, human):
-    # 物理：策略自主跑；人只在快失败时接管
-    traj, obs, done = [], env.reset(), False
-    while not done:
-        a = policy.act(obs)                  # 策略动作
-        flag = 0
-        if human.wants_control(obs):         # 人判断：这一步会失败
-            a, flag = human.act(obs), 1      # 人给纠正动作
-        traj.append((obs, a, flag))          # 记录状态-动作-是否干预
-        obs, done = env.step(a)
-    return scrub(traj)                       # 剔除切换边界伪影
-
-def joint_continue(W, pi, D_hilr, D_base):
-    # 物理：只训策略会让价值估计偏，必须同步续训世界模型
-    for batch in mix(D_hilr, D_base):        # 混合比例论文未给
-        W.update(world_model_step(W, batch))
-        pi.update(policy_loss(pi, batch))</code></pre>
+  <h2>4. 数据流与张量形状</h2>
+  <pre>采集：o_t / a_t / source_t / success；人在策略接近失败时接管
+清洗：detect artifacts around source switches → 去掉过渡帧 → 连续 HILR 轨迹
+Stage 4：D_HILR → 策略；D_HILR ∪ D_base → 世界模型；I,z_future 做条件
+推理：I=1；快速模式屏蔽 z_future，标准模式由 Wφ 预测 z_future</pre>
+  <table>
+    <tr><th>符号</th><th>形状与含义</th></tr>
+    <tr><td><code>o_t</code></td><td>当前多视角观测（图像/视频帧）；分辨率与视角数论文正文未给，记为 <code>[V,3,H,W]</code> 的示意。</td></tr>
+    <tr><td><code>z_t</code></td><td>冻结视频变分自编码器（Variational Autoencoder，VAE）编码的视觉 latent；论文记作 <code>[H′,W′,C′]</code>（单帧/单 latent 状态的空间形状）。</td></tr>
+    <tr><td><code>p_t, v_t</code></td><td>本体状态向量 <code>[d]</code> 与标量价值 <code>[1]</code>；经空间平铺投影 Ψ(·) 后与 z_t、未来观测 latent 进行通道拼接，构成 Eq.(6) 的世界模型输入 <code>s_t</code>。</td></tr>
+    <tr><td><code>z_future</code></td><td>世界模型输出的未来视觉 token；在策略侧作为条件 token；论文未给精确 token 数与投影维度。</td></tr>
+    <tr><td><code>a_t, a_chunk</code></td><td>策略/人执行的动作与动作块；动作维、块长、控制频率在 RAMP 论文中未作为 HILR 细节公开，不能从其他 GigaBrain 版本代替。</td></tr>
+    <tr><td><code>source_t</code></td><td>动作来源标记（自主/人工）；用于发现切换位置和清洗；训练时是否对人工/自主段加权，论文未说明。</td></tr>
+    <tr><td><code>A, I, ε</code></td><td><code>A</code> 为 n 步 TD 优势标量；<code>I=1[A(s_t,a_t)>ε]</code> 为二值指示，训练张量形状约 <code>[B]</code>，条件化为 attention mask；<code>ε</code> 数值未给。</td></tr>
+    <tr><td><code>D_HILR, D_base</code></td><td>清洗后的 HILR 数据与基础数据。Stage 4 的明确分工是：策略用 HILR 微调；Wφ 用 HILR + base 续训。</td></tr>
+    <tr><td><code>p_mask</code></td><td>随机屏蔽概率 <code>0.2</code>，作用于 <code>I</code> 与未来 latent 条件；训练时每样本/每次前向独立，具体作用位置需实现确认。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>5. 结果与边界</h2>
-  <ul><li>论文报告真机长程任务提升（L2）</li><li>混合比例/数据量论文未给</li></ul>
+  <h2>5. 关键公式与物理意义</h2>
+  <div class="eq">Eq.(3)  L_π = E_D[ −log π_θ(a|o,z,l) − α log π_θ(a|I,o,z,l) ]，I=1[A(s,a)>ε]</div><p class="foot">物理：策略既拟合无反事实优势条件的动作分布，也拟合带改进指示 I 的条件分布；第二项把「动作是否比当前价值更好」变成条件，而不直接当连续策略梯度。论文未给 α/ε 数值。</p>
+  <div class="eq">Eq.(5)  r_t = 0（成功终步）、−C_fail（失败终步）、−1（其他）</div><p class="foot">物理：价值从稀疏成功/失败终值及每步代价学习，鼓励更快完成并压低失败终态；C_fail 是保证失败回报低于成功的常数。</p>
+  <div class="eq">Eq.(6)  s_t = [ z_t ; Ψ(v_t) ; Ψ(p_t) ]</div><p class="foot">物理：把未来视觉 latent、价值与本体状态拼成同一世界模型输入表示，不改变 DiT 架构；价值不是单独头。</p>
+  <div class="eq">Eq.(7)  L_WM = E_{D,τ,ε} ||Wφ(s_future^{τ,ε}) − (s_future − ε)||²</div><p class="foot">物理：世界模型用 flow matching 预测从噪声指向未来 latent 的速度；未来视觉与价值都在 latent 表示里。Stage 4 的数据从单一预训练数据变为 HILR + base。</p>
+  <div class="eq">Eq.(8)  A(s_t,a_t)=Σ_{k=0}^{n−1}γ^k r_{t+k}+γ^n v_{t+n}−v_t</div><p class="foot">物理：用真实奖励的 n 步折扣和加未来价值估计、减当前价值估计衡量动作优势；末端需要正确处理终止与 bootstrap，论文未专门给实现细节。</p>
+  <div class="eq">Stage 4 条件：z_future, I ← Wφ(o_t, context)；对 I 与 z_future 以 p=0.2 随机 mask</div><p class="foot">物理：强制策略在缺少世界模型提示时仍能动作，同时保留有 z/I 时更精确的规划；这正是部署中「快速旁路」与「标准前向」两种模式的训练基础。</p>
 </section>
 
 <section>
-  <h2>6. 坑</h2>
-  <ul><li>接管时机依赖人，需培训或规则化</li><li>切换伪影不剔除会教坏策略</li><li>只训策略会让 A 坍缩，需联合续训</li></ul>
+  <h2>6. 核心代码（依论文重建，非官方源码）</h2>
+  <table>
+    <tr><th>代码解读项</th><th>内容</th></tr>
+    <tr><td>物理意义</td><td>预测策略自己在真实世界会到达哪些状态，再在这些状态上用人的纠正教它怎样回来；清洗切换处，使训练目标看到的是一条物理连续的轨迹。</td></tr>
+    <tr><td>为什么这么做</td><td>自主 rollout 的原生状态分布比纯遥操作更接近部署；人工纠正提供 exact recovery supervision；世界模型与策略继续一起训练，避免 HILR 数据把价值/优势拉偏。</td></tr>
+    <tr><td>方法出处</td><td>论文 §3.2.2 Stage 3–4、Eq.(3)、(5)–(8)；采集软件与边界清洗算法未公开。</td></tr>
+    <tr><td>优势与代价</td><td>数据包含真实失败状态与恢复动作，能覆盖纯专家数据没有的偏离；代价是需要人在线介入、清洗与筛除过渡段，且 Stage 4 的经验性收益在本文中未与总体 RAMP 收益分离。</td></tr>
+  </table>
+  <pre><code># 重建接口，不是官方 HILR 代码。B=批；h=动作块长；d_a=动作维；T=轨迹长度。
+def hilr_rollout(policy, env, human, max_steps):
+    # 输入：policy 为 Stage-3 冻结策略；env 提供观测/执行；human 可在某步给纠正动作或请求接管；max_steps 为上限
+    # 输出：原始轨迹列表，每条记录 (o_t, a_t, source, task/success)；source∈{policy,human}
+    # 为什么：保留策略原始状态分布，同时只在失败附近引入人的纠正；后续不能假定全是专家动作
+    # 用途：HILR 原始数据；policy 和 human 都不反传
+    raw = []
+    obs = env.reset()
+    for t in range(max_steps):
+        action = policy.act(obs)                 # 由策略网络产生，不是专家标签
+        source = "policy"
+        if human.needs_control(obs):
+            action = human.act(obs)
+            source = "human"
+        raw.append((obs, action, source))
+        obs, done, info = env.step(action)
+        if done:
+            break
+    raw.append(("episode_end", info["success"]))
+    return raw
+
+def clean_intervention_boundaries(raw, detector):
+    # 输入：raw 含 source 切换标记的原始轨迹；detector 为论文所述自动边界检测软件（未公开）
+    # 输出：去掉切换附近过渡伪影后的连续轨迹；不改变动作标签的语义
+    # 为什么：人工接管和策略恢复之间的瞬时跳变不是任务行为，直接训练会把断裂当示范
+    # 用途：Stage 3 后处理；论文未给检测窗口、阈值或插值/删除策略，此处把 detector 作为外部接口
+    keep = detector.artifact_free_mask(raw)
+    return [item for item, keep_item in zip(raw, keep) if keep_item]
+
+def n_step_advantage(rewards, value_now, value_then, gamma, n):
+    # 输入：rewards [B,n] 为接下来 n 步奖励；value_now/value_then [B] 为当前与 t+n 的价值；gamma/n 为标量
+    # 输出：A [B]；用于二值 I=1[A>epsilon]
+    # 为什么：把稀疏终值/每步代价转成动作相对当前价值估计的优势
+    # 用途：Stage 2/4 的策略条件；不更新策略本身
+    out = torch.zeros_like(value_now)
+    for k in range(n):
+        out = out + (gamma ** k) * rewards[:, k]
+    return out + (gamma ** n) * value_then - value_now
+
+def mask_world_conditions(I, z_future, keep_prob, gen):
+    # 输入：I [B] 或 [B,1] 为优势指示；z_future [B,L,D] 为世界模型未来 token；p=1-keep_prob
+    # 输出：被随机屏蔽后的 I 与 z_future，形状不变；每个样本共享一个 keep 掩码
+    # 为什么：训练时随机去掉世界模型条件，迫使策略也能在推理时绕过 Wφ
+    # 用途：Stage 2/4 的正则；论文 p=0.2，掩码位置/实现方式未完全公开
+    keep = (torch.rand(I.shape[0], device=I.device, generator=gen) < keep_prob)
+    I_masked = I * keep.to(dtype=I.dtype).reshape(-1, *([1] * (I.dim() - 1)))
+    z_masked = z_future * keep.to(dtype=z_future.dtype).reshape(-1, 1, 1)
+    return I_masked, z_masked
+
+def policy_sft_loss(policy, batch, I, z_future, alpha):
+    # 输入：batch 含 o_t、动作 a；I [B] 优势指示；z_future [B,L,D] 未来 token；alpha 为 Eq.(3) 的权重
+    # 输出：标量负对数似然（Negative Log-Likelihood，NLL）；拟合无条件和带 I 条件的动作分布
+    # 为什么：RAMP 用条件分布的权重负对数似然代替直接连续值优势，避免指数优势数值不稳
+    # 用途：Stage 4 策略更新；论文未给 alpha，代码不硬编码
+    logp_uncond = policy.log_prob_unconditioned(action=batch["action"], obs=batch["obs"],
+                                                 z=z_future, instruction=batch["instruction"])
+    logp_I = policy.log_prob_conditioned(action=batch["action"], obs=batch["obs"],
+                                         z=z_future, instruction=batch["instruction"], I=I)
+    return (-logp_uncond - alpha * logp_I).mean()
+
+def world_model_flow_loss(wm, batch, gen):
+    # 输入：wm 为 Wφ；batch 含未来 latent 状态 s_future，形状约 [B,C_aug,T_z,h′,w′]；gen 为随机源
+    # 输出：标量 flow-matching MSE；视觉 latent、值和状态一起在目标序列里
+    # 为什么：HILR 数据只改变训练分布；世界模型仍要学未来视觉与价值的连续速度场
+    # 用途：Stage 4 用 HILR+base 数据续训 Wφ；Eq.(7)
+    tau = torch.rand(batch["s_future"].shape[0], 1, 1, 1, 1, device=batch["s_future"].device, generator=gen)
+    noise = torch.randn_like(batch["s_future"])
+    z_tau = tau * batch["s_future"] + (1.0 - tau) * noise
+    pred = wm.velocity(z_tau=z_tau, tau=tau, obs=batch["obs"], z_cur=batch["z_cur"], state=batch["state"])
+    return ((pred - (batch["s_future"] - noise)) ** 2).mean()
+
+def stage4_step(policy, wm, batch_hilr, batch_base, alpha, epsilon, gen):
+    # 输入：policy、Wφ、清洗后的 HILR batch、基础数据 batch；alpha/epsilon 论文未给；gen
+    # 输出：策略损失、世界模型损失；两者分别计算，各自更新
+    # 为什么：策略只从 HILR 学纠正经验；Wφ 同时看 HILR 和 base，避免只被少量 rollout 拉偏
+    # 用途：Stage 4 一个训练 step；论文没有说明共享优化器/是否 detach，重建时对条件 z 做 stop-gradient
+    with torch.no_grad():
+        z_future, value = wm.predict_future(obs=batch_hilr["obs"], z_cur=batch_hilr["z_cur"],
+                                             state=batch_hilr["state"], actions=batch_hilr["action"])
+    A = n_step_advantage(batch_hilr["rewards"], batch_hilr["value_now"], batch_hilr["value_then"],
+                         batch_hilr["gamma"], batch_hilr["n"])
+    I = (A > epsilon).float()
+    I, z_cond = mask_world_conditions(I, z_future, 0.8, gen)
+    pi_loss = policy_sft_loss(policy, batch_hilr, I, z_cond, alpha)
+    wm_loss = 0.5 * (world_model_flow_loss(wm, batch_hilr, gen) + world_model_flow_loss(wm, batch_base, gen))
+    return pi_loss, wm_loss
+
+def deploy(policy, wm, obs, state, instruction):
+    # 输入：Stage 4 后的策略、世界模型、当前观测/状态与语言；不使用人工接管
+    # 输出：动作 a；固定 I=1；速度快时可绕过世界模型，需要前瞻时才生成 z
+    # 为什么：训练时见过被 mask 的世界模型条件，所以推理时能选旁路或标准模式
+    # 用途：部署；不更新参数
+    I = torch.ones(1, device=obs.device)
+    z_future = wm.predict_future(obs=obs, state=state)
+    return policy.act(obs=obs, z=z_future, instruction=instruction, I=I)
+
+def main():
+    policy = load_gigabrain_policy("GigaBrain-0.5M*")
+    wm = load_world_model("Wan2.2")
+    # Stage 3：只收集，不更新 policy / human
+    raw = hilr_rollout(policy, env, human, max_steps=10000)
+    hilr = clean_intervention_boundaries(raw, detector=load_hilr_boundary_detector())
+    # Stage 4：HILR 微调策略；HILR+base 续训世界模型
+    policy_opt = torch.optim.AdamW(policy.parameters(), lr=policy_lr)
+    wm_opt = torch.optim.AdamW(wm.parameters(), lr=wm_lr)
+    for batch_hilr, batch_base in stage4_loader(hilr, base_data):
+        pi_loss, wm_loss = stage4_step(policy, wm, batch_hilr, batch_base, alpha, epsilon, gen)
+        policy_opt.zero_grad(); pi_loss.backward(); policy_opt.step()
+        wm_opt.zero_grad(); wm_loss.backward(); wm_opt.step()
+    return policy
+</code></pre>
+  <p class="foot">代码中有三处重建必须与论文区分：<code>clean_intervention_boundaries</code> 的具体算法未公开；<code>policy_lr</code>/<code>wm_lr</code>/<code>alpha</code>/<code>epsilon</code> 数值未给出；<code>stage4_step</code> 对世界模型条件使用 stop-gradient 只是接口重建，论文没有声明是否允许策略损失反传 Wφ。Stage 4 的数据分工来自原文：策略用 HILR，Wφ 用 HILR + base。</p>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="warn">L2：GigaBrain §3.2.2；代码为依论文重建。</div>
-  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+  <h2>7. 损失与更新边界：策略只读 HILR，Wφ 还需基础数据</h2>
+  <table>
+    <tr><th>对象</th><th>训练数据/信号</th><th>是否更新</th><th>梯度/阶段边界</th></tr>
+    <tr><td>人工接管策略</td><td>人的动作；无参数</td><td>不训练</td><td>只在采集时提供纠正动作；不是第二个可学习策略。</td></tr>
+    <tr><td>策略 πθ</td><td>清洗后的 HILR 数据；Eq.(3) 的两项 NLL；Stage 4 的 p=0.2 条件 mask</td><td>Stage 4 更新</td><td>用自主执行状态 + 人工纠正的混合轨迹；比纯自主/纯专家更接近部署分布。</td></tr>
+    <tr><td>世界模型 Wφ</td><td>HILR + base 数据；Eq.(7) 的 flow matching；价值随 latent 一起预测</td><td>Stage 4 续训</td><td>论文明确不能只拿 HILR 训 Wφ，防止优势坍缩；policy 是否反传到 Wφ 未说明。预训练其余阶段见 GigaBrain 页。</td></tr>
+    <tr><td>优势指示 I</td><td>由 Eq.(8) 与阈值 ε 得到</td><td>非参数更新；训练时随机 mask</td><td>只在训练作为条件；推理固定 I=1，不是模型自动判定成功概率。</td></tr>
+    <tr><td>边界清洗</td><td>检测→去除干预边界过渡伪影</td><td>无学习参数（论文未给算法）</td><td>是数据后处理，不是损失；被去掉的帧不进入策略/世界模型训练。</td></tr>
+    <tr><td>Stage 4 优化器</td><td>两项损失</td><td>策略/世界模型分别更新</td><td>论文未给学习率、batch 和 optimizer；页面将两者作为独立网络处理是重建，不是源码事实。</td></tr>
+    <tr><td>推理</td><td>I=1；z_future 可屏蔽或不生成</td><td>不更新</td><td>训练 p=0.2 mask 使「绕过世界模型」成为合法的快速模式，而非意外分布偏移。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>8. 结果与可见证据</h2>
+  <table>
+    <tr><th>项目</th><th>论文报告</th><th>可归因/限制</th></tr>
+    <tr><td>RAMP 整体真实机器人结果</td><td>Box Packing、Espresso Preparation、Laundry Folding 上 near-perfect，显著优于 GigaBrain-0.5 + AWR / + RECAP；相比 RECAP 约高 30 个点（具体任务见图）</td><td>这是完整四阶段 RAMP 的结果，不是 HILR 单独消融；不能把全部增益归因于人类接管数据。</td></tr>
+    <tr><td>HILR 单独收益</td><td>论文没有给出 HILR-only vs no-HILR 的消融，也没有独立的采集数据量/接管频率/清洗前后对比</td><td>因此不能声称「清洗带来 X 点」或「HILR 数据量达到 Y」。</td></tr>
+    <tr><td>世界模型数据规模</td><td>Stage 1 用约 4K 小时真实机器人操作数据训练；GigaBrain-0.5 预训练超过 10K 小时机器人操作数据</td><td>HILR 数据量与基础数据配比未给。</td></tr>
+    <tr><td>策略架构</td><td>GigaBrain-0.5 主干 + Wan2.2 世界模型；Stage 3 部署条件化策略</td><td>HILR 采集软件没有公开，不能核对实时接管如何实现。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>9. 坑与边界</h2>
+  <ul>
+    <li><b>HILR 不等于遥操作：</b>策略产生绝大多数自主段，人的动作只覆盖失败/偏移附近的纠正；它提供策略原生分布和恢复，而不是专家轨迹的简单替换。</li>
+    <li><b>边界光滑不是可忽略的预处理：</b>论文专门开发软件自动检测并移除人工干预边界的过渡伪影；若不处理，动作跳变会成为训练标签。检测算法未公开，不能把简单的线性插值写成其实现。</li>
+    <li><b>策略微调只用 HILR；Wφ 续训还要基础数据：</b>论文明确 Wφ 用 HILR + base 数据，以防优势坍缩；不要把策略的世界模型条件信号当作额外监督标签去训练策略。</li>
+    <li><b>谁在反传未公开：</b>论文说世界模型和策略都在 Stage 4 训练，但没有给共享优化器、detach 或 alternating 的实现细节。页面重建显式 detach 只是为了避免把未知写成事实。</li>
+    <li><b>p=0.2 是训练 mask，不是丢弃世界模型：</b>训练时随机屏蔽 I 与未来 latent，使部署可以选旁路/标准模式；推理固定 I=1。别把 I=1 当作模型学出的「必然成功」。</li>
+    <li><b>HILR 的收益未单独报告：</b>RAMP 的整体提升还包含 Stage 1 世界模型预训练、Stage 2 条件化策略和 Stage 4 联合训练的贡献。不能从整体曲线推断 HILR 数据的具体增益。</li>
+    <li><b>官方代码缺口：</b>项目 repo 的当前 main 没有 HILR 字符串/采集软件；论文没有公开清洗阈值、接管触发规则、HILR 数据量或训练配比。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>10. 证据级别与官方代码入口</h2>
+  <table>
+    <tr><th>项目</th><th>核查结果</th></tr>
+    <tr><td>论文</td><td><a href="https://arxiv.org/abs/2602.12099">arXiv:2602.12099v2</a>；本页读取 HTML 全文，RAMP §3.2.2 Stage 3–4、Eq.(3)/(5)–(8)。</td></tr>
+    <tr><td>项目页</td><td><a href="https://gigabrain05m.github.io/">gigabrain05m.github.io</a> 提供论文、代码与视频链接；没有 HILR 采集软件入口。</td></tr>
+    <tr><td>代码仓库</td><td><a href="https://github.com/open-gigaai/giga-brain-0">open-gigaai/giga-brain-0</a> 当前 main（commit <code>5f450a9</code>，2026-09-09）是 GigaBrain-0.7 代码；本地下载检索没有 HILR/human-in-the-loop/intervention-boundary 实现。不能把这个仓库当作 HILR 源码。</td></tr>
+    <tr><td>已核实</td><td>RAMP 四阶段、Stage 3 的混合自主/人工数据与边界清洗声明、Stage 4 的策略/Wφ 数据分工、p=0.2 mask、I=1 推理模式、RAMP 总体结果。</td></tr>
+    <tr><td>未公开/未知</td><td>HILR 采集软件、边界伪影检测与去除算法、接管触发策略、每轮数据量/人工比例、HILR 数据配比、优化器/lr/batch、是否 detach、HILR 单独消融。</td></tr>
+    <tr><td>证据级别</td><td><b>L2</b>：论文全文；HILR 的官方实现不可得。旧页引用「GigaBrain §3.2.2」正确，但本页明确以 GigaBrain-0.5M* 的 RAMP Stage 3–4 为准。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>11. 缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+    <tr><td>HILR</td><td>Human-in-the-Loop Rollout</td><td>人类在环 rollout</td></tr>
+    <tr><td>RAMP</td><td>Reinforcement leArning via world Model-conditioned Policy</td><td>世界模型条件化策略强化学习</td></tr>
+    <tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作</td></tr>
+    <tr><td>Wφ</td><td>World model</td><td>世界模型</td></tr>
+    <tr><td>TD</td><td>Temporal Difference</td><td>时间差分</td></tr>
+    <tr><td>DiT</td><td>Diffusion Transformer</td><td>扩散 Transformer</td></tr>
+    <tr><td>VAE</td><td>Variational Autoencoder</td><td>变分自编码器</td></tr>
+    <tr><td>NLL</td><td>Negative Log-Likelihood</td><td>负对数似然</td></tr>
+  </table>
+  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型后训练实现版</a></p>
 </section>
 </div>
 </body>
