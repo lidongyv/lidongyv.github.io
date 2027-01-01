@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Native-RUA 精读：把 VLM 后训练成「写机器人代码」的 robot-use agent</title>
+<title>Native-RUA 精读：把视觉语言模型后训练成「写机器人代码」的 robot-use agent</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -36,9 +36,9 @@
 <div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
 <div class="wrap">
 <header class="hero">
-  <h1>Native-RUA 精读：把 VLM 后训练成「写机器人代码」的 robot-use agent</h1>
-  <p class="sub">Qwen3.5-9B + 冻结 ViT：CPT → SFT（恢复保真掩码 + 数字 W1 损失）→ 多轮在线 GRPO（guarded turn advantage）+ 自生成轨迹巩固 SFT</p>
-  <p class="meta">L2（正文 + Appendix；官方仓库 github.com/WZDTHU/NativeRUA 含 train_rl.sh / configs） · <a href="https://arxiv.org/abs/2612.28879">arXiv:2612.28879</a> · 2026-12-17 · Zidong Wang, Bolun Wang, Zile Wang 等 21 人 · Native-RUA-9B · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+  <h1>Native-RUA 精读：把视觉语言模型后训练成「写机器人代码」的 robot-use agent</h1>
+  <p class="sub">Native-RUA：Qwen3.5-9B 视觉语言模型（Vision-Language Model，VLM）与冻结视觉 Transformer（Vision Transformer，ViT），区别于只输出短时动作的视觉-语言-动作模型（Vision-Language-Action，VLA）/世界-动作模型（World-Action Model，WAM）；持续预训练（Continual Pre-Training，CPT）→ 监督微调（Supervised Fine-Tuning，SFT；恢复保真掩码 + 数字 Wasserstein-1（W1）损失）→ 多轮在线组相对策略优化（Group Relative Policy Optimization，GRPO；guarded turn advantage）+ 自生成轨迹巩固 SFT</p>
+  <p class="meta">L3（源码级核对：官方仓库 WZDTHU/NativeRUA，commit 2f40d70；论文与公开实现存在差异） · <a href="https://arxiv.org/abs/2612.28879">arXiv:2612.28879</a> · 2026-12-17 · Zidong Wang, Bolun Wang, Zile Wang 等 21 人 · Native-RUA-9B · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a>
@@ -68,9 +68,9 @@
   <a href="native-rua.html">Native-RUA</a>
 </nav>
 
-<div class="tldr"><strong>30 秒速览</strong> · Qwen3.5-9B（ViT 415.9M 冻结）+ 可执行 Python 子目标：2D 点 → 标定相机几何 → 3D 锚 → 原语调用 → guarded 执行回执 → 状态版本化记忆。三阶段：CPT → SFT（恢复保真掩码 + 数字 W1 损失）→ 多轮在线 GRPO（guarded turn advantage + 巩固 SFT）。</div>
+<div class="tldr"><strong>30 秒速览</strong> · Qwen3.5-9B（ViT block 415.9M 冻结，visual merger 训练）+ 可执行 Python 子目标：2D 点 → 标定相机几何 → 3D 锚 → 原语调用 → guarded 执行回执 → 状态版本化记忆。三阶段：CPT → SFT（恢复保真掩码 + 数字 W1 损失）→ 多轮在线 GRPO（guarded turn advantage + 巩固 SFT）；公开训练器只实现近端策略优化与截断重要性采样，论文提到的 Kullback–Leibler 散度锚、SFT 锚与巩固训练未找到。</div>
 <div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>VLA 只学短时动作块，缺多轮纠错与标定 3D 精度；多数 robot-use agent 依赖外挂感知/抓取或只给逐步动作。</td></tr><tr><td class="q">② 问题的价值</td><td>让一个开放权重 9B VLM 直接写可执行子目标，就能统一 3D 感知、规划与纠错，易部署、可检查。</td></tr><tr><td class="q">③ 为什么能解决</td><td>VLM 能把 2D 定位写成 Python；标定相机几何可把 2D 点抬成 3D 锚；guarded 执行回执让闭环纠错有据；多轮 GRPO 可强化成功轨迹里的推理与恢复行为。</td></tr><tr><td class="q">④ 怎么解决</td><td>Qwen3.5-9B + 冻结 ViT；CPT → SFT（恢复保真掩码 + 数字 W1 损失）→ 多轮在线 GRPO（guarded turn advantage、非对称 clip、巩固 SFT）；官方仓库 WZDTHU/NativeRUA。</td></tr></table></div>
-<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 流程图</a><a href="#s3">3. 关键公式与物理意义</a><a href="#s4">4. 核心代码（带物理意义注释）</a><a href="#s5">5. 实现规格（复现清单）</a><a href="#s6">6. 结果数字</a><a href="#s7">7. 坑与边界</a><a href="#s8">8. 证据级别与入口</a></nav>
+<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 模型架构与角色</a><a href="#s3">3. 流程图</a><a href="#s4">4. 关键公式与物理意义</a><a href="#s5">5. 核心代码（带物理意义注释）</a><a href="#s6">6. 实现规格（复现清单）</a><a href="#s7">7. 结果数字</a><a href="#s8">8. 坑与边界</a><a href="#s9">9. 源码核对：论文与官方仓库的差异</a><a href="#s10">10. 更新与梯度边界</a><a href="#s11">11. 证据级别与入口</a><a href="#s12">12. 缩写表</a></nav>
 
 <section id="s1">
   <h2>1. 定位与论文信息<a class="hlink" href="#s1" aria-label="本节链接">#</a></h2>
@@ -81,25 +81,43 @@
 <tr><td>核心主张</td><td>Native-RUA：VLM 在 RGB 上定位 2D 目标 → 标定几何把点抬成 3D 锚点 → 生成为对象相对运动的 Python 代码 → 有守卫的执行器返回新观测 + 结构化回执；状态版本化记忆跨子目标保留锚点。训练 = CPT → SFT → 迭代在线 GRPO + 巩固 SFT。</td></tr>
 <tr><td>作者 / 日期</td><td>Zidong Wang, Bolun Wang, Zile Wang, Runjia Qian, ... Yangguang Li（21 人）· arXiv:2612.28879v1 · 2026-12-17</td></tr>
 <tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2612.28879">arXiv:2612.28879</a> · 官方仓库 <a href="https://github.com/WZDTHU/NativeRUA">WZDTHU/NativeRUA</a>（有 <code>scripts/train_rl.sh</code>、<code>scripts/train_sft.sh</code>、<code>configs/*.json</code>）· HF 模型合集 Good-Fellow/nativerua</td></tr>
-<tr><td>证据级别</td><td>L2：正文 §3.4、Appendix E/F（Eq.3、4、15–19、表 7）+ 仓库结构（已核对 README）</td></tr>
+<tr><td>证据级别</td><td>L3（实现层）：官方仓库 WZDTHU/NativeRUA commit 2f40d70 的 SFT/RL 源码已逐项核对；论文独有配方仍按 arXiv:2612.28879v1 §3.4、Appendix E/F、表 7 记录，差异见“源码核对”一节。</td></tr>
 </table>
 <h3>Marr 三层</h3>
 <table>
 <tr><th>层级</th><th>内容</th></tr>
 <tr><td>L1 计算理论</td><td>让机器人用自然语言指令做多步、可纠错的精细操作，并给出可检查的执行理由。天然约束：2D 像素感知没有度量信息，必须借助标定几何得到 3D；一步失败很常见，所以策略必须会检查、重试、回退；真实执行有后果，代码必须受控（沙箱、原语边界、异常回报）。</td></tr>
 <tr><td>L2 表征与算法</td><td>动作原语从「一步增量」改成「可执行 Python 子目标」：代码里带 2D 点→3D 锚的几何、对象相对位移、循环/条件；状态版本化记忆管理过期的 3D 锚点；RL 用多轮 GRPO 的 guarded turn-level advantage（豁免早期观察轮的负优势 + 负梯度总量上限）+ 自生成成功轨迹的巩固 SFT。</td></tr>
-<tr><td>L3 实现</td><td>Qwen3.5-9B（9.0B 可训参数，hidden 4096，32 层，24 Gated-DeltaNet 线性注意力 + 8 GQA，16 Q / 4 KV 头）；冻结 415.9M ViT（27 层，1152 维）；CPT 1 epoch（跨 benchmark 机器人代码 + 127k CoT VQA）；SFT 3/5 epochs；在线 RL 2/4/14 轮（RoboDojo/RoboTwin/LIBERO）；vLLM 异步 rollout；持久 Python 沙箱。</td></tr>
+<tr><td>L3 实现</td><td>Qwen3.5-9B（9.0B 可训参数，hidden 4096，32 层，24 Gated-DeltaNet 线性注意力 + 8 组查询注意力（Grouped-Query Attention，GQA），16 Q / 4 KV 头）；415.9M ViT（27 层，1152 维；ViT block 冻结，visual merger 训练）；CPT 1 epoch（跨 benchmark 机器人代码 + 127k 思维链（Chain-of-Thought，CoT）视觉问答（Visual Question Answering，VQA））；SFT 3/5 epochs；在线 RL 2/4/14 轮（RoboDojo/RoboTwin/LIBERO）；vLLM 异步 rollout；持久 Python 沙箱。</td></tr>
 </table>
                 
 </section>
 
 <section id="s2">
-  <h2>2. 流程图<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
-<div class="svgbox"><img src="native-rua-flow.svg" alt="Native-RUA 三阶段训练与执行流程图" style="max-width:100%"></div>
+  <h2>2. 模型架构与角色<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
+
+<h3>模型架构与角色（§3、Appendix D–F；官方仓库源码核对）</h3>
+<table>
+<tr><th>组件</th><th>输入 → 输出（形状/接口）</th><th>训练/冻结</th><th>角色与边界</th></tr>
+<tr><td>Qwen3.5-9B 语言骨干与语言模型头</td><td>视觉 token + 文本/历史 token → 隐藏状态 [T,4096]，lm_head → 序列 logits [T,V]</td><td>语言骨干、lm_head 和 visual merger 训练；32 层（24 Gated-DeltaNet 线性注意力 + 8 组查询注意力 GQA，16 Q / 4 KV 头），hidden 4096，前馈多层感知机（Multi-Layer Perceptron，MLP）中间维 12,288</td><td>同一个 VLM 既产出推理 z，也产出可执行 Python 代码 c；没有独立 planner/controller 网络，也没有 value head、critic 或 reward model。</td></tr>
+<tr><td>视觉 Transformer 与适配器</td><td>纯 RGB 多视角图像 → patch 特征 → visual merger → 视觉 token；ViT 27 层、宽 1152、415.9M；16×16 patch 经 2×2 merger 后约 32×32 像素/token</td><td>ViT block 冻结；visual merger 训练（官方 train_sft.py 342–343 与 train_rl.py 150–151 行）</td><td>只使用 RGB，不需要 depth 或外部专用抓取模块。论文概括为“冻结 ViT”，但公开实现保留可训练 merger；不能说整个视觉路径都冻结。</td></tr>
+<tr><td>Python 子目标、沙箱与几何执行器</td><td>模型生成代码 token c → Python cell；2D 网格定位 + 标定相机内/外参 → 3D anchor；机器人原语执行 → 新 RGB/状态 + 结构化 receipt</td><td>无可学习参数；沙箱变量跨轮保留，代码/执行异常可捕获并回填观测</td><td>执行器决定代码能否安全运行并触发重观测；3D 光线三角化、支撑平面投影与重投影验证是几何/感知栈，不是额外 depth 网络。不在 SFT/RL loss 中反传。</td></tr>
+<tr><td>状态版本化记忆与上下文</td><td>历史观测、执行回执、可复用 3D anchors → 有界 prompt（32k cap）</td><td>无梯度；场景变化时旧观测标记刷新</td><td>这些变量由执行器产生，并在下一轮拼回模型输入；不是从数据集外部塞给损失函数的隐藏中间量。</td></tr>
+<tr><td>数字监督与损失核对</td><td>同一 lm_head 的 logits → 交叉熵（Cross-Entropy，CE，推理/代码 token）+ 数字条件分布 [数字位置,10] → W1 数字项</td><td>只更新语言骨干、lm_head、merger；没有单独的数字预测头</td><td>掩码 m_k 由物理执行回执生成，非网络输出；官方数字损失还包含论文正文未写的符号翻转项，且只在可执行代码的数字字面量上计算。</td></tr>
+<tr><td>RL 策略与采样快照</td><td>同一 VLM 的权重：π_rollout（vLLM 引擎）、π_old（本轮开始训练权重）、π_θ（当前权重）、π_ref（论文式 Kullback–Leibler 散度锚）</td><td>只更新 π_θ；π_old 写 logprob 表但停止梯度；π_rollout 只服务推理；π_ref 为轮次参考</td><td>没有单独 critic。论文式 RL 锚与公开 trainer 有差异：当前 train_rl.py 只计算截断近端策略优化（Proximal Policy Optimization，PPO）目标 + dual-clip + 截断重要性采样，不含 KL 散度（Kullback–Leibler，KL）或 SFT 锚项。</td></tr>
+<tr><td>自生成轨迹与巩固</td><td>成功 + 零运行/语法异常 + 轮数 ≤ K_concise 的 on-policy 轨迹 → D_self → 去重并入 D_SFT → SFT</td><td>巩固 SFT 更新同一 VLM；数据生成不反传</td><td>论文 Stage 3 递归改进的组成部分；公开仓库文件树中未检索到 consolidation 实现，不能写成已经公开的训练代码。</td></tr>
+</table>
+<p class="foot">「网络」仅指语言/视觉可训练模块；沙箱、几何、回执、记忆和执行评估器不是网络。源码核对基准为本页写到的官方仓库 commit 2f40d70。</p>
+
 </section>
 
 <section id="s3">
-  <h2>3. 关键公式与物理意义<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+  <h2>3. 流程图<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+<div class="svgbox"><img src="native-rua-flow.svg" alt="Native-RUA 三阶段训练与执行流程图" style="max-width:100%"></div>
+</section>
+
+<section id="s4">
+  <h2>4. 关键公式与物理意义<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
 <div class="eq">Eq.(3)  L_SFT = −E_τ Σ_k m_k [ γ_r log π_θ(z_k | h_k) + log π_θ(c_k | h_k, z_k) ] + λ_num E_τ,t Σ_d p̃_θ,t(v_d)|v_d − v_t*|</div><p class="foot">物理：恢复保真掩码 m_k（异常/不可恢复的轮不进 loss）；区分推理 z 与代码 c 的权重 γ_r；数字 token 加一个数字级的 1D Wasserstein-1 正则——让「猜 4」比「猜 9」更接近真值 5。</p>
 <div class="eq">Eq.(4)  J_RL(θ)=E[ (1/G)Σ_i (1/L_i)Σ_k L_clip(θ; y_{i,k}, Ã_{i,k}) ] − β·D_KL(π_θ‖π_ref^(r)) − λ_anc·L_SFT(θ)</div><p class="foot">物理：每轮用当前 rollout 策略采 G 条多轮轨迹、按总输出长度 L_i 归一（短轨迹不被长轨迹稀释）；KL 锚到本轮参考；再加一项 SFT 锚防遗忘。</p>
 <div class="eq">F.1 Eq.(15)  Ā_{i,k} = 0 若 Â_i&lt;0 且 k ≤ k_exempt；否则 Â_i</div><p class="foot">物理：失败的轨迹往往前面的观察/定位是对的，只是后面接触失败；把最前面 k_exempt 个观察轮（k_exempt=1）的负优势清零，避免惩罚正确的定位与语法。</p>
@@ -108,68 +126,154 @@
 <div class="eq">F.2 Eq.(18)  ℓ_clip(ρ,A)=min(ρA, clip(ρ,1−ε_low,1+ε_high)A) 若 A≥0；max(min(ρA,clip(ρ)A), c_dual·A) 若 A&lt;0</div><p class="foot">物理：非对称 clip-higher：上界 1.28 比对下界 0.80 更宽（鼓励正 token 的探索）；dual-clip 的下限 c_dual=3.0 防止大负比率尖峰（仅 RoboDojo）。clip=(0.20,0.28)。</p>
 </section>
 
-<section id="s4">
-  <h2>4. 核心代码（带物理意义注释）<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
+<section id="s5">
+  <h2>5. 核心代码（带物理意义注释）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
 
-<p class="foot"><b>代码解读</b>：物理意义=让 VLM 的「每一步为什么这么动」变成可执行、可检查、可修复的程序；为什么=短时动作块做不了多轮修正，而纯文本坐标又贵又不精确；代码 + 标定几何 + 守卫执行器能同时保留语义与度量精度；出处=§3.4、Appendix F.1–F.2（Eq.15–19）、表 7；<b>按论文重建（官方仓库有 train_rl.sh / configs，但本页未逐行读源码）</b>；优势=单 VLM 统一感知/计划/控制、可跨 benchmark、有真机双臂演示；代价=9B 模型、长上下文与推理成本、每个 benchmark 单独超参。</p>
+<p class="foot"><b>代码解读</b>：物理意义=让 VLM 的推理与代码变成可执行、可检查、可修复的闭环，而不是只输出短时动作；为什么=短时动作块做不了多轮纠错，纯文本坐标缺乏度量精度，代码 + 标定几何 + 守卫执行器同时保留语义与度量；出处=论文 §3.4、Appendix E.1–F.2（Eq.3、10–19）、表 7，以及官方仓库 <code>projects/rl/rl_loss.py</code>、<code>build_round.py</code>、<code>projects/sft/wasserstein_number_loss.py</code>（commit 2f40d70）；<b><code>ppo_token_loss</code> 的数学与截断重要性采样（Truncated Importance Sampling，TIS）/dual-clip 逻辑、冻结规则来自源码；其余训练循环、数字损失封装和 advantage 函数是压缩重建，非逐行源码</b>；优势=单 VLM 统一感知/计划/控制、纯 RGB、跨 benchmark；代价=9B 模型、长上下文与推理成本，论文 KL/SFT 锚与巩固步骤未在当前公开 trainer 中实现。</p>
 <h3>4.1 变量表</h3>
 <table>
 <tr><th>变量</th><th>形状/取值</th><th>物理意义</th></tr>
 <tr><td>y_{i,k}=(z_{i,k}, c_{i,k})</td><td>token 序列</td><td>第 i 条轨迹第 k 轮：先推理 z，再写代码 c</td></tr>
 <tr><td>K_i, L_i</td><td>int</td><td>该轨迹总轮数 / 总输出 token 数</td></tr>
-<tr><td>R_i</td><td>{0,1}</td><td>native evaluator 给的整条轨迹成功标签</td></tr>
-<tr><td>Â_i</td><td>标量</td><td>均值中心化的组优势 R_i − mean_j R_j（不除标准差）</td></tr>
-<tr><td>k_exempt</td><td>1</td><td>豁免负优势的初始观察轮数（RoboTwin/LIBERO 另含验证过的 pre-grasp）</td></tr>
-<tr><td>α</td><td>0.18 / 0.45</td><td>负优势总量上限比例（RoboDojo / RoboTwin）</td></tr>
-<tr><td>γ_neg</td><td>标量</td><td>负优势缩放因子（Eq.16）</td></tr>
-<tr><td>w_{i,k,n}</td><td>标量（sg）</td><td>rollout 引擎到训练的截断重要性权重（运行偏差修正）</td></tr>
-<tr><td>ε_low, ε_high</td><td>0.20 / 0.28</td><td>非对称 PPO clip 下/上界</td></tr>
-<tr><td>c_max, c_dual</td><td>2.0 / 3.0（RoboDojo）</td><td>rollout IS 截断 / 负优势 dual-clip 下限</td></tr>
-<tr><td>β, λ_anc</td><td>0–0.06 / .20–.30</td><td>KL 系数 / SFT 锚权重</td></tr>
+<tr><td>R_i / turn_mask</td><td>奖励向量 [G] / 轮有效掩码 [G,K]</td><td>native evaluator 的整条轨迹成功标签 / 每条轨迹的轮是否有效</td></tr>
+<tr><td>Â_i, Ã_{i,k}</td><td>标量 / [G,K]</td><td>均值中心化的组优势（论文不除标准差）/ Eq.15–16 后的 turn-level 优势</td></tr>
+<tr><td>k_exempt, α, γ_neg</td><td>1 / benchmark 配置 / 标量</td><td>豁免负优势的初始轮数 / 负优势总量上限比例 / 负优势缩放因子</td></tr>
+<tr><td>y / wy / dw / dd / sw / sf</td><td>[T] / [T] / [T] / [T] / [T] / [T]</td><td>目标 token / token 监督权重 / 数字位权重 / 目标数字 / 符号权重 / 翻转符号目标 token</td></tr>
+<tr><td>digit_ids, digit_vals</td><td>[10] / [10]</td><td>tokenizer 中 0–9 单数字 token 的 id / 数值 0–9</td></tr>
+<tr><td>logits / CE / W1</td><td>[T,V] / 标量 / 标量</td><td>语言头在监督位置的词表分数 / token 交叉熵 / 数字位与符号顺序惩罚</td></tr>
+<tr><td>lp, lp_old, lp_vllm</td><td>[T]</td><td>当前 π_θ / 本轮开始 π_old / vLLM rollout 引擎对各生成 token 的 log-prob</td></tr>
+<tr><td>ρ, w_t / A</td><td>[T] / 标量</td><td>策略比 / stop-grad 的截断重要性权重 / 该 turn 的优势</td></tr>
+<tr><td>ε_low, ε_high / c_dual, c_max</td><td>.20/.28 / 3.0, 2.0（RoboDojo）</td><td>非对称 PPO clip 下/上界 / 负优势 dual-clip 下限 / rollout IS 上界</td></tr>
+<tr><td>β, λ_anc</td><td>0–0.06 / .20–.30</td><td>论文 KL 系数 / SFT 锚权重；公开 trainer 未实现这两项</td></tr>
 </table>
-<h3>4.2 在线 RL 的阶段 3（重建）</h3>
-<pre><code># 输入：Stage-2 参考模型 π_ref^(1)、模拟器（rollout engine 异步）、训练集状态
-# 输出：每轮的加固模型 π_ref^(r+1)（下一轮参考）
-def stage3(pi_ref, sim, R_rounds, G=8, k_exempt=1, alpha=0.45, eps_low=.20, eps_high=.28):
-    for r in range(1, R_rounds + 1):
-        pi_roll = serve_vllm(pi_ref)                        # 异步 rollout 引擎
-        # ① 采 G 条多轮轨迹：VLM 写 Python 子目标 → 沙箱/原语执行 → receipt 观测回填
-        trajs = [sim.run(pi_roll, s0, task) for _ in range(G)]
-        R = [traj.success for traj in trajs]
-        if sum(R) in (0, G): continue                       # 动态采样：全对/全错无梯度
-        A = [r - mean(R) for r in R]                        # 不除 std：防近满任务优势爆炸
-        # ② guarded turn-level advantage（Eq.15–16）
-        pos = sum(Ai for Ai in A if Ai &gt; 0)
-        neg = sum(abs(Ai) for Ai in A if Ai &lt; 0)
-        gamma_neg = min(1.0, alpha * pos / max(neg, 1e-8))
-        for i, tr in enumerate(trajs):
-            for k, turn in enumerate(tr.turns):
-                a_bar = 0.0 if (A[i] &lt; 0 and k &lt;= k_exempt) else A[i]
-                a_tilde = a_bar if a_bar &gt;= 0 else gamma_neg * a_bar
-                # ③ turn 内：逐 token 比率 + 行为权重 + 非对称 clip / dual clip
-                for n, tok in enumerate(turn.tokens):
-                    rho = exp(logp(pi, tok | turn.ctx) - logp(pi_ref, tok | turn.ctx))
-                    w = min(logp(pi_ref, tok) - logp(pi_roll, tok), 2.0) if used_IS else 1.0
-                    loss += -w * clip_obj(rho, a_tilde, eps_low, eps_high) / len(tr.tokens)
-        # ④ 优化：KL 到 π_ref^(r)，SFT 锚到 D_SFT^(r-1)（恢复保真掩码 + 数字 W1 损失）
-        update(pi, loss + beta * kl(pi, pi_ref) + lam_anc * sft_loss(pi, D_SFT))
-        # ⑤ 巩固：本轮「成功 + 零异常 + 轮数 ≤ K_concise」的新轨迹入 D_self，去重后并入 D_SFT
-        D_SFT = D_SFT | filter_success(tr for tr in trajs if tr.success and tr.turns_ok)
-        consolidate(pi, D_SFT)                              # 一小段 SFT，让新恢复行为进权重
-        pi_ref = copy(pi)                                  # 下一轮参考
-    return pi_ref
+<h3>4.2 Stage 2 SFT 与 Stage 3 RL 的调用链（核心 loss 对照官方源码）</h3>
+<pre><code>import torch
+import torch.nn.functional as F
+
+# ── Stage 2：数字 loss 的封装；官方定义在 wasserstein_number_loss.py 195–222 ──
+# 输入：logits [C,V]（一个 lm_head chunk）；y [C] 目标 id；dw/dd/sw/sf [C]；digit_ids/digit_vals [10]
+# 输出：标量（该 chunk 的 digit-W1 + sign-flip 之和）；为什么：数值 token 需按数字距离监督
+# 用途：仅在掩码 m_k=1 的可执行代码 token 上由 CompletionLoss 调用；无额外 matmul
+def number_token_loss(logits, y, dw, dd, sw, sf, digit_ids, digit_vals):
+    out = logits.new_zeros((), dtype=torch.float32)
+    dm = dw &gt; 0.0
+    if dm.any():
+        digits = logits[dm].index_select(-1, digit_ids)               # [K,10]
+        p = F.softmax(digits, dim=-1)                                 # [K,10]
+        dist = (digit_vals.unsqueeze(0) - dd[dm].unsqueeze(1).to(logits.dtype)).abs()  # [K,10]
+        out = out + (dw[dm] * (p * dist).sum(dim=-1)).sum()           # digit-W1（含十进制位权重）
+    sm = sw &gt; 0.0
+    if sm.any():
+        z_true = logits[sm].gather(-1, y[sm].unsqueeze(1)).squeeze(1)  # [S]，真符号 logit
+        z_flip = logits[sm].gather(-1, sf[sm].unsqueeze(1)).squeeze(1) # [S]，相反符号 logit
+        out = out + (sw[sm] * torch.sigmoid(z_flip - z_true)).sum()   # 官方额外的符号顺序项
+    return out
+
+# 输入：logits [T,V]（监督位置）；y [T]；tw/dw/dd/sw/sf [T]；digits [10]；输出：(CE_sum, num_sum) 两个标量
+# 为什么：CE 管语法/长度/token 选择，数字项管地序回归；用途：Stage 1 CPT（num_weight=0）与 Stage 2 SFT
+def completion_loss_pair(logits, y, tw, dw, dd, sw, sf, digit_ids, digit_vals):
+    ce_sum = (F.cross_entropy(logits, y, reduction=&quot;none&quot;) * tw).sum()
+    num_sum = number_token_loss(logits, y, dw, dd, sw, sf, digit_ids, digit_vals)
+    return ce_sum, num_sum
+
+# 输入：model（Qwen3.5-9B），batch（ids [1,Tin]、pixel_values [Np,D]、image_grid_thw [Nimg,3]、
+# positions [T]、y [T]、tw/dw/dd/sw/sf [T]、digit_ids/digit_vals [10]），SFT optimizer，cfg（ce_scale/num_weight）
+# 输出：本次更新的标量 loss；为什么：冻结 ViT，只对 LLM/head/merger 做 masked completion 监督
+# 用途：CPT/SFT 一次前向-反传-更新；官方为避免 [T,V] 高显存把 lm_head.forward 换成 CompletionLoss 分块算
+def sft_update(model, batch, optimizer, cfg):
+    logits = model(input_ids=batch.input_ids, pixel_values=batch.pixel_values,
+                   image_grid_thw=batch.image_grid_thw,
+                   logits_to_keep=batch.positions).logits[0]              # [T,V]
+    ce_sum, num_sum = completion_loss_pair(logits, batch.y, batch.tw, batch.dw, batch.dd,
+                                           batch.sw, batch.sf, cfg.digit_ids, cfg.digit_vals)
+    loss = cfg.ce_scale * ce_sum + cfg.num_weight * num_sum            # 官方同一边界内分别缩放
+    optimizer.zero_grad()
+    loss.backward()
+    optimizer.step()
+    return float(loss.detach())
+
+# 输入：同组 rewards [G]（0/1）、turn_mask [G,K]（True=轮有效）、k_exempt、alpha；输出：A_tilde [G,K]
+# 为什么：失败轨迹常有正确的前期观察/定位；清零这些轮的负优势，并限制总负梯度不超过正优势的 α 倍
+# 用途：按论文 Eq.15–16 构造 turn 优势；官方 build_round 还会按权重做 task 级 cap，见上一节差异表
+def guarded_turn_advantage(rewards, turn_mask, k_exempt=1, alpha=0.45):
+    G, K = turn_mask.shape
+    A = (rewards - rewards.mean()).unsqueeze(1).expand(G, K).clone()     # [G,K]
+    turn_id = torch.arange(K, device=turn_mask.device).unsqueeze(0)       # [1,K]
+    exempt = (rewards &lt; 0.0).unsqueeze(1) &amp; (turn_id &lt; k_exempt)          # [G,K]
+    A = torch.where(exempt, torch.zeros_like(A), A)
+    A = torch.where(turn_mask, A, torch.zeros_like(A))
+    pos = A.clamp_min(0.0).sum()
+    neg = (-A.clamp_max(0.0)).sum()
+    gamma_neg = torch.clamp(alpha * pos / (neg + 1e-8), max=1.0)
+    return torch.where(A &gt;= 0.0, A, gamma_neg * A) * turn_mask.to(A.dtype)
+
+# 输入：lp/lp_old/lp_vllm [T] log-probs；A 标量 turn 优势；eps_low/eps_high/dual_clip/tis_cap
+# 输出：per-token loss [T]；为什么：PPO 的 ratio 截断 + 负优势 dual ceiling + 异步引擎 TIS 修正
+# 用途：官方 rl_loss.py::ppo_token_loss 的数学复现（省略 stats 字典）；不包含 KL、SFT anchor 或 entropy
+def ppo_token_loss(lp, lp_old, lp_vllm, A, eps_low=0.2, eps_high=0.28, dual_clip=3.0, tis_cap=2.0):
+    ratio = torch.exp(torch.clamp(lp - lp_old, -20.0, 20.0))          # [T]
+    pg1 = -A * ratio
+    pg2 = -A * torch.clamp(ratio, 1.0 - eps_low, 1.0 + eps_high)
+    l = torch.maximum(pg1, pg2)                                       # [T]
+    if A &lt; 0.0:
+        l = torch.minimum(l, -A * dual_clip)                           # A&lt;0 的 ceiling，广播到 [T]
+    w = torch.clamp(torch.exp(lp_old - lp_vllm), max=tis_cap).detach() # [T]
+    return l * w
+
+# 输入：当前 model、一个 RL turn 样本、该 turn 的 advantage、RL optimizer、cfg（clip/TIS）
+# sample：input_ids [1,Tin]、pixel_values、image_grid_thw、positions [T]、y [T]、
+#         lp_old [T]、lp_vllm [T]、weight（标量 turn 权重）；advantage 是上一步 guard 后的值
+# 输出：该样本的标量 loss；为什么：当前 log-prob 必须由模型前向产生，旧 log-prob/行为分布只作常数
+# 用途：公开 RL trainer 的单样本压缩重建；官方按样本 weight 归一化并对整批拆分累加
+def rl_update(model, sample, advantage, optimizer, cfg):
+    logits = model(input_ids=sample.input_ids, pixel_values=sample.pixel_values,
+                   image_grid_thw=sample.image_grid_thw,
+                   logits_to_keep=sample.positions).logits[0]              # [T,V]
+    logp = torch.log_softmax(logits, dim=-1)
+    lp = logp.gather(1, sample.y.unsqueeze(1)).squeeze(1)               # [T]
+    lt = ppo_token_loss(lp, sample.lp_old.detach(), sample.lp_vllm.detach(),
+                        advantage, cfg.eps_low, cfg.eps_high, cfg.dual_clip, cfg.tis_cap)
+    loss = lt.mean() * sample.weight                                   # 单样本重建；cf. 官方 batch 归一化
+    optimizer.zero_grad()
+    loss.backward()
+    optimizer.step()
+    return float(loss.detach())
+
+# 输入：配置 cfg（模型/数据/阶段/学习率/超参）；输出：完成对应阶段更新的模型
+# 为什么：同一个 VLM 复用为 CPT/SFT 与 RL 策略；每阶段只按各自 loss 更新一次
+# 用途：展示冻结规则、优化器归属和 Stage 2/Stage 3 的调用入口
+def main():
+    cfg = load_config()
+    model = build_qwen35(cfg)                                          # 9B VLM，视觉块冻结
+    for name, p in model.named_parameters():
+        p.requires_grad_((&quot;.visual.&quot; not in name) or (&quot;.merger&quot; in name))  # 官方冻结规则
+    params = [p for p in model.parameters() if p.requires_grad]        # 语言 + lm_head + merger
+    opt = torch.optim.AdamW(params, lr=cfg.lr, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.0)
+    if cfg.stage == &quot;sft&quot;:
+        for batch in load_sft_batches(cfg):                            # 该循环不画余弦调度器
+            sft_update(model, batch, opt, cfg)
+    elif cfg.stage == &quot;rl&quot;:
+        for group in load_groups(cfg):                                  # 一轮里同组采样样本
+            A_turn = guarded_turn_advantage(group.rewards, group.turn_mask,
+                                            cfg.k_exempt, cfg.alpha)    # [G,K]
+            for i, sample in enumerate(group.samples):
+                rl_update(model, sample, A_turn[i, sample.turn_index], opt, cfg)
+    return model
+
+main()
 </code></pre>
-<p class="foot"><b>Table 7 的配置（已核对）</b>：三套 benchmark 共用非对称 clip (0.20,0.28)；RoboDojo 无 KL（β=0）但启用 rollout 重要性修正 c_max=2.0 与 dual-clip c_dual=3.0；RoboTwin/LIBERO 有 KL (β∈[.055,.06]) 且 w≡1、无 dual-clip。R=2/4/14（RoboDojo/RoboTwin/LIBERO），G=8/6/8，global batch=128/64/48，学习率 1e-6/1.2e-6/1.2e-6，KL β=0/.055/.06→.055，锚 λ_anc=.30/.22/.20→.22，reasoning loss weight=1.0/.60/.60。每轮步数 10–16/48–62/~90。推理：temperature 0/0/1.0；最大轮数 80/40/40。</p>
+<p class="foot"><b>论文 Table 7 的配置（已核对）</b>：三套 benchmark 共用非对称 clip (0.20,0.28)；RoboDojo 无 KL（β=0），论文启用 rollout 重要性修正 c_max=2.0 与 dual-clip c_dual=3.0；RoboTwin/LIBERO 论文设 KL β∈[.055,.06]、w≡1、无 dual-clip。R=2/4/14（RoboDojo/RoboTwin/LIBERO），G=8/6/8，global batch=128/64/48，学习率 1e-6/1.2e-6/1.2e-6；推理温度 0/0/1.0，最大轮数 80/40/40。<b>这些是论文报告值</b>；公开 <code>train_rl.py</code> 只实现 clipped PPO + dual-clip + TIS，不含 KL/SFT 锚，所以不能把本段配置当成仓库已发布的一键训练配方。</p>
+<p class="foot">代码边界：<code>ppo_token_loss</code> 的 ratio、dual-clip、TIS 公式与官方 <code>rl_loss.py</code> 一致；<code>guarded_turn_advantage</code> 按论文 Eq.15–16 重建，官方 <code>build_round.py</code> 会先按 token/episode 权重统计正负和并做 task 级 cap，细节更多。<code>sft_update</code>/<code>rl_update</code> 为展示数据流把分块 lm_head 简化为一次 logits 输出；官方实现将 lm_head.forward 换成 CompletionLoss 以避免完整 [T,V] 显存开销，SFT 使用余弦调度而 RL 使用恒定学习率。</p>
 
-</section>
-
-<section id="s5">
-  <h2>5. 实现规格（复现清单）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
-<h3>5.1 模型与训练配置（Table 7 摘要）</h3><table><tr><th>项</th><th>RoboDojo</th><th>RoboTwin 2.0</th><th>LIBERO</th></tr><tr><td>输入分辨率 / 视角</td><td>640×480×3 / 3</td><td>320×240×3 / 3</td><td>256×256×3 / 2</td></tr><tr><td>ViT（冻结）</td><td>27 层 / 1152，patch 16×16 + 2×2 spatial merger，415.9M</td><td>同左</td><td>同左</td></tr><tr><td>动态像素预算</td><td>[65,536, 327,680]</td><td>[65,536, 262,144]</td><td>[65,536, 262,144]</td></tr><tr><td>语言骨干</td><td>Qwen3.5-9B：32 层（24 Gated-DeltaNet 线性注意力 + 8 GQA），hidden 4096，MLP 12288，Q/KV 头 16/4，9.0B 可训</td><td>同左</td><td>同左</td></tr><tr><td>Stage 2 SFT</td><td>1,620 eps / 7,156 turns；lr 1e-5；batch 64；5 epochs；γ_r=.60，λ_num=.25</td><td>10,203 / 38,458；lr 1e-5→7e-6；batch 64；3→2 epochs；γ_r=.45，λ_num=.30</td><td>6,410 / 29,189；lr 1.5e-5→8e-6；batch 48；3→2 epochs；γ_r=.60，λ_num=.25</td></tr><tr><td>Stage 3 RL</td><td>R=2；G=8；batch 128；10–16 步/轮；lr 1e-6；KL β=0；锚 λ_anc=.30；reasoning loss=1.0；k_exempt=1；α=.18（|Ã|≤.25）</td><td>R=4；G=6；batch 64；48–62 步/轮；lr 1.2e-6；β=.055；λ_anc=.22；reasoning=.60；k_exempt=1（+验证过的 pre-grasp）；α=.45（≤.60）</td><td>R=14；G=8；batch 48；~90 步/轮；lr 1.2e-6；β=.06→.055；λ_anc=.20→.22；reasoning=.60；k_exempt=1（+pre-grasp）；clean-only 负样本</td></tr><tr><td>clip / IS</td><td>(ε_low,ε_high)=(.20,.28)；c_max=2.0；c_dual=3.0</td><td>(.20,.28)；w≡1；无 dual clip</td><td>(.20,.28)；w≡1；无 dual clip</td></tr><tr><td>推理（vLLM）</td><td>prompt cap 32,768 / max_model_len 65,536；每轮 max output 24,576；每视角视觉 token ≤300（最多 16 图）；最多 80 轮；T=0</td><td>32,768 / 49,152；9,216；80（16 图）；40 轮；T=0</td><td>32,768 / 32,768；9,216；64（12 图）；40 轮；T=1.0</td></tr></table><h3>5.2 官方仓库里能直接对上的实现（2026-12-27 核对）</h3><table><tr><th>文件 / 符号</th><th>内容</th></tr><tr><td>scripts/train_rl.sh</td><td>torchrun 启动，默认 NPROC_PER_NODE=8；必备环境变量 INIT_CKPT、SAMPLES_JSONL、OUTPUT_DIR；默认 LR=1.2e-6、GLOBAL_BATCH=64；调 projects/rl/train_rl.py；注释称 "Generic multi-GPU Guarded On-Policy RL launcher (Dr.GRPO / Step-GRPO / RLOO)"</td></tr><tr><td>projects/rl/rl_loss.py · ppo_token_loss</td><td>默认 eps_low=.2、eps_high=.28、dual_clip=3.0、tis_cap=2.0；ratio=exp(clamp(lp−lp_old,−20,20))；A≥0 用 min(ρA, clip(ρ)A)，A&lt;0 再 min 上 −A·dual_clip；w=clamp(exp(lp_old−lp_vllm), max=tis_cap).detach()；返回 l*w 与 clipfrac/approx_kl/ratio_mean/tis_mean 统计</td></tr><tr><td>projects/rl/rl_sampling.py</td><td>行为策略=模型自己分布、temperature=1.0、top_p=1.0、top_k=0、min_p=0、各项 penalty 0；vllm 用 raw_logprobs 返回的 logprob 即采样分布</td></tr><tr><td>projects/rl/ 其它文件</td><td>build_round.py、check_gate_a.py、plan.py、proxy.py、rl_sampling.py、train_rl.py、README.md</td></tr><tr><td>scripts/train_sft.sh</td><td>FSDP2/HSDP（默认 HSDP_SHARD=8）；EPOCHS=5、LR=8e-6、GLOBAL_BATCH=64、THINK_WEIGHT=.6、NUM_WEIGHT=.25；调 projects/sft/train_sft.py；注释：frozen ViT + 1D Wasserstein-1 numeric loss</td></tr><tr><td>推理与上下文</td><td>每轮 prompt cap 32,768；LIBERO 观测平均 ~380 输出 token/轮；历史 reasoning trace 不放进多轮 prompt；训练/评测共用同一 SHA-256 校验的系统提示与聊天模板；每视角 300/80/64 个视觉 token（16×16 patch 经 2×2 merger，1 token 覆盖 32×32 像素）</td></tr></table><h3>5.3 SFT 与 RL 的代码级要点</h3><table><tr><th>要点</th><th>说明</th></tr><tr><td>Stage 1 CPT</td><td>1 个 epoch：跨 benchmark 机器人代码 + 127k CoT VQA；把 2D 坐标网格定位与标定 3D 投影、原语语法对齐</td></tr><tr><td>Stage 2 SFT loss（Eq.3）</td><td>恢复保真掩码 m_k：异常/不可恢复的轮不进 loss；γ_r 分别权重推理 z 与代码 c；数字 token 上额外 1D Wasserstein-1：Σ_d p̃(v_d)|v_d−v_t*|（只在数字词表上重归一）</td></tr><tr><td>Stage 3 动态采样</td><td>组内全 0/全 1 → 跳过（无梯度）；不除组标准差：Â_i=R_i−mean(R)，避免接近饱和任务的方差膨胀；1/L_i 轨迹归一化保留</td></tr><tr><td>guarded turn-level advantage</td><td>Eq.15：Â&lt;0 且 k≤k_exempt 的初始观察轮置 0；Eq.16：γ_neg=min(1, α·S_+/max(S_−,ε))，负优势乘 γ_neg；α 与 |Ã| 上限按 benchmark 调</td></tr><tr><td>PPO 目标（Eq.17–19）</td><td>ρ=π_θ/π_θold；异步引擎用 w=sg[min(π_θold/π_vllm, c_max)]；非对称 clip-higher (.20,.28)；RoboDojo 另加 dual-clip ceiling 3.0；KL 到本轮 π_ref；SFT 锚 λ_anc；按 L_i 归一</td></tr><tr><td>巩固</td><td>每轮结束：成功 + 零运行/语法异常 + 轮数≤K_concise 的新 on-policy 轨迹 → D_self（去重）→ 并入 D_SFT；一小段质量门控 SFT → π_ref^(r+1)</td></tr></table><p class="foot"><b>缺失项</b>：CPT 语料总量与来源细节、RL 每轮样本数、奖励映射的完整类别表、真机演示的量化结果。</p>
 </section>
 
 <section id="s6">
-  <h2>6. 结果数字<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
+  <h2>6. 实现规格（复现清单）<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
+<h3>5.1 模型与训练配置（Table 7 摘要）</h3><table><tr><th>项</th><th>RoboDojo</th><th>RoboTwin 2.0</th><th>LIBERO</th></tr><tr><td>输入分辨率 / 视角</td><td>640×480×3 / 3</td><td>320×240×3 / 3</td><td>256×256×3 / 2</td></tr><tr><td>ViT block（冻结；visual merger 训练）</td><td>27 层 / 1152，patch 16×16 + 2×2 spatial merger，415.9M</td><td>同左</td><td>同左</td></tr><tr><td>动态像素预算</td><td>[65,536, 327,680]</td><td>[65,536, 262,144]</td><td>[65,536, 262,144]</td></tr><tr><td>语言骨干</td><td>Qwen3.5-9B：32 层（24 Gated-DeltaNet 线性注意力 + 8 GQA），hidden 4096，MLP 12288，Q/KV 头 16/4，9.0B 可训</td><td>同左</td><td>同左</td></tr><tr><td>Stage 2 SFT</td><td>1,620 eps / 7,156 turns；lr 1e-5；batch 64；5 epochs；γ_r=.60，λ_num=.25</td><td>10,203 / 38,458；lr 1e-5→7e-6；batch 64；3→2 epochs；γ_r=.45，λ_num=.30</td><td>6,410 / 29,189；lr 1.5e-5→8e-6；batch 48；3→2 epochs；γ_r=.60，λ_num=.25</td></tr><tr><td>Stage 3 RL</td><td>R=2；G=8；batch 128；10–16 步/轮；lr 1e-6；KL β=0；锚 λ_anc=.30；reasoning loss=1.0；k_exempt=1；α=.18（|Ã|≤.25）</td><td>R=4；G=6；batch 64；48–62 步/轮；lr 1.2e-6；β=.055；λ_anc=.22；reasoning=.60；k_exempt=1（+验证过的 pre-grasp）；α=.45（≤.60）</td><td>R=14；G=8；batch 48；~90 步/轮；lr 1.2e-6；β=.06→.055；λ_anc=.20→.22；reasoning=.60；k_exempt=1（+pre-grasp）；clean-only 负样本</td></tr><tr><td>clip / IS</td><td>(ε_low,ε_high)=(.20,.28)；c_max=2.0；c_dual=3.0</td><td>(.20,.28)；w≡1；无 dual clip</td><td>(.20,.28)；w≡1；无 dual clip</td></tr><tr><td>推理（vLLM）</td><td>prompt cap 32,768 / max_model_len 65,536；每轮 max output 24,576；每视角视觉 token ≤300（最多 16 图）；最多 80 轮；T=0</td><td>32,768 / 49,152；9,216；80（16 图）；40 轮；T=0</td><td>32,768 / 32,768；9,216；64（12 图）；40 轮；T=1.0</td></tr></table><h3>5.2 官方仓库里能直接对上的实现（2027-01-01 核对，commit 2f40d70）</h3><table><tr><th>文件 / 符号</th><th>内容</th></tr><tr><td>scripts/train_rl.sh</td><td>torchrun 启动，默认 NPROC_PER_NODE=8；必备环境变量 INIT_CKPT、SAMPLES_JSONL、OUTPUT_DIR；默认 LR=1.2e-6、GLOBAL_BATCH=64；调 projects/rl/train_rl.py；注释称 "Generic multi-GPU Guarded On-Policy RL launcher (Dr.GRPO / Step-GRPO / RLOO)"</td></tr><tr><td>projects/rl/rl_loss.py · ppo_token_loss</td><td>默认 eps_low=.2、eps_high=.28、dual_clip=3.0、tis_cap=2.0；ratio=exp(clamp(lp−lp_old,−20,20))；A≥0 用 min(ρA, clip(ρ)A)，A&lt;0 再 min 上 −A·dual_clip；w=clamp(exp(lp_old−lp_vllm), max=tis_cap).detach()；返回 l*w 与 clipfrac/approx_kl/ratio_mean/tis_mean 统计</td></tr><tr><td>projects/rl/train_rl.py</td><td>只计算 per-token clipped PPO + dual-clip + TIS；文件开头明说 “No KL term, no entropy bonus”、constant learning rate；AdamW(betas=.9,.999、eps=1e-8、wd=0)；梯度裁剪 1.0；没有实现论文 Eq.19 的 KL/SFT anchor</td></tr><tr><td>projects/rl/rl_sampling.py</td><td>行为策略=模型自己分布、temperature=1.0、top_p=1.0、top_k=0、min_p=0、各项 penalty 0；vllm 用 raw_logprobs 返回的 logprob 即采样分布</td></tr><tr><td>projects/rl/ 其它文件</td><td>build_round.py、check_gate_a.py、plan.py、proxy.py、rl_sampling.py、train_rl.py、README.md</td></tr><tr><td>scripts/train_sft.sh</td><td>全分片/混合分片数据并行（Fully Sharded Data Parallel 2 / Hybrid Sharded Data Parallel，FSDP2/HSDP；默认 HSDP_SHARD=8）；EPOCHS=5、LR=8e-6、GLOBAL_BATCH=64、THINK_WEIGHT=.6、NUM_WEIGHT=.25；调 projects/sft/train_sft.py；注释：frozen ViT + 1D Wasserstein-1 numeric loss</td></tr><tr><td>projects/sft/train_sft.py</td><td>342–343 行：冻结 .visual. 参数但保留 .merger；373–427 行：CompletionLoss 在 lm_head 上分块计算 CE 与数字项；SFT 用余弦调度；与 train_rl.py 的 LLM+merger 可训规则一致</td></tr><tr><td>推理与上下文</td><td>每轮 prompt cap 32,768；LIBERO 观测平均 ~380 输出 token/轮；历史 reasoning trace 不放进多轮 prompt；训练/评测共用同一 SHA-256 校验的系统提示与聊天模板；每视角 300/80/64 个视觉 token（16×16 patch 经 2×2 merger，1 token 覆盖 32×32 像素）</td></tr></table><h3>5.3 SFT 与 RL 的代码级要点</h3><table><tr><th>要点</th><th>说明</th></tr><tr><td>Stage 1 CPT</td><td>1 个 epoch：跨 benchmark 机器人代码 + 127k CoT VQA；把 2D 坐标网格定位与标定 3D 投影、原语语法对齐</td></tr><tr><td>Stage 2 SFT loss（Eq.3）</td><td>恢复保真掩码 m_k：异常/不可恢复的轮不进 loss；γ_r 分别权重推理 z 与代码 c；数字 token 上额外 1D Wasserstein-1：Σ_d p̃(v_d)|v_d−v_t*|（只在数字词表上重归一）。<b>官方补充</b>：wasserstein_number_loss.py 还按十进制位权重 10^{e}/T_ν 加权，并额外加符号翻转 sigmoid 项；只解析可执行代码中的独立数字字面量</td></tr><tr><td>Stage 3 动态采样</td><td>论文：组内全 0/全 1 → 跳过（无梯度）；不除组标准差：Â_i=R_i−mean(R)，避免接近饱和任务的方差膨胀；1/L_i 轨迹归一化保留。<b>官方</b>：build_round.py 默认 <code>--mode grpo</code> 会除标准差，只有 <code>drgrpo</code> 只减均值；默认还有 min_neg_turn=1、max_abs_neg=.25、per-task neg_to_pos_cap=.18 等可配置护栏</td></tr><tr><td>guarded turn-level advantage</td><td>Eq.15：Â&lt;0 且 k≤k_exempt 的初始观察轮置 0；Eq.16：γ_neg=min(1, α·S_+/max(S_−,ε))，负优势乘 γ_neg；α 与 |Ã| 上限按 benchmark 调</td></tr><tr><td>PPO 目标（Eq.17–19）</td><td>论文：ρ=π_θ/π_θold；异步引擎用 w=sg[min(π_θold/π_vllm, c_max)]；非对称 clip-higher (.20,.28)；RoboDojo 另加 dual-clip ceiling 3.0；KL 到本轮 π_ref；SFT 锚 λ_anc；按 L_i 归一。<b>公开 trainer 实际只实现 PPO/TIS 部分，不含 KL/SFT anchor</b></td></tr><tr><td>巩固</td><td>论文：每轮结束，成功 + 零运行/语法异常 + 轮数≤K_concise 的新 on-policy 轨迹 → D_self（去重）→ 并入 D_SFT；一小段质量门控 SFT → π_ref^(r+1)。<b>公开仓库文件树未检索到 consolidation 实现</b></td></tr></table><p class="foot"><b>缺失项</b>：CPT 语料总量与来源细节、RL 每轮样本数、奖励映射的完整类别表、真机演示的量化结果；公开 trainer 缺少的 KL/SFT anchor、自生成巩固 SFT 及 benchmark 专用 RL 配方。</p>
+</section>
+
+<section id="s7">
+  <h2>7. 结果数字<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>基准</th><th>Native-RUA-9B 结果（原文）</th></tr>
@@ -182,25 +286,88 @@ def stage3(pi_ref, sim, R_rounds, G=8, k_exempt=1, alpha=0.45, eps_low=.20, eps_
 
 </section>
 
-<section id="s7">
-  <h2>7. 坑与边界<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
+<section id="s8">
+  <h2>8. 坑与边界<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
 
 <ul>
 <li><b>不是「VLA 动作策略」</b>：动作是生成的 Python 代码 + 机器人原语 + 标定几何；依赖 calibrated camera intrinsics/extrinsics 与持久沙箱。</li>
 <li><b>三套 benchmark 用不同配方</b>：是否 KL、是否有 rollout IS/dual-clip、是否 clean-only 负样本都不一样——不要混成一套超参。</li>
 <li>RL 超参敏感：k_exempt、负优势上限 α、clip-higher 上界都按 benchmark 调（表 7）。</li>
 <li><b>上下文成本</b>：32k prompt cap，LIBERO 平均 ~380 输出 token/轮、最多 40 轮；不是一次前向就结束。</li>
-<li>官方仓库有 train_rl.sh / configs，但本页没有逐行读源码；代码块是论文 Eq.15–19 的重建。仓库 README 说「没有外部 SAM3、depth 或冻结低层策略」。</li>
+<li><b>论文与公开实现有落差</b>：论文 Eq.19 写 KL 与 SFT 锚，但公开 <code>projects/rl/train_rl.py</code> 只实现 clipped PPO + dual-clip + TIS，并注明无 KL/熵；公开仓库也没有 consolidation 脚本。不能据此声称已一键复现论文完整 Stage 3。</li>
+<li><b>冻结边界要拆开看</b>：官方代码冻结 ViT block，却保留可训练的 visual merger；数字损失也除 digit W1 外含符号翻转项。详见“源码核对”表，代码块只保留源码能够核对的部分并标明重建部分。</li>
 <li>真机结果是演示性质（dual-arm，标定），不是大规模真机评测。</li>
 </ul>
 
 </section>
 
-<section id="s8">
-  <h2>8. 证据级别与入口<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
+<section id="s9">
+  <h2>9. 源码核对：论文与官方仓库的差异<a class="hlink" href="#s9" aria-label="本节链接">#</a></h2>
 
-<div class="warn">L2：arXiv:2612.28879v1（§3.4、Appendix E.1–F.2、表 7）；官方仓库 WZDTHU/NativeRUA（脚本/配置已列出，含 train_rl.sh）。</div>
+<h3>源码核对：论文与官方仓库的差异（commit 2f40d70，2027-01-01）</h3>
+<table>
+<tr><th>主题</th><th>论文/正文说法</th><th>官方仓库实际（可核对文件）</th><th>对本页的影响</th></tr>
+<tr><td>可训练参数</td><td>冻结 ViT，适配语言骨干做 Stage 2/3</td><td><code>projects/sft/train_sft.py</code> 342–343 与 <code>projects/rl/train_rl.py</code> 150–151：含 <code>.visual.</code> 的参数被冻结，但含 <code>.merger</code> 除外；<code>train_rl.py</code> 5–6 行注释写 “LLM + merger trained, ViT frozen”</td><td>写成“ViT block 冻结、visual merger 训练”；不能把整个视觉路径都称为冻结。</td></tr>
+<tr><td>数字损失</td><td>Eq.(3)、(12)–(14)：数字 token 的 1D Wasserstein-1（W1）惩罚</td><td><code>projects/sft/wasserstein_number_loss.py</code> 1–14、69–192、195–222：按十进制位权重 10^{e}/T_ν；另有符号翻转项 <code>sigmoid(z_flip−z_true)</code>；仅解析可执行代码中的数字字面量，跳过标识符后缀、科学计数/十六进制和过长整数</td><td>代码块保留 digit W1 和 sign-flip 两项；符号项是源码实现细节，不是论文 Eq.(14) 的原式。</td></tr>
+<tr><td>SFT 损失权重</td><td>Eq.(3)/(11)：推理 token 权重 γ_r，代码 token 权重 1，数字项 λ_num</td><td><code>train_sft.py</code> 373–427、861–862：<code>CompletionLoss</code> 用 token 权重；<code>think_loss_weight</code> 默认 .6、<code>num_loss_weight</code> 默认 .25；CE 按监督 token 数归一，数字项按 <code>num_loss_weight/global_batch</code> 缩放；<code>scripts/train_sft.sh</code> 默认 EPOCHS=5、LR=8e-6</td><td>区分论文 γ_r 与仓库默认；默认命令行不等于三套 benchmark 的 Table 7 配置。</td></tr>
+<tr><td>RL 目标</td><td>Eq.(19)：clipped policy objective − βD_KL(π_θ‖π_ref) − λ_anc L_SFT</td><td><code>train_rl.py</code> 16–22、461–473 与 <code>rl_loss.py</code> 1–17：per-token clipped PPO + dual-clip + truncated importance sampling；注释明说 “No KL term, no entropy bonus”；未见 KL/SFT 锚项或其 optimizer 归属。<code>scripts/README.md</code> 列出 KL_BETA/SFT_ANCHOR_WEIGHT，但同 commit 的 <code>scripts/train_rl.sh</code> 与 <code>train_rl.py</code> 没有这些参数</td><td>公式保留论文 J_RL，但只把公开 trainer 已实现的部分写作源码事实；缺少的两项和文档/代码不一致必须明示。</td></tr>
+<tr><td>优势与分组</td><td>Eq.(15)–(16)：组内均值中心化、不除标准差；S+/S− 是 turn 幅度；α 按 benchmark 设</td><td><code>projects/rl/build_round.py</code> 194–214、260–261、308–320：<code>--mode</code> 默认 <code>grpo</code> 会除标准差，只有 <code>drgrpo</code> 才只减均值；另有 <code>--min-neg-turn 1</code>（0-index 的第一个 turn 对负优势豁免）、<code>--max-abs-neg .25</code>、按 task 的 neg-to-pos cap（默认 .18）、全 1 组的小正优势开关</td><td>代码块中的 guard 按论文 Eq.15–16 写；不声称等于仓库默认 <code>grpo</code>。复现某个 benchmark 必须核对具体 mode 与 flags。</td></tr>
+<tr><td>优化器与异步</td><td>vLLM 异步 rollout；每轮有 KL 参考与 SFT 锚</td><td><code>train_rl.py</code> 12–14、150–159、439–473：FSDP2/HSDP 分片、AdamW(betas=.9,.999、eps=1e-8、wd=0)、学习率恒定、梯度范数裁剪 1.0；无 KL、无 entropy；<code>rl_sampling.py</code> 固定采样温度 1.0 等</td><td>论文侧可能把 anchor/consolidation 放在未公开脚本；公开 repo 只能核对到 PPO/TIS 的单轮 token 更新器。</td></tr>
+</table>
+<p class="foot">表中行号均指 commit 2f40d70 的文件。公开仓库还提供 CPT/SFT/RL 的脚本、配置和 FSDP2/HSDP 训练；未公开的是论文完整 Stage 3 的 KL/SFT anchor、巩固循环与全部 benchmark 运行参数。</p>
+
+</section>
+
+<section id="s10">
+  <h2>10. 更新与梯度边界<a class="hlink" href="#s10" aria-label="本节链接">#</a></h2>
+
+<h3>更新与梯度边界（Stage 1–3）</h3>
+<table>
+<tr><th>阶段/对象</th><th>损失或梯度来源</th><th>更新对象、优化器与阶段边界</th><th>冻结/detach/不可见边界</th></tr>
+<tr><td>Stage 1：CPT</td><td>与 SFT 共用的 masked token 交叉熵（CE）；<code>NUM_WEIGHT=0</code> 时无数字项；跨 benchmark 机器人代码 + 127k 思维链/视觉问答</td><td>更新语言骨干、lm_head、visual merger；1 epoch；FSDP2/HSDP（全分片/混合分片数据并行，FSDP2/HSDP）</td><td>ViT block 冻结；不是 RL：没有环境 reward、轨迹优势或 critic；优化器只收语言/merger 参数。</td></tr>
+<tr><td>Stage 2：SFT</td><td>恢复保真掩码 m_k；推理 token 乘 γ_r、代码 token 乘 1 的 CE（Eq.3/11）；代码数字 token 的 W1 与官方符号项</td><td>同一 VLM 用 AdamW 更新；论文各 benchmark 给 lr/epoch/batch 与 γ_r、λ_num；官方默认 5 epochs、lr 8e-6 等只是通用脚本值</td><td>异常/不可恢复轮 m_k=0：留在上下文供下一轮诊断，但不做监督；代码异常 cell 在索引前移除；数字项只在代码数字字面量上；无单独 numeric head，复用 lm_head。</td></tr>
+<tr><td>Stage 3：在线 RL</td><td>论文 Eq.(19)：guarded turn-level advantage + clipped PPO − KL − SFT anchor；公开代码只含 PPO + dual-clip + TIS（截断重要性采样，Truncated Importance Sampling，TIS）</td><td>当前 VLM 的 LLM/lm_head/merger 更新（ViT 仍冻结）；论文 R=2/4/14 等为 round 数；官方 <code>train_rl.py</code> 是本轮固定数据的 token 更新器，学习率恒定、梯度裁剪 1.0</td><td>π_old 是 round-start 快照；π_rollout（vLLM）只做数据生产，TIS 权重 detach；公开 trainer 不含 KL/SFT 锚，不应被描述为同一优化器中的已实现损失。</td></tr>
+<tr><td>Stage 3：巩固 SFT</td><td>成功 + 零 runtime/syntax 异常 + 轮数 ≤ K_concise 的 on-policy 轨迹 → D_self 去重并入 D_SFT → 再用 SFT Eq.3</td><td>论文：小段 SFT 更新 π_θ，然后令下一轮 π_ref 为更新后的模型</td><td>不是把巩固 loss 与 RL loss 常数相加；公开仓库文件树未检索到 consolidation 实现，属于论文配方/未公开部分。</td></tr>
+<tr><td>执行器、几何、记忆与评估器</td><td>几何三角化/投影、Python 沙箱、机器人原语回执、状态版本化记忆；native evaluator 给 R∈{0,1}</td><td>不更新任何参数；只产生下一轮观测、上下文、掩码与 reward</td><td>这些不是可学习网络；R 不反传到环境；模型输出代码后由执行器执行，梯度只回到生成 token 的策略。</td></tr>
+</table>
+<p class="foot">论文 Table 7 的 R/G、学习率、KL β、锚权重、温度是 benchmark 级配置；官方仓库的通用脚本默认值、论文表格和命令行 flags 属于不同层级。</p>
+
+</section>
+
+<section id="s11">
+  <h2>11. 证据级别与入口<a class="hlink" href="#s11" aria-label="本节链接">#</a></h2>
+
+<div class="warn">L3（实现层）：arXiv:2612.28879v1（§3.4、Appendix E.1–F.2、表 7）+ 官方仓库 WZDTHU/NativeRUA commit 2f40d70。已逐项核对 <code>projects/rl/train_rl.py</code>、<code>build_round.py</code>、<code>rl_loss.py</code>、<code>projects/sft/train_sft.py</code>、<code>wasserstein_number_loss.py</code> 及训练脚本；论文独有但仓库未找到的 KL/SFT 锚、consolidation 与部分 benchmark 配方仍为 L2/未公开。</div>
 <p class="foot">相关：<a href="rl-token.html">RL Token</a> ｜ <a href="gigabrain-r0.html">GigaBrain-R0</a> ｜ <a href="index.html">Wiki 索引</a> ｜ <a href="../wam-rl-posttraining.html">博客：RL 后训练</a></p>
+
+</section>
+
+<section id="s12">
+  <h2>12. 缩写表<a class="hlink" href="#s12" aria-label="本节链接">#</a></h2>
+
+<table>
+<tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+<tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作模型</td></tr>
+<tr><td>WAM</td><td>World-Action Model</td><td>世界-动作模型</td></tr>
+<tr><td>VLM</td><td>Vision-Language Model</td><td>视觉语言模型</td></tr>
+<tr><td>ViT</td><td>Vision Transformer</td><td>视觉 Transformer</td></tr>
+<tr><td>GQA</td><td>Grouped-Query Attention</td><td>分组查询注意力</td></tr>
+<tr><td>MLP</td><td>Multi-Layer Perceptron</td><td>多层感知机</td></tr>
+<tr><td>CPT</td><td>Continual Pre-Training</td><td>持续预训练</td></tr>
+<tr><td>SFT</td><td>Supervised Fine-Tuning</td><td>监督微调</td></tr>
+<tr><td>CoT</td><td>Chain-of-Thought</td><td>思维链</td></tr>
+<tr><td>VQA</td><td>Visual Question Answering</td><td>视觉问答</td></tr>
+<tr><td>RL</td><td>Reinforcement Learning</td><td>强化学习</td></tr>
+<tr><td>GRPO</td><td>Group Relative Policy Optimization</td><td>组相对策略优化</td></tr>
+<tr><td>PPO</td><td>Proximal Policy Optimization</td><td>近端策略优化</td></tr>
+<tr><td>KL</td><td>Kullback–Leibler</td><td>KL 散度</td></tr>
+<tr><td>W1</td><td>Wasserstein-1</td><td>一阶 Wasserstein 距离</td></tr>
+<tr><td>CE</td><td>Cross-Entropy</td><td>交叉熵</td></tr>
+<tr><td>TIS</td><td>Truncated Importance Sampling</td><td>截断重要性采样</td></tr>
+<tr><td>FSDP2</td><td>Fully Sharded Data Parallel 2</td><td>全分片数据并行（第二代）</td></tr>
+<tr><td>HSDP</td><td>Hybrid Sharded Data Parallel</td><td>混合分片数据并行</td></tr>
+</table>
+<p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型后训练实现版</a></p>
 
 </section>
 
