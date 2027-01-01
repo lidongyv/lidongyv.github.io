@@ -10,8 +10,8 @@
 <div class="wrap">
 <header class="hero">
   <h1>Scaling RL in World Models 精读：1,024 任务 × 16,384 初始场景的「想象」RL</h1>
-  <p class="sub">Omni 视频世界模型（3 视角、DMD 25→4 步）· agent 自动造任务/场景 · 自回归 VLA 的 PPO（GAE + 离散 return bins + token 级比值）</p>
-  <p class="meta">L2（论文 PDF v2，42 页；未找到公开代码） · <a href="https://arxiv.org/abs/2612.35592">arXiv:2612.35592</a> · 2026-12-21 / v2 2026-12-23 · Zhilong Zhang, Yihao Sun 等（ByteDance Seed, Nanjing University）· 项目页 mbrl-scaling.org · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
+  <p class="sub">面向视觉-语言-动作模型（Vision-Language-Action，VLA）的模型基强化学习（Model-Based Reinforcement Learning，MBRL；Reinforcement Learning，RL）：Omni 混合专家（Mixture-of-Experts，MoE）视频世界模型（World Model，WM；3 视角、分布匹配蒸馏 25→4 步）· 视觉语言模型（Vision-Language Model，VLM）agent 自动造任务/场景 · 自回归 VLA 的策略优化（广义优势估计 + 离散 return bins + token 级比值）</p>
+  <p class="meta">L2（论文 PDF v2，42 页；截至 2027-01-01 未找到公开代码） · <a href="https://arxiv.org/abs/2612.35592">arXiv:2612.35592</a> · 2026-12-21 / v2 2026-12-23 · Zhilong Zhang, Yihao Sun 等（ByteDance Seed, Nanjing University）· 项目页 mbrl-scaling.org · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a>
@@ -41,19 +41,19 @@
   <a href="native-rua.html">Native-RUA</a>
 </nav>
 
-<div class="tldr"><strong>30 秒速览</strong> · 冻结 <b>Omni</b> 视频世界模型 + VLM agent 自动造 <b>1,024 任务 × 16,384 初始场景</b>；自回归 MoE VLA 在想象里用 PPO 训练：14 个 query-value 动作通道、并行解码、GAE(γ=.994, λ=.95)、离散 return-bin value。228 个未见真机任务 41.58→<b>70.70%</b>。</div>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>在世界模型里做 RL 能否靠「任务/场景规模」泛化到没见过的真实任务？</td></tr><tr><td class="q">② 问题的价值</td><td>若成立，RL 训练不必逐任务上真机——想象可扩展、真机只做评测；给规模化兑现泛化一个实证。</td></tr><tr><td class="q">③ 为什么能解决</td><td>统一多模态 WM 从人类视频/UMI/真机学行动条件预测；VLM agent 能从录屏造任务/场景并筛选；PPO + VLM reward 可在想象里优化自回归 VLA。</td></tr><tr><td class="q">④ 怎么解决</td><td>微调 Omni WM（DMD 25→4 步）；结构化任务五元组 + 4 类场景编辑 + agent 三轮审核；1,024 任务 / 16,384 场景；自回归 VLA 用 GAE + 离散 return-bin value + token 级 PPO。</td></tr></table></div>
-<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 流程图</a><a href="#s3">3. 关键公式与物理意义</a><a href="#s4">4. 核心代码（带物理意义注释）</a><a href="#s5">5. 实现规格（复现清单）</a><a href="#s6">6. 结果数字</a><a href="#s7">7. 坑与边界</a><a href="#s8">8. 证据级别与入口</a></nav>
+<div class="tldr"><strong>30 秒速览</strong> · 冻结 Omni 视频世界模型 + 视觉语言 agent 自动造 <b>1,024 任务 × 16,384 初始场景</b>；自回归混合专家视觉-语言-动作模型在想象里用近端策略优化训练：14 个 query-value 动作通道、并行解码、广义优势估计（γ=0.99⁴≈0.9606、λ=.95）、离散 return-bin value。228 个未见真机任务 41.58→<b>70.70%</b>。</div>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>在世界模型里做 RL 能否靠「任务/场景规模」泛化到没见过的真实任务？</td></tr><tr><td class="q">② 问题的价值</td><td>若成立，RL 训练不必逐任务上真机——想象可扩展、真机只做评测；给规模化兑现泛化一个实证。</td></tr><tr><td class="q">③ 为什么能解决</td><td>统一多模态世界模型从人类视频/UMI/真机学行动条件预测；视觉语言模型 agent 能从录屏造任务/场景并筛选；近端策略优化 + 视觉语言奖励可在想象里优化自回归 VLA。</td></tr><tr><td class="q">④ 怎么解决</td><td>微调 Omni 世界模型（分布匹配蒸馏（Distribution Matching Distillation，DMD）25→4 步）；结构化任务五元组 + 4 类场景编辑 + agent 三轮审核；1,024 任务 / 16,384 场景；自回归 VLA 用广义优势估计（Generalized Advantage Estimation，GAE）+ 离散 return-bin value + token 级近端策略优化（Proximal Policy Optimization，PPO）。</td></tr></table></div>
+<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 模型架构与角色</a><a href="#s3">3. 流程图</a><a href="#s4">4. 关键公式与物理意义</a><a href="#s5">5. 核心代码（带物理意义注释）</a><a href="#s6">6. 实现规格（复现清单）</a><a href="#s7">7. 结果数字</a><a href="#s8">8. 坑与边界</a><a href="#s9">9. 更新与梯度边界</a><a href="#s10">10. 证据级别与入口</a><a href="#s11">11. 缩写表</a></nav>
 
 <section id="s1">
   <h2>1. 定位与论文信息<a class="hlink" href="#s1" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>项</th><th>值</th></tr>
-<tr><td>问题</td><td>在「世界模型」里做 RL 能不能像 LLM 的 RL 一样吃规模？即：把训练任务池从 16 扩到 1,024（每题 16 个初始场景），是否让 VLA 在<b>未见过的真机任务</b>上更好？</td></tr>
+<tr><td>问题</td><td>在「世界模型」里做 RL 能不能像大语言模型的强化学习一样吃规模？即：把训练任务池从 16 扩到 1,024（每题 16 个初始场景），是否让 VLA 在<b>未见过的真机任务</b>上更好？</td></tr>
 <tr><td>核心主张</td><td>三件事必须一起规模化：① 一个能泛化到新任务/新视角的世界模型（Omni 继续训练）；② 自动构造多样化任务与初始场景的 agent 流水线；③ 在世界模型里用 PPO + VLM reward + 离散 return bin value 优化自回归 VLA。</td></tr>
 <tr><td>作者 / 日期</td><td>Zhilong Zhang*, Yihao Sun*, Longfei Li, Hao Luo, Da Peng, ... Ceyuan Yang†, Qian Wang†（ByteDance Seed；Nanjing University）· arXiv:2612.35592v1（12-21）/ v2（12-23）</td></tr>
-<tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2612.35592">arXiv:2612.35592</a> · <a href="https://mbrl-scaling.org/">项目页</a>（未找到 github 代码链接；2026-12-27 查）</td></tr>
+<tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2612.35592">arXiv:2612.35592</a> · <a href="https://mbrl-scaling.org/">项目页</a>（2027-01-01 复查仍无 github 代码链接）</td></tr>
 <tr><td>证据级别</td><td>L2：论文 PDF v2（§2–§6、Appendix A/B/C、表 1–5、图 6–8）</td></tr>
 </table>
 <h3>Marr 三层</h3>
@@ -67,78 +67,220 @@
 </section>
 
 <section id="s2">
-  <h2>2. 流程图<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
-<div class="svgbox"><img src="scale-wm-rl-flow.svg" alt="Scaling RL in World Models 流程图" style="max-width:100%"></div>
+  <h2>2. 模型架构与角色<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
+
+<h3>模型架构与角色（§3、§5、Appendix B）</h3>
+<table>
+<tr><th>组件</th><th>输入 → 输出（形状/接口）</th><th>训练/冻结</th><th>角色与边界</th></tr>
+<tr><td>Omni 视频世界模型 W</td><td>文本前缀（embodiment/相机/动作格式）、观测-动作交错历史 h_t、编码动作 chunk → 下一头部+双腕三视角观测（composite canvas 拆回三视图）</td><td>先继续训练，再用分布匹配蒸馏（Distribution Matching Distillation，DMD）25→4 步；整个 RL 期间冻结</td><td>统一多模态 MoE 模型；动作 ΔEEF+夹爪离散成既有词表 token；latent flow matching 训练、闭环自回归；只预测未来观测，不预测策略动作，不进入策略梯度。</td></tr>
+<tr><td>自回归 VLA 策略 π_old / π_θ</td><td>系统提示、任务指令 g、观测与过去动作 chunk 的交错历史 → 下一动作 chunk a_{t:t+k}；每个动作是 14 个 query-value 对，chunk 长度 4；每步 14 个 query 并行解码，时间维自回归</td><td>从预训练 MoE VLM 适配；原始 SFT（监督微调，Supervised Fine-Tuning，SFT）检查点作为起点；RL 中做 PPO 更新</td><td>动作 token 由语言模型头生成，才有精确 token 级似然比；查询-值并行减少动作内任意串行依赖；复用的 KV（Key-Value，键值）缓存只让新三视角视觉 token prefill。策略不是 value 网络。</td></tr>
+<tr><td>独立 VLM 奖励模型</td><td>任务描述、精炼 success rubric、完整想象 rollout 的观测历史 → 成功/失败与首个成功帧位置</td><td>作为独立前向评分器；RL 损失不更新它</td><td>判断指定手、接触区域与任务成功；rollout 成功时截到首个成功观测；不做连续 reward shaping，也不是 world model 的 value。</td></tr>
+<tr><td>分布式 value 模型 V_ψ</td><td>当前三视角观测+任务指令 u_t=(o_t,g) → 语言模型头的 K 个 return-bin token logits；读出 V_ψ(u_t)∈R</td><td>从 SFT VLA 检查点初始化；独立参数和独立 optimizer；用 GAE 的 Ĝ_t 做 next-token 交叉熵训练</td><td>不是从零的标量回归；将 return 离散到统一 bin，标量读出只在选定 bin 子集 I_t 上重归一化。v2 的 bin 数 K、范围、T_v 与 I_t 细节未给出。</td></tr>
+<tr><td>任务/场景构造 agent 流水线</td><td>真机录屏、图像编辑模型、head-to-wrist 合成器、独立 review agent → 结构化任务 (d_obj,d_act,d_con,d_rubric,S) 与初始三视角场景</td><td>离线构造，供训练任务池；不参与 PPO/value 的梯度更新</td><td>任务指令、成功 rubric 与初始场景一起定义环境；场景编辑需保持相机与机器人构型，图像只做视觉核对；不是世界模型本身。</td></tr>
+<tr><td>GAE/PPO 更新器</td><td>想象轨迹的 r_t、d_t、V_ψ(u_t)、π_old 的旧 log-prob → δ_t、Â_t、Ĝ_t；执行动作 token 的 ρ_{t,j}</td><td>更新 π_θ 与 V_ψ；世界模型、奖励 VLM 与任务 agent 不更新</td><td>GAE 只在真实 episode 终止/成功截断处停 bootstrap；PPO 归一化步级优势，只在实际执行的动作 token 位置 J_t 上求平均，mask prompt 与成功后未执行动作。</td></tr>
+</table>
+<p class="foot">表中 WM、VLA、VLM、MoE、RL、MBRL 已在副标题展开；DMD、GAE、PPO 在页首四问卡中展开，SFT 与 KV 首次在此展开。v2 附录将 policy/value 的若干模型配置标为未给出；本页不采用旧版或注释掉的参数。</p>
+
 </section>
 
 <section id="s3">
-  <h2>3. 关键公式与物理意义<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+  <h2>3. 流程图<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+<div class="svgbox"><img src="scale-wm-rl-flow.svg" alt="Scaling RL in World Models 流程图" style="max-width:100%"></div>
+</section>
+
+<section id="s4">
+  <h2>4. 关键公式与物理意义<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
 <div class="eq">Eq.(2)  ô_{t+1} ∼ p_φ(· | h_t^wm, a_t)</div><p class="foot">物理：世界模型以观测-动作历史为条件预测下一多视角观测；策略的每个动作块都在想象中被回应，形成闭环。</p>
 <div class="eq">Eq.(3)  z_τ=(1−τ)z*+τ ε,  L_image=E‖ v_φ(z_τ,τ;C) − (ε − z*) ‖²</div><p class="foot">物理：对「下一观测的 latent」做流匹配；C=文本前缀+历史+编码动作。推理从 τ=1 噪声积到 τ=0。</p>
 <div class="eq">Eq.(6)–(8)  v_k=v_min+k/(K−1)·(v_max−v_min);  L_V=−E log p_ψ(b_{q(Ĝ_t)} | u_t);  V_ψ=Σ_{k∈I_t} softmax(ℓ_k/T_v)·v_k</div><p class="foot">物理：value 被当作「下一个 token 是哪个 return bin」的分类问题；标量读出只在该子集 bin 上重新归一化；T_v 是读出温度。</p>
-<div class="eq">Eq.(9)  δ_t = r_t + γ(1−d_t)V_ψ(u_{t+1}) − V_ψ(u_t);  Â_t = δ_t + γλ(1−d_t)Â_{t+1};  Ĝ_t = Â_t + V_ψ(u_t)</div><p class="foot">物理：标准 GAE；d_t 是真实 episode 终止（成功截断），Ĝ 给 value 做监督。γ=0.994、λ=0.95。</p>
+<div class="eq">Eq.(9)  δ_t = r_t + γ(1−d_t)V_ψ(u_{t+1}) − V_ψ(u_t);  Â_t = δ_t + γλ(1−d_t)Â_{t+1};  Ĝ_t = Â_t + V_ψ(u_t)</div><p class="foot">物理：标准 GAE；d_t 是真实 episode 终止（成功截断），Ĝ 给 value 做监督。论文附录 B.2.1 给 γ=0.99⁴≈0.9606、λ=0.95。</p>
 <div class="eq">Eq.(10)(11)  ρ_{t,j}(θ)=π_θ(y_{t,j}|c_{t,j})/π_old(y_{t,j}|c_{t,j});  L_π=−E_t[ (1/|J_t|)Σ_j min{ρÂ, clip(ρ,1±ε)Â} ]</div><p class="foot">物理：因为策略是自回归离散 token，可以精确算每个动作 token 的似然比；J_t 只保留实际执行的动作 token（mask prompt 与成功后未执行的）。</p>
 <div class="eq">Eq.(4)  ô_{t+1} ∼ p_φ(· | c_text, h_t, Enc(a_t))</div><p class="foot">物理：闭环推理每步：复合画布生成→拆成三视角→回给策略；只保留固定长度的最近历史以控制上下文与延迟。</p>
 </section>
 
-<section id="s4">
-  <h2>4. 核心代码（带物理意义注释）<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
+<section id="s5">
+  <h2>5. 核心代码（带物理意义注释）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
 
-<p class="foot"><b>代码解读</b>：物理意义=让策略在「能画出来的未来」里练，再把能力带回真机；为什么=真机样本贵、仿真有 gap，而世界模型能按任务/场景扩容；必须在任务多样性、初始场景多样性、WM 保真度三轴同时加，否则 RL 会钻模型误差的空子；出处=§3（Eq.2–4）、§4（任务定义 Eq.5）、§5（Eq.6–11）、Appendix B.2（PPO 超参）；<b>依论文重建，非官方源码</b>；优势=评测在 228 个未见真机任务上、发现 WM 成功率与真机 r=0.99；代价=WM 推理贵（生成 4 步蒸馏后仍 ~4 s/chunk）、insertion 等精细任务相关性为负。</p>
+<p class="foot"><b>代码解读</b>：物理意义=让策略在世模生成的近未来里练动作选择，并由 VLM 成功判官给稀疏结局；为什么=真机 rollout 贵，Omni 可把不同任务/场景渲染成想象交互，而离散 token 动作使 PPO 比率可精确计算；出处=§3–§5（Eq.2–11）、Appendix B.2 表 5；<b>依论文重建，非官方源码</b>；优势=评测在 228 个未见真机任务上、WM 离线成功率与真机有较高秩相关；代价=WM 对 insertion/straighten 等技能并不可靠，生成仍约 4 s/chunk，1,024 任务/16,384 场景的构造依赖 agent 流水线。</p>
 <h3>4.1 变量表</h3>
 <table>
 <tr><th>变量</th><th>形状/取值</th><th>物理意义</th></tr>
-<tr><td>o_t</td><td>head + 2 wrist 图像</td><td>t 时刻三视角观测</td></tr>
-<tr><td>a_t</td><td>14 个 query-value 动作</td><td>双臂 Δ(x,y,z,roll,pitch,yaw,gripper)，每动作 14 个 token 对</td></tr>
-<tr><td>g / h_t^π</td><td>文本 / 历史</td><td>任务指令 / 图像+过去动作块交替的历史</td></tr>
-<tr><td>p_φ</td><td>Omni，冻结</td><td>世界模型：预测下一观测（不是策略动作）</td></tr>
-<tr><td>T=(d_obj,d_act,d_con,d_rubric,S)</td><td>—</td><td>任务 = 对象/动作/约束/success rubric/初始场景集合 S</td></tr>
-<tr><td>S</td><td>N 个初始三视角观测</td><td>同一任务的不同初始场景；规模实验里每题 16 个</td></tr>
-<tr><td>V_ψ(u_t)</td><td>标量</td><td>离散 return bins 的期望值读出（u_t=(o_t,g)）</td></tr>
-<tr><td>d_t, γ, λ, ε</td><td>0/1; .994; .95; .2</td><td>终止标志 / 折扣 / GAE 迹 / PPO clip</td></tr>
-<tr><td>J_t</td><td>token 位置集合</td><td>第 t 次交互实际执行的动作 token 位置（prompt 与未执行动作被 mask）</td></tr>
-<tr><td>ρ_{t,j}</td><td>标量</td><td>当前/旧策略对第 j 个动作 token 的似然比</td></tr>
+<tr><td>task g / rubric / scenes</td><td>文本 / 结构化判据 / 初始三视角观测集合</td><td>RL 任务指令、VLM 奖励依据与起始场景；每任务多个场景</td></tr>
+<tr><td>history / context u_t</td><td>多视角观测 + 历史动作块的交错序列</td><td>策略/价值/世界模型的输入上下文；价值模型只看当前三视角与指令</td></tr>
+<tr><td>a_tokens / a_values</td><td>[T_step] / [4,14]</td><td>一次交互 chunk 的动作 token / 4 个动作×14 个 query-value（双臂位姿+夹爪）；论文未给 query/value 的精确 token 布局</td></tr>
+<tr><td>old_logp / exec_mask</td><td>[T_step] / [T_step] 布尔</td><td>rollout policy 的旧 token log-prob / 该步实际执行的动作 token 位置 J_t</td></tr>
+<tr><td>V logits / bin_token_ids</td><td>[B,V] / [K]</td><td>价值模型复用语言模型头的完整词表 logits / K 个 return-bin 对应的词表 token id</td></tr>
+<tr><td>bin_values / readout_ids / T_v</td><td>[K] / [|I|] / 标量</td><td>bin 中心 / 标量读出子集 I_t / 读出温度；v2 未给具体值</td></tr>
+<tr><td>r_t, d_t / γ, λ, ε</td><td>标量 / 0.99⁴≈0.9606, .95, .2</td><td>稀疏任务奖励与真实终止标志 / 折扣、GAE 迹、PPO clip；d_t 门控 bootstrap</td></tr>
+<tr><td>V_ψ(u_t) / Â_t / Ĝ_t</td><td>[T] 标量</td><td>价值读出 / GAE 优势 / return 监督目标；Ĝ_t=Â_t+Vψ(u_t)</td></tr>
+<tr><td>ρ_{t,j} / J_t</td><td>[T_step] / 布尔掩码</td><td>当前/旧策略对该动作 token 的似然比 / 只保留实际执行的动作 token</td></tr>
 </table>
-<h3>4.2 PPO 一步（重建）</h3>
-<pre><code># 输入：冻结世界模型 W、VLA 策略 π_θ、value V_ψ、VLM reward、任务池 {T}
-def ppo_round(tasks, W, pi_old, V, reward_vlm, gamma=0.994, lam=0.95, eps=0.2):
-    # ① 采样任务与初始场景（success-rate curriculum 保证每题都被采到）
-    batch = []
-    for T in curriculum_sample(tasks):
-        o = sample_initial_scene(T.S)
-        # ② 在 WM 里闭环滚动 16 次交互；每次策略出 4 动作 chunk，WM 生成下一组三视角
-        for t in range(16):
-            obs_tok = pi_old.encode_obs(o)                # 只 prefill 新视觉 token；KV 复用
-            a = pi_old.act_autoregressive(obs_tok, T.g)   # 4 个动作 × 14 个并行解码 query
-            o_next = W.generate(o, Enc(a))                 # Eq.4，WM 生成（不是真机）
-            batch.append(dict(u=(o, T.g), a=a, logp_old=logp(a), next_u=(o_next, T.g)))
-            o = o_next
-        # ③ VLM reward 判断 rollout 是否达成 success rubric；成功的截断到第一次成功处
-        r_T = reward_vlm(T.g, T.rubric, batch_rollout)     # 稀疏任务结局奖励
-    # ④ GAE + value 目标（value 是离散 return bins 的 next-token 分类）
-    for t in reversed(range(len(batch))):
-        delta = r_t + gamma * (1 - done_t) * V(batch[t+1].u) - V(batch[t].u)
-        adv_t = delta + gamma * lam * (1 - done_t) * adv_next   # Eq.9
-        return_t = adv_t + V(batch[t].u)                         # Ĝ_t
-    # ⑤ token 级 PPO：prompt 与「第一次成功后未执行的动作」不进 J_t
-    for t in batch:
-        norm_adv = normalize_over_valid_steps(adv_t)             # 跨所有 |J_t|&gt;0 的 step
-        for j in executed_action_tokens(t):
-            rho = exp(logp_theta(t.a[j] | ctx) - logp_old(t.a[j] | ctx))   # Eq.10
-            loss += -min(rho * norm_adv, clip(rho, 1-eps, 1+eps) * norm_adv) / len(J_t)  # Eq.11
-    update(pi_theta, loss); update(V, value_ce(V, return_t))    # Eq.7
+<h3>4.2 PPO 一轮（重建，含世界模型闭环与价值头）</h3>
+<pre><code>import torch
+import torch.nn.functional as F
+
+# 输入：一条 imagined episode 的上下文、动作 token、旧 logp、掩码、奖励与终止；输出：容器
+# 为什么：PPO 要按 interaction step 保存上下文与 executed-token J_t，value/GAE 要逐 step 的 u_t
+# 用途：rollout_episode 返回、ppo_round 消费；contexts/next_contexts 由模型观测产生
+class Episode:
+    def __init__(self, contexts, next_contexts, tokens, old_logp, exec_mask, rewards, dones):
+        self.contexts = contexts              # 长度 T 的上下文 u_t（观测历史+指令）
+        self.next_contexts = next_contexts    # 长度 T 的 u_{t+1}
+        self.tokens = tokens                  # 长度 T；每项 [T_step]，动作 token
+        self.old_logp = old_logp              # 长度 T；每项 [T_step]，rollout policy 旧 logp
+        self.exec_mask = exec_mask            # 长度 T；每项 [T_step] bool，J_t
+        self.rewards = rewards                # [T]
+        self.dones = dones                    # [T] bool；成功截断的终态
+        self.advantages = torch.zeros_like(rewards)  # [T]
+        self.returns = torch.zeros_like(rewards)     # [T]
+
+# 输入：rollout policy、冻结 Omni WM、冻结奖励 VLM、task（instruction/rubric/scenes）、cfg
+# 输出：Episode；为什么：策略出离散动作 chunk，WM 出下一三视角，循环后由奖励 VLM 判成功
+# 用途：每个 rollout 的想象轨迹；成功时保留到首次成功观测并截断，失败保留完整 horizon
+def rollout_episode(policy, world_model, reward_vlm, task, cfg):
+    views = sample_initial_scene(task.scenes)           # 初始三视角观测
+    history = [views]
+    action_hist = []
+    contexts, next_contexts, tokens, old_logps, masks = [], [], [], [], []
+    for _ in range(cfg.horizon):                        # 16 次交互；每次一个 4 动作 chunk
+        ctx = make_context(history, action_hist, task.instruction)
+        a_tokens, a_values, old_logp = policy.sample_chunk(ctx)
+        # a_tokens [T_step]；a_values [4,14]；old_logp [T_step]
+        next_views = world_model.predict(history, a_values, task.instruction)
+        action_hist.append(a_values)
+        history.append(next_views)
+        next_ctx = make_context(history, action_hist, task.instruction)
+        contexts.append(ctx)
+        next_contexts.append(next_ctx)
+        tokens.append(a_tokens)
+        old_logps.append(old_logp)
+        masks.append(torch.ones_like(a_tokens, dtype=torch.bool))
+    success, first = reward_vlm(task.instruction, task.rubric, history)
+    if success:
+        keep = int(first) + 1
+        rewards = torch.zeros(keep, device=cfg.device)
+        rewards[keep - 1] = 1.0                         # 二值成功的重建标量；论文未给 reward scale
+        dones = torch.zeros(keep, device=cfg.device, dtype=torch.bool)
+        dones[keep - 1] = True                          # 成功截断，门控 GAE bootstrap
+        return Episode(contexts[:keep], next_contexts[:keep], tokens[:keep],
+                       old_logps[:keep], masks[:keep], rewards, dones)
+    rewards = torch.zeros(cfg.horizon, device=cfg.device)
+    dones = torch.zeros(cfg.horizon, device=cfg.device, dtype=torch.bool)
+    return Episode(contexts, next_contexts, tokens, old_logps, masks, rewards, dones)
+
+# 输入：value 模型完整词表 logits [B,V]；cfg.bin_token_ids [K]、readout_ids [|I|]、bin_values [K]、T_v
+# 输出：V_ψ [B] 标量；为什么：只在选定 return-bin 子集上重归一化读出，是策略 GAE 的价值基线
+# 用途：rollout 后的 GAE/return target；训练时另用完整词表 next-token CE
+def value_readout(value_logits, cfg):
+    ids = cfg.bin_token_ids[cfg.readout_ids]            # [|I|]
+    selected = value_logits.index_select(-1, ids)       # [B,|I|]
+    p = torch.softmax(selected / cfg.tv, dim=-1)        # [B,|I|]
+    centers = cfg.bin_values[cfg.readout_ids].unsqueeze(0)  # [1,|I|]
+    return (p * centers).sum(dim=-1)                    # [B]
+
+# 输入：value 模型完整 logits [B,V]、标量 return targets [B]、cfg 的 bin_values/bin_token_ids
+# 输出：交叉熵标量；为什么：把 return 分箱为下一个 token 的分类目标，使用完整词表 softmax（Eq.7）
+# 用途：value 模型一步更新；target 先裁到支撑范围再取最近 bin
+def value_loss(value_logits, returns, cfg):
+    target_r = returns.clamp(cfg.bin_values[0], cfg.bin_values[-1])
+    dist = (target_r.unsqueeze(1) - cfg.bin_values.unsqueeze(0)).abs()  # [B,K]
+    target_bin = dist.argmin(dim=1)                     # [B]
+    target_tokens = cfg.bin_token_ids[target_bin]       # [B]
+    return F.cross_entropy(value_logits, target_tokens)
+
+# 输入：policy、value_model、episodes、policy/value optimizer、cfg（γ/λ/ε/readout）
+# 输出：(loss_pi, loss_v)；为什么：value 先在同一批轨迹上拟合 GAE return，policy 再用旧 logp 做 token PPO
+# 用途：一轮更新；WM 与奖励 VLM 不在 optimizer 内，价值输出只作 GAE 基线
+def ppo_round(policy, value_model, episodes, opt_pi, opt_V, cfg):
+    all_contexts, all_returns = [], []
+    with torch.no_grad():
+        for ep in episodes:
+            ctxs = ep.contexts + [ep.next_contexts[-1]]  # T+1 个上下文
+            vals = value_readout(value_model(ctxs), cfg) # [T+1]，由 value 网络产生
+            v_t, v_next = vals[:-1], vals[1:]            # [T]
+            T = len(ep.contexts)
+            adv = torch.zeros(T, device=cfg.device)
+            gae = torch.zeros((), device=cfg.device)
+            for t in reversed(range(T)):
+                done = ep.dones[t].to(v_t.dtype)
+                delta = ep.rewards[t] + cfg.gamma * (1.0 - done) * v_next[t] - v_t[t]
+                gae = delta + cfg.gamma * cfg.lam * (1.0 - done) * gae
+                adv[t] = gae
+            ep.advantages = adv
+            ep.returns = adv + v_t
+            all_contexts.extend(ep.contexts)             # 顺序与 returns 对齐
+            all_returns.append(ep.returns)
+    valid_adv = []
+    for ep in episodes:
+        for t in range(len(ep.contexts)):
+            if bool(ep.exec_mask[t].any()):
+                valid_adv.append(ep.advantages[t])
+    valid_adv = torch.stack(valid_adv)
+    adv_mean = valid_adv.mean()
+    adv_std = valid_adv.std(unbiased=False) + 1e-8
+    logits_all = value_model(all_contexts)              # [N,V]；与 returns 一一对齐
+    loss_v = value_loss(logits_all, torch.cat(all_returns), cfg)
+    opt_V.zero_grad()
+    loss_v.backward()
+    opt_V.step()
+    terms = []
+    for ep in episodes:
+        for t in range(len(ep.contexts)):
+            mask = ep.exec_mask[t]
+            if not bool(mask.any()):
+                continue
+            cur_logp = policy.chunk_token_log_prob(ep.contexts[t], ep.tokens[t])  # [T_step]
+            rho = torch.exp(cur_logp - ep.old_logp[t])   # [T_step]
+            advantage = (ep.advantages[t] - adv_mean) / adv_std
+            surrogate = torch.minimum(rho * advantage,
+                                      torch.clamp(rho, 1.0 - cfg.eps, 1.0 + cfg.eps) * advantage)
+            mf = mask.to(surrogate.dtype)
+            terms.append(-(surrogate * mf).sum() / mf.sum().clamp_min(1.0))
+    loss_pi = torch.stack(terms).mean()
+    opt_pi.zero_grad()
+    loss_pi.backward()
+    opt_pi.step()
+    return loss_pi.detach(), loss_v.detach()
+
+# 输入：cfg 与外部工厂；输出：RL 后的 policy
+# 为什么：先复制 SFT 策略用于 rollout，value 从同一 SFT 检查点初始化但参数/优化器独立；WM/奖励只前向
+# 用途：任务池采样→世界模型想象→VLM 判成功→GAE→token PPO；任务/场景构造在外部离线完成
+def main():
+    cfg = load_config()
+    sft_policy = load_sft_vla(cfg)                      # SFT 检查点；不被直接改写
+    policy = copy_network(sft_policy)                   # π_θ
+    value_model = init_value_model_from_sft(sft_policy, cfg)  # 独立 V_ψ
+    world_model = load_omni(cfg)
+    reward_vlm = load_reward_vlm(cfg)
+    world_model.eval()
+    reward_vlm.eval()
+    freeze(world_model)                                 # 论文：整个 RL 期间 WM 冻结
+    freeze(reward_vlm)                                  # 独立评分器，无 reward-model 损失
+    opt_pi = make_optimizer(policy.parameters(), cfg)
+    opt_V = make_optimizer(value_model.parameters(), cfg)
+    for rnd in range(cfg.rounds):
+        rollout_policy = copy_network(policy)           # π_old，保存 old_logp
+        freeze(rollout_policy)
+        episodes = []
+        for _ in range(cfg.rollout_budget):             # 256/1024/4096/16384 条
+            task = sample_task(cfg.task_pool, cfg)      # success-rate curriculum 在外部
+            episodes.append(rollout_episode(rollout_policy, world_model, reward_vlm, task, cfg))
+        ppo_round(policy, value_model, episodes, opt_pi, opt_V, cfg)
+    return policy
+
+main()
 </code></pre>
-<p class="foot"><b>超参（Appendix B.2.1 表 5）</b>：每轮 rollout 预算 256/1,024/4,096/16,384 条轨迹（对应 16/64/256/1,024 任务）；episode horizon 16 次交互（每次一个 4 动作 chunk）；Adam β=.9/.95 ε=1e-8；策略 lr 2e-6，value lr 1e-5；weight decay 0/0.1；梯度裁剪 1.0；每轮 4 个 minibatch/模型、1 个 PPO epoch；γ=.994、λ=.95、ε_PPO=.2；采样温度 1.0、top-p 1.0、无 top-k。<b>世界模型训练</b>：17,000 次继续训练 + DMD（25→4 步）；AdamW，base lr 5e-5（DMD 1e-6）。</p>
+<p class="foot"><b>边界说明</b>：① 代码把成功步奖励设为 1、其他为 0、失败不加负奖励；论文只写 VLM 判官给稀疏任务结局奖励，没有给出完整 reward scale/失败惩罚，故这是重建标量。② 成功时按首次成功观测截断后续 interaction step；若首次成功落在一个 4 动作 chunk 内，论文要求把该 chunk 中未执行动作的 token 也 mask 掉，但论文未给帧-动作对齐；代码保留 exec_mask 接口并只保证 step 级截断。③ <code>policy.sample_chunk</code> 的 [T_step] 是每 chunk 已生成动作 token 的抽象；论文给 14 个 query-value 对/动作、动作内并行、时间维自回归，但未给精确 token 序列化。④ value 输出的 K、支撑集、I_t、T_v 未公开，代码全部来自 cfg；v2 附录的 policy/value 模型配置和 reward-model 参数量是作者暂缓公开/占位。⑤ 对 value 的 GAE 计算在 no_grad 下，value 模型先用整批轨迹的 Ĝ_t 更新、再用旧 logp 更新 policy；WM 和奖励 VLM 不进入任何 optimizer。⑥ 论文附录 B.2.1 写 γ=0.99⁴≈0.9606；λ=.95、ε=.2。</p>
 
-</section>
-
-<section id="s5">
-  <h2>5. 实现规格（复现清单）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
-<h3>5.1 世界模型训练（Appendix B.1）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>训练数据（Table 3）</td><td>Mecka 自我中心人类视频 86,594 clips / 2,613h；UMI 成功 185,709 / 1,317h；UMI 失败 502,180 / 3,100h；Nero 真机 171,018 / 663h；AgiBot 129,546 / 1,862h</td></tr><tr><td>动作 token 化（B.1.1）</td><td>双臂 ΔEEF 位姿 + 夹爪状态：归一化→截断→量化到有符号整数 bin；bin 映射 Excel 风格字母（1..26→a..z，27..→aa..）；正 bin 小写、负 bin 大写（−1→A）、0 编码为零；二值夹爪用 open/close，连续夹爪用非负量化码；固定 Left…; Right… 顺序、文本分词器编码；每段视觉观测之间的控制拼成一个 chunk</td></tr><tr><td>训练目标</td><td>latent flow matching（Eq.3）：z_τ=(1−τ)z*+τ ε；v_φ 条件于文本+观测历史+编码动作；推理 τ=1→0 积 4 步（DMD 蒸馏后）</td></tr><tr><td>继续训练</td><td>17,000 updates；AdamW β=(.9,.95)、ε=1e-8；weight decay .1；base lr 5e-5；global batch 32 packed sequences；sequence parallelism 4</td></tr><tr><td>DMD 蒸馏</td><td>25→4 步；base lr 1e-6；global batch 8 packed sequences；sequence parallelism 16；weight decay .1</td></tr><tr><td>闭环推理（§3.3）</td><td>文本前缀指定 embodiment、相机布局、动作格式、量化约定、时间聚合 + 可选场景 caption；固定窗口历史；每次生成 composite canvas → 拆三视角返回策略</td></tr></table><h3>5.2 任务/场景构造流水线（§4 + Appendix A）</h3><table><tr><th>阶段</th><th>具体规则</th></tr><tr><td>任务五元组</td><td>T=(d_obj, d_act, d_con, d_rubric, S)；S={o_0^{(i)}} 初始三视角观测集合（1 head + 2 wrist）</td></tr><tr><td>选初始帧</td><td>agent 先看视频均匀采样的 16 帧，必要时请求更多；对候选帧再检查前 4 帧与后 4 帧（区分「已抓住」和「只是看起来碰到」）；动作必须尚未完成、机器人处于合理初始构型</td></tr><tr><td>从示教 ground task</td><td>从录屏选帧，写四段结构化字段（目标物体+视觉属性；动作+指定手；约束=接触区域/禁止另一只手；success rubric）；同帧可支撑多个任务（抓/推）或左右手成对任务</td></tr><tr><td>场景编辑计划</td><td>4 类编辑各规划 4 个候选：背景、物体外观、摆放位置、组合；要求相机视角与机器人构型不变；检查支撑与接近间隙（只做视觉检查，不跑运动学可达性）</td></tr><tr><td>合成三视图</td><td>图编辑模型改 head 图 → agent 检查编辑可见/目标可识别/机器人可起始；head-to-wrist 模型生成两腕图（1280×360 画布，每腕 640×360）；三视图一致性检查；同步更新任务描述与 refined rubric（如物体颜色/位置）</td></tr><tr><td>独立 agent 审核</td><td>初始场景：任务 grounding、机器人构型保持、初始条件合理、跨视图一致、有意义的差异；rollout：时间保真（物体持续存在/物理合理/接触变化有对应交互）、指令合规（目标/手/接触区/约束）、有可见证据的完成、动力学有效性与成功判定独立（物理合理但失败也可接收，表面成功但动力学无效不能收）</td></tr><tr><td>接纳</td><td>accept / revise / reject；修订后重跑同一检查；候选可被拒绝</td></tr></table><h3>5.3 RL 超参（Appendix B.2 / Table 5）</h3><table><tr><th>超参</th><th>值</th></tr><tr><td>每轮 rollout 预算</td><td>256 / 1,024 / 4,096 / 16,384 条轨迹（对应 16/64/256/1,024 任务）</td></tr><tr><td>episode horizon</td><td>16 次交互；每次交互一个 4-action chunk</td></tr><tr><td>优化器</td><td>Adam (β1=.9, β2=.95, ε=1e-8)；policy lr 2e-6 / value lr 1e-5；weight decay 0 / 0.1；梯度 norm clip 1.0（两者）</td></tr><tr><td>每轮更新</td><td>每个模型 4 个 minibatch；1 个 PPO epoch</td></tr><tr><td>折扣 / GAE</td><td>γ=.994；λ=.95</td></tr><tr><td>PPO clip</td><td>ε=.2</td></tr><tr><td>采样</td><td>温度 1.0；top-p 1.0；无 top-k 截断</td></tr><tr><td>value 输出</td><td>离散 return bins：v_k=v_min+k/(K−1)(v_max−v_min)；token b_k；CE on q(Ĝ_t)；读出 V_ψ=Σ_{k∈I_t} softmax(ℓ_k/T_v)·v_k，「训练用全词表 next-token 概率、标量读出只在选定 value bin 子集上重新归一化」</td></tr><tr><td>reward / 截断</td><td>独立 VLM 按 refined success rubric 判；成功的 rollout 截到首个成功观测；termination flag 门控 GAE bootstrap；PPO 只在实际执行的动作 token 位置（J_t）上用该步 advantage</td></tr><tr><td>论文未给</td><td>value bin 数 K 与范围 [v_min,v_max]、读出温度 T_v、bin 子集 I_t 的确定方式、reward VLM 的模型/提示细节、history window 长度、curriculum 具体公式</td></tr></table><p class="foot">另：训练任务池 1,024 任务 × 每题 16 初始场景=16,384 场景；测试 228 个未见真机任务、5 试次/任务；测试包含 grasp-then-manipulate 组合（训练中 place/insert 等大多已握好物体）。</p>
 </section>
 
 <section id="s6">
-  <h2>6. 结果数字<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
+  <h2>6. 实现规格（复现清单）<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
+<h3>5.1 世界模型训练（Appendix B.1）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>训练数据（Table 3）</td><td>Mecka 自我中心人类视频 86,594 clips / 2,613h；UMI 成功 185,709 / 1,317h；UMI 失败 502,180 / 3,100h；Nero 真机 171,018 / 663h；AgiBot 129,546 / 1,862h</td></tr><tr><td>动作 token 化（B.1.1）</td><td>双臂 ΔEEF 位姿 + 夹爪状态：归一化→截断→量化到有符号整数 bin；bin 映射 Excel 风格字母（1..26→a..z，27..→aa..）；正 bin 小写、负 bin 大写（−1→A）、0 编码为零；二值夹爪用 open/close，连续夹爪用非负量化码；固定 Left…; Right… 顺序、文本分词器编码；每段视觉观测之间的控制拼成一个 chunk</td></tr><tr><td>训练目标</td><td>latent flow matching（Eq.3）：z_τ=(1−τ)z*+τ ε；v_φ 条件于文本+观测历史+编码动作；推理 τ=1→0 积 4 步（DMD 蒸馏后）</td></tr><tr><td>继续训练</td><td>17,000 updates；AdamW β=(.9,.95)、ε=1e-8；weight decay .1；base lr 5e-5；global batch 32 packed sequences；sequence parallelism 4</td></tr><tr><td>DMD 蒸馏</td><td>25→4 步；base lr 1e-6；global batch 8 packed sequences；sequence parallelism 16；weight decay .1</td></tr><tr><td>闭环推理（§3.3）</td><td>文本前缀指定 embodiment、相机布局、动作格式、量化约定、时间聚合 + 可选场景 caption；固定窗口历史；每次生成 composite canvas → 拆三视角返回策略</td></tr></table><h3>5.2 任务/场景构造流水线（§4 + Appendix A）</h3><table><tr><th>阶段</th><th>具体规则</th></tr><tr><td>任务五元组</td><td>T=(d_obj, d_act, d_con, d_rubric, S)；S={o_0^{(i)}} 初始三视角观测集合（1 head + 2 wrist）</td></tr><tr><td>选初始帧</td><td>agent 先看视频均匀采样的 16 帧，必要时请求更多；对候选帧再检查前 4 帧与后 4 帧（区分「已抓住」和「只是看起来碰到」）；动作必须尚未完成、机器人处于合理初始构型</td></tr><tr><td>从示教 ground task</td><td>从录屏选帧，写四段结构化字段（目标物体+视觉属性；动作+指定手；约束=接触区域/禁止另一只手；success rubric）；同帧可支撑多个任务（抓/推）或左右手成对任务</td></tr><tr><td>场景编辑计划</td><td>4 类编辑各规划 4 个候选：背景、物体外观、摆放位置、组合；要求相机视角与机器人构型不变；检查支撑与接近间隙（只做视觉检查，不跑运动学可达性）</td></tr><tr><td>合成三视图</td><td>图编辑模型改 head 图 → agent 检查编辑可见/目标可识别/机器人可起始；head-to-wrist 模型生成两腕图（1280×360 画布，每腕 640×360）；三视图一致性检查；同步更新任务描述与 refined rubric（如物体颜色/位置）</td></tr><tr><td>独立 agent 审核</td><td>初始场景：任务 grounding、机器人构型保持、初始条件合理、跨视图一致、有意义的差异；rollout：时间保真（物体持续存在/物理合理/接触变化有对应交互）、指令合规（目标/手/接触区/约束）、有可见证据的完成、动力学有效性与成功判定独立（物理合理但失败也可接收，表面成功但动力学无效不能收）</td></tr><tr><td>接纳</td><td>accept / revise / reject；修订后重跑同一检查；候选可被拒绝</td></tr></table><h3>5.3 RL 超参（Appendix B.2 / Table 5）</h3><table><tr><th>超参</th><th>值</th></tr><tr><td>每轮 rollout 预算</td><td>256 / 1,024 / 4,096 / 16,384 条轨迹（对应 16/64/256/1,024 任务）</td></tr><tr><td>episode horizon</td><td>16 次交互；每次交互一个 4-action chunk</td></tr><tr><td>优化器</td><td>Adam (β1=.9, β2=.95, ε=1e-8)；policy lr 2e-6 / value lr 1e-5；weight decay 0 / 0.1；梯度 norm clip 1.0（两者）</td></tr><tr><td>每轮更新</td><td>每个模型 4 个 minibatch；1 个 PPO epoch</td></tr><tr><td>折扣 / GAE</td><td>γ=0.99⁴≈0.9606；λ=.95（Appendix B.2.1）</td></tr><tr><td>PPO clip</td><td>ε=.2</td></tr><tr><td>采样</td><td>温度 1.0；top-p 1.0；无 top-k 截断</td></tr><tr><td>value 输出</td><td>离散 return bins：v_k=v_min+k/(K−1)(v_max−v_min)；token b_k；CE on q(Ĝ_t)；读出 V_ψ=Σ_{k∈I_t} softmax(ℓ_k/T_v)·v_k，「训练用全词表 next-token 概率、标量读出只在选定 value bin 子集上重新归一化」</td></tr><tr><td>reward / 截断</td><td>独立 VLM 按 refined success rubric 判；成功的 rollout 截到首个成功观测；termination flag 门控 GAE bootstrap；PPO 只在实际执行的动作 token 位置（J_t）上用该步 advantage</td></tr><tr><td>论文未给</td><td>value bin 数 K 与范围 [v_min,v_max]、读出温度 T_v、bin 子集 I_t 的确定方式、reward VLM 的模型/提示细节、history window 长度、curriculum 具体公式</td></tr></table><p class="foot">另：训练任务池 1,024 任务 × 每题 16 初始场景=16,384 场景；测试 228 个未见真机任务、5 试次/任务；测试包含 grasp-then-manipulate 组合（训练中 place/insert 等大多已握好物体）。</p>
+</section>
+
+<section id="s7">
+  <h2>7. 结果数字<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>设置</th><th>228 个未见真机任务成功率</th><th>说明</th></tr>
@@ -154,8 +296,8 @@ def ppo_round(tasks, W, pi_old, V, reward_vlm, gamma=0.994, lam=0.95, eps=0.2):
 
 </section>
 
-<section id="s7">
-  <h2>7. 坑与边界<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
+<section id="s8">
+  <h2>8. 坑与边界<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
 
 <ul>
 <li><b>WM 不是通用可靠评估器</b>：整体 r=0.99，但 insertion 是负相关（−0.651）。真机 insertion 会碰倒容器而 WM 常没预测到；straighten 会误以为物体已经摆正。</li>
@@ -163,16 +305,54 @@ def ppo_round(tasks, W, pi_old, V, reward_vlm, gamma=0.994, lam=0.95, eps=0.2):
 <li><b>1,024 任务/16,384 场景的构造是 agent 流水线</b>（场景编辑 + head→wrist 合成 + 静态/rollout 两轮 review），不是人工；复现门槛在流水线而非 PPO。</li>
 <li><b>只用 PPO 的 token 级比率</b>：动作被离散成文本 token 才可行；对连续动作的 flow VLA 不直接适用。</li>
 <li><b>训练任务与测试技能分布不同</b>：测试含 grasp-then-manipulate 组合，训练中 place/insert 等任务大多「已握好」；所以泛化结论要按组合任务看。</li>
-<li>无公开代码链接；项目页只有视频/图。WM 推理 3.97 s/chunk（已 DMD 到 4 步），比 Cosmos3 Nano（11.06 s）快但仍是瓶颈。</li>
+<li>2027-01-01 复查：项目页与论文均无公开代码链接。WM 推理 3.97 s/chunk（已 DMD 到 4 步），比 Cosmos3 Nano（11.06 s）快但仍是瓶颈。</li>
 </ul>
 
 </section>
 
-<section id="s8">
-  <h2>8. 证据级别与入口<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
+<section id="s9">
+  <h2>9. 更新与梯度边界<a class="hlink" href="#s9" aria-label="本节链接">#</a></h2>
 
-<div class="warn">L2：arXiv:2612.35592v2 论文 PDF（§1–§7、Appendix A/B/C、表 1–5、图 6–8）。未找到公开代码；代码块为依论文重建。</div>
+<h3>更新与梯度边界（Stage 1 WM → Stage 2 任务/奖励 → Stage 3 RL）</h3>
+<table>
+<tr><th>阶段/对象</th><th>损失或信号</th><th>更新/冻结与优化器归属</th><th>梯度边界/未知项</th></tr>
+<tr><td>Stage 1：World model Omni（离线）</td><td>离线继续训练 + DMD（25→4 步）；在 RL 中只前向生成下一观测</td><td>整个模型基 RL 阶段冻结；不进入 PPO/value 的 optimizer</td><td>观测由 WM 生成，但策略梯度不穿过 WM；奖励模型/任务构造亦不更新。论文未给 WM 模型配置与完整训练超参（v2 附录有删除/占位），不能把旧版参数当确定值。</td></tr>
+<tr><td>Stage 2a：Reward VLM（前向评分）</td><td>按 success rubric 检查指定手、接触区域与任务成功；输出 success/failure 与首个成功观测位置</td><td>独立 VLM；RL 中只前向评分；没有 reward-model loss</td><td>成功截断时 d_t 门控 GAE bootstrap；PPO 只在执行动作 token 上回传。reward 不是可微网络、不是 value 输出，亦不训练。其模型与提示细节未给。</td></tr>
+<tr><td>Stage 3a：Policy π_θ</td><td>Eq.(11) 的 token 级 clipped PPO；Â_t 来自 GAE，J_t 只含实际执行的动作 token</td><td>更新策略；每轮 4 minibatch/模型、1 PPO epoch；lr 2e-6、wd 0、Adam/梯度裁剪按 Table 5</td><td>ρ_{t,j}=当前/旧策略的精确 token 条件概率比；prompt 与成功后未执行动作被 mask；旧策略/采样分布不加梯度。价值 Ĝ_t 与 Â_t 只作监督标签，不反传到 value。</td></tr>
+<tr><td>Stage 3b：Value V_ψ</td><td>L_V=−log p_ψ(b_{q(Ĝ_t)} | u_t)（Eq.7）；目标是 GAE 的 return Ĝ_t；与策略同批轨迹</td><td>从 SFT VLA 初始化，但使用独立参数和独立 optimizer；lr 1e-5、wd 0.1；与策略分开更新</td><td>Ĝ_t 用无梯度 target 计算，value 目标是分类 bin token；标量读出只在 I_t 上重新归一化，不是对全部词表直接 softmax。K、[v_min,v_max]、I_t、T_v 在 v2 未给。</td></tr>
+<tr><td>Stage 3c：GAE / advantage 路径</td><td>δ_t=r_t+γ(1−d_t)V_ψ(u_{t+1})−V_ψ(u_t)；Â_t=δ_t+γλ(1−d_t)Â_{t+1}；Ĝ_t=Â_t+V_ψ(u_t)</td><td>计算标签，不更新参数；γ=0.99⁴≈0.9606、λ=.95（Appendix B.2.1）</td><td>d_t 是真终止/成功截断标志；成功 rollout 保留到首次成功的观测，之后的动作不进入 J_t。</td></tr>
+<tr><td>Stage 2b：任务/场景构造 agent 与任务池（离线）</td><td>VLM agent 生成五元组、图像编辑/腕视图合成、独立 review；任务池 1,024 任务 × 16 初始场景</td><td>离线构造，不参与 PPO/value 更新；任务与初始场景从池中采样</td><td>任务 rubric 定义 reward VLM 的判据；success-rate curriculum 改变采样但不应改变每个任务的目标定义。该流水线不是世界模型，也没有被 RL 目标反传。</td></tr>
+</table>
+<p class="foot"><b>v2 证据缺口</b>：Appendix B.2.1 的 policy/value 架构配置与 reward-model 参数量在论文源码中被作者标记为暂缓公开/占位；K、v_min/v_max、I_t、T_v、history window 长度与 curriculum 公式也未给。代码块用这些量作 cfg 输入，不补默认值。</p>
+
+</section>
+
+<section id="s10">
+  <h2>10. 证据级别与入口<a class="hlink" href="#s10" aria-label="本节链接">#</a></h2>
+
+<div class="warn">L2：arXiv:2612.35592v2 论文 PDF（§1–§7、Appendix A/B/C、表 1–5、图 6–8）。截至 2027-01-01 未找到公开代码；代码块为依论文重建。</div>
 <p class="foot">相关：<a href="rehearsal.html">Rehearsal / RIMPO（另一种世界模型 RL 配方）</a> ｜ <a href="reward-r1.html">Robotic Reward-R1（奖励模型）</a> ｜ <a href="wevo.html">WEVO（人形全身 VLA 的视频 WM RL）</a> ｜ <a href="index.html">Wiki 索引</a></p>
+
+</section>
+
+<section id="s11">
+  <h2>11. 缩写表<a class="hlink" href="#s11" aria-label="本节链接">#</a></h2>
+
+<table>
+<tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+<tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作模型</td></tr>
+<tr><td>VLM</td><td>Vision-Language Model</td><td>视觉语言模型</td></tr>
+<tr><td>WM</td><td>World Model</td><td>世界模型</td></tr>
+<tr><td>MoE</td><td>Mixture-of-Experts</td><td>混合专家</td></tr>
+<tr><td>RL</td><td>Reinforcement Learning</td><td>强化学习</td></tr>
+<tr><td>MBRL</td><td>Model-Based Reinforcement Learning</td><td>模型基强化学习</td></tr>
+<tr><td>SFT</td><td>Supervised Fine-Tuning</td><td>监督微调</td></tr>
+<tr><td>KV</td><td>Key-Value</td><td>键值</td></tr>
+<tr><td>DMD</td><td>Distribution Matching Distillation</td><td>分布匹配蒸馏</td></tr>
+<tr><td>GAE</td><td>Generalized Advantage Estimation</td><td>广义优势估计</td></tr>
+<tr><td>PPO</td><td>Proximal Policy Optimization</td><td>近端策略优化</td></tr>
+</table>
+<p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型后训练实现版</a></p>
 
 </section>
 
