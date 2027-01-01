@@ -294,6 +294,21 @@
 </section>
 
 <section>
+  <h2>模型架构与角色（双系统、单向量接口与形状字典）</h2>
+  <p>Helix 的核心不是“两个模型简单拼接”，而是按控制周期切责任：7B VLM 输出低频语义意图，80M visuomotor 输出 200Hz 动作。以下形状均为博客能核实到的符号形状；具体维度未公开时保留符号并标明。</p>
+  <table>
+    <tr><th>组件</th><th>输入 → 输出（形状）</th><th>训练 / 冻结</th><th>角色与边界</th></tr>
+    <tr><td>S2：7B VLM</td><td>图像 img_s2 [B,3,H,W]、机器人状态 [B,n_s]、语言 token [B,T] → 单向量 z [B,D]</td><td>与 S1 一起做单阶段端到端训练（博客 Training：single training stage / single set of weights）；博客未给冻结模块</td><td>低频语义（7–9Hz）：“做什么、往哪看”；不输出动作，不直接控制电机，也不读 S1 的实时闭环状态。H/W、n_s、T、D 未公开。</td></tr>
+    <tr><td>S1：80M visuomotor</td><td>高频图像 img_s1 [B,3,H,W]、状态 state_s1 [B,n_s]、z [B,D] → 动作 a [B,36]（35 维上半身目标 + 1 维完成度）</td><td>单阶段与 S2 联合更新；S1 的卷积视觉骨干按页面描述由仿真预训练初始化，博客未给冻结标志</td><td>200Hz 闭环：把 z 当作额外 token 拼接到高层语义槽，与全卷积多尺度特征 [B,N_v,C] 一起进 encoder-decoder；不是 per-task 小头。</td></tr>
+    <tr><td>S1 特征与融合</td><td>vis [B,N_v,C]（全卷积多尺度）；proj(z) [B,1,C]；沿 token 维拼 → [B,1+N_v,C]</td><td>视觉骨干可训练/预训练初始化；proj 与 S1 encoder-decoder/head 一起优化</td><td>z 通过注意力参与，而不是只做加性条件；接口只传一个向量，不传 token 序列或 KV cache。</td></tr>
+    <tr><td>动作空间与完成度头</td><td>a [B,36]；a[:35] 为上半身/腕/手指等目标，a[35] 为完成度标量</td><td>回归头与 S1 联合训练；完成度阈值未公开</td><td>35-DoF 上半身，不含行走/平衡；完成度由策略自预测以自终止并串接技能。动作不是关节速度，博客没给具体控制值定义。</td></tr>
+    <tr><td>训练时的时间偏移</td><td>delta（标量帧）：S2 的输入取 t−delta，S1 用当前帧 t；S2 输出与 S1 动作在同一训练图中</td><td>训练超参/端到端 MSE；delta 数值未公开</td><td>模拟部署时 S2 意图落后 111–143ms 的错配；不改变推理结构，只改变训练数据对齐。</td></tr>
+    <tr><td>部署：共享内存 + 双 GPU</td><td>z_shared [D]；GPU0 S2 7–9Hz 写，GPU1 S1 200Hz 读；S1 每 5ms 一拍</td><td>无可训练参数；S2/S1 只前向；一套权重无 per-task head</td><td>S2 尽力而为、S1 硬实时；S1 读最新 z，允许滞后但不等待；两块低功耗嵌入式 GPU（型号未公开）。</td></tr>
+  </table>
+  <p class="foot">VLM、VLA、DoF、GPU 首次在此展开；S1/S2 是系统编号，不作为缩写展开。博客只有定性结果与数字，没有成功率、延迟统计、训练超参或源码；本页把“形状/训练边界”按可见文字建模，未知量保留符号。</p>
+</section>
+
+<section>
   <h2>10. 实验与数字：能核实什么、不能核实什么</h2>
   <p class="warn">这是本页最重要的诚实性段落：<b>博客没有给出任何成功率百分比、没有表格、没有逐任务数值</b>。所有「效果」都是定性描述 + 量级词（near / thousands / as fast as）。因此下表的「数字」列只放博客真正写出来的数；「未公开」列明确列出读者通常最想看但博客没给的东西。</p>
   <h3>10.1 原文数字表（逐条标注来源）</h3>
@@ -321,6 +336,18 @@
 </section>
 
 <section>
+  <h2>更新与梯度边界（单阶段端到端与推理）</h2>
+  <table>
+    <tr><th>阶段 / 对象</th><th>损失或信号</th><th>更新 / 冻结与优化器归属</th><th>梯度边界 / 未知项</th></tr>
+    <tr><td>Stage 1：联合训练</td><td>单阶段、单套权重；S1 输出 a [B,36] 相对真值 a_gt 的回归误差（页面示意为 MSE）</td><td>S2（7B）与 S1（80M）联合优化；博客明确 loss 经 z 回传到 S2；“single training stage and single set of neural network weights”；无第二阶段、无 per-task head。优化器/学习率/batch/步数未公开</td><td>S2 的 z 不是 stop-gradient 标签，而是 S1 的条件；梯度经 z 回到 S2。S1 的卷积视觉骨干仿真预训练初始化，但博客没有说冻结；因此不能把 S1 backbone 当作固定特征提取器。完成度 1 维也参与回归。</td></tr>
+    <tr><td>Stage 1：时间偏移与数据</td><td>~500h 遥操作、多机器人多操作员；自动 hindsight VLM 生成指令；训练时 S2 输入相对 S1 偏移 delta 帧</td><td>delta 与数据切分在训练数据管线；无额外模型；hindsight 指令由外部 VLM 产生，不训练 Helix</td><td>delta 数值、hindsight prompt 的完整实现与数据配比未公开；训练时滞后是刻意模拟，不是 bug。S2/S1 图像是否同一路、分辨率未公开。</td></tr>
+    <tr><td>Stage 2：部署（无梯度）</td><td>无训练损失；S2 7–9Hz 产出 z，S1 200Hz 产出 a</td><td>仅前向；双进程/双 GPU；共享内存单向量 D，S1 读 S2 最新值，不反向等待</td><td>S2 滞后 111–143ms ≈ 22–29 个 S1 周期；S1 迟到一帧就会抖动，所以硬实时不等待 S2。没有蒸馏、没有部署期在线适应、没有 per-task 权重切换。</td></tr>
+    <tr><td>数据与运行时</td><td>语言条件切换技能；单模型权重；多机协作由语言指代</td><td>无参数；低功耗嵌入式 GPU 型号未知</td><td>无 official code、无论文、无成功率和延迟表；不能从参数量推断训练数据规模或复现性能。仅上半身，不含行走/平衡。</td></tr>
+  </table>
+  <p class="foot">博客的唯一权威是官方页面（2025-02-20，L1）。表中除“单阶段、联合优化、单向量、7–9Hz/200Hz、35+1 维、~500h、delta”外均未公开；loss 形式与权重、S1 层宽/头数、latent 维 d、时间偏移帧数、完成度阈值都不能从别处补成“官方值”。</p>
+</section>
+
+<section>
   <h2>11. 代码：变量表 + 逐步物理意义 + 出处</h2>
   <p class="warn"><b>出处声明：Figure 未发布 Helix 源码。</b>下面的代码是<strong>依据博客文字描述的示意实现</strong>（pseudo-code，可直接读、不可直接跑），用于把第 5–7 节的机制落到变量上；每一行的「物理意义」与「依据」都已标注。它不是官方实现，不能当作 API 文档。</p>
   <h3>11.1 变量表</h3>
@@ -336,38 +363,93 @@
     <tr><td><code>delta</code></td><td>标量（帧）</td><td>训练时 S2 输入相对 S1 的时间偏移，标定为部署延迟差</td><td>博客提到，数值未公开</td></tr>
     <tr><td><code>z_shared</code></td><td>(d,)</td><td>共享内存中的最新意图：S2 写、S1 读，单向依赖</td><td>博客：shared memory latent vector</td></tr>
   </table>
-  <h3>11.2 训练一步（示意）</h3>
-  <pre><code><span class="c"># ===== 训练：单阶段、端到端、一个回归损失 =====</span>
-<span class="c"># 依据：博客 Training 段 + Architecture 段（非官方源码）</span>
-img_s2, state_s2 = history.at(t - delta)      <span class="c"># 时间偏移：S2 看「更旧」的一帧，模拟部署时滞后的意图</span>
-z = s2(img_s2, state_s2, lang)                <span class="c"># (b, d) 语义意图：慢、低频，但决定「做什么」；无独立标签</span>
+  <h3>11.2 完整调用链（训练一步→双线程部署→main，单块）</h3>
+  <pre><code>import threading
+import time
+import torch
+import torch.nn.functional as F
 
-vis = s1_backbone(img_s1)                    <span class="c"># (b, N_v, c) 全卷积多尺度特征：仿真预训练初始化，只学「像素→几何」</span>
-tok = concat(proj(z), vis, axis=1)           <span class="c"># (b, 1 + N_v, c) 沿序列维拼：z 作为额外 token，参与注意力而非加性调制</span>
-a = s1_head(s1_encoder_decoder(tok, state_s1))  <span class="c"># (b, 36) 200Hz 目标：35 关节/位姿 + 1 完成度</span>
+# 输入：s2（7B VLM）、images [B,3,H,W]、state [B,n_s]、lang [B,T]
+# 输出：单语义意图 z [B,D]；为什么：把慢速 VLM 的语义压成一个向量，作为两系统唯一接口
+# 用途：S2 前向；训练/部署共用，D 与具体 VLM 型号未公开
+def s2_policy(s2, images, state, lang):
+    return s2(images, state, lang)                 # [B,D]
 
-loss = mse(a, a_gt)                          <span class="c"># 标准回归；梯度经 z 回传到 7B S2（博客明确 joint optimization）</span>
-loss.backward()                              <span class="c"># S1 与 S2 同时更新；无 per-task 头、无第二阶段</span></code></pre>
-  <p class="foot">逐行物理意义已写在注释里。注意 <code>delta</code> 只作用于 S2 的输入，不作用于 S1——因为部署时只有 z 会滞后，画面不会。</p>
 
-  <h3>11.3 部署两个进程（示意）</h3>
-  <pre><code><span class="c"># ===== 部署：GPU0 跑 S2（后台），GPU1 跑 S1（硬实时） =====</span>
-<span class="c"># 依据：博客 Optimized Streaming Inference 段（非官方源码）</span>
+# 输入：s1（80M visuomotor：backbone/encoder-decoder/head/proj）、图像 [B,3,H,W]、状态 [B,n_s]、z [B,D]
+# 输出：动作 a [B,36]（35 维目标 + 1 维完成度）；为什么：S1 高频读取 z，避免每 5ms 等一次 7B 模型
+# 用途：训练与 200Hz 推理共用；卷积特征、proj(z) 与 encoder-decoder 都是网络对象产生
+def s1_policy(s1, images, state, z):
+    vis = s1.backbone(images)                       # [B,N_v,C] 多尺度视觉 token
+    z_tok = s1.proj(z).unsqueeze(1)                 # [B,1,C]；投影成 1 个额外 token
+    tokens = torch.cat([z_tok, vis], dim=1)         # [B,1+N_v,C]
+    return s1.head(s1.encoder_decoder(tokens, state))  # [B,36]
 
-<span class="k">def</span> s2_loop():                                <span class="c"># 后台进程，7–9Hz</span>
-    <span class="k">while</span> robot.running:
-        img, state = camera.latest(), robot.state()
-        z_shared.write(s2(img, state, lang))   <span class="c"># 只写一个向量：跨进程通信量 ~d 个 float，不是 token 序列</span>
 
-<span class="k">def</span> s1_loop():                                <span class="c"># 硬实时进程，200Hz</span>
-    <span class="k">while</span> robot.running:
-        img, state = camera.latest(), robot.state()
-        a = s1(vis(img), proj(z_shared.read()), state)   <span class="c"># 读最新意图：可能落后 111–143ms，这正是训练时 delta 模拟的情形</span>
-        robot.set_targets(a[:35])              <span class="c"># 35-DoF 目标交给控制器</span>
-        <span class="k">if</span> a[35] &gt; done_threshold:            <span class="c"># 完成度：自预测终止（阈值未公开）</span>
+# 输入：s2、s1、batch（S2 图像/状态/语言、S1 当前图像/状态、action_gt [B,36]）、optimizer、cfg
+# 输出：标量回归损失；为什么：博客说单阶段端到端，只有动作回归损失，梯度应穿过 z 回 S2
+# 用途：训练一步；batch 中 S2 输入可取 t−delta 帧，delta 由数据管线实现
+def train_step(s2, s1, batch, optimizer, cfg):
+    z = s2_policy(s2, batch.images_s2, batch.state_s2, batch.lang)       # [B,D]
+    a = s1_policy(s1, batch.images_s1, batch.state_s1, z)                # [B,36]
+    loss = F.mse_loss(a, batch.action_gt)                               # 单一回归损失
+    optimizer.zero_grad()
+    loss.backward()                                                     # 经 z 回传 7B S2 + 80M S1
+    optimizer.step()
+    return loss.detach()
+
+
+# 输入：s2、robot、共享意图 shared [D]、cfg；输出：无（运行期写共享内存）
+# 为什么：S2 在 GPU0 后台以 7–9Hz 产出新语义意图；S1 不等待它完成
+# 用途：部署后台线程；shared.write 只写 D 个 float，不传 token 序列
+def s2_loop(s2, robot, shared, cfg):
+    while robot.running:
+        images, state = robot.camera(), robot.state()
+        lang = robot.command
+        with torch.no_grad():
+            z = s2_policy(s2, images.unsqueeze(0), state.unsqueeze(0), lang.unsqueeze(0))  # [1,D]
+        shared.write(z[0])                          # [D]
+
+
+# 输入：s1、robot、shared [D]、cfg；输出：无（运行期写机器人目标）
+# 为什么：S1 每 5ms 读最新 z 并执行闭环；允许读旧意图，但不阻塞 200Hz 控制环
+# 用途：部署硬实时线程；a[:35] 是上半身目标，a[35] 是完成度
+def s1_loop(s1, robot, shared, cfg):
+    while robot.running:
+        images, state = robot.camera(), robot.state()
+        z = shared.read()                           # [D]；可能落后 111–143ms
+        with torch.no_grad():
+            a = s1_policy(s1, images.unsqueeze(0), state.unsqueeze(0), z.unsqueeze(0))  # [1,36]
+        robot.set_targets(a[0, :35])
+        if a[0, 35] &gt; cfg.done_threshold:
             robot.finish_current_skill()
-        sleep(0.005)                            <span class="c"># 5ms = 200Hz；这一拍绝不能等 S2</span></code></pre>
-  <p class="foot">为什么 S1 不能在循环里等 S2：等一次就是 111–143ms ≈ 22–29 个控制周期，PD 环会抖成不可控。异步 + 共享内存是这套架构唯一可行的工程形态。</p>
+        time.sleep(0.005)                           # 5ms = 200Hz；这一拍不能等 S2
+
+
+# 输入：cfg 与模型/机器人/共享内存工厂；输出：训练后的 (s2,s1)（进程退出前持续部署）
+# 为什么：把单阶段训练与双线程部署放进同一调用链，显示何时有梯度、何时只有前向
+# 用途：示例；真实实现的共享内存、GPU 绑定、训练超参与 delta 未公开
+def main():
+    cfg = load_config()
+    s2 = load_s2(cfg)                               # 7B VLM
+    s1 = load_s1(cfg)                               # 80M visuomotor
+    optimizer = make_optimizer(list(s2.parameters()) + list(s1.parameters()), cfg)
+    for batch in train_loader(cfg):
+        train_step(s2, s1, batch, optimizer, cfg)    # 单阶段联合训练
+    shared = SharedLatent(cfg.latent_dim)            # [D]
+    robot = connect_robot(cfg)
+    t2 = threading.Thread(target=s2_loop, args=(s2, robot, shared, cfg), daemon=True)
+    t1 = threading.Thread(target=s1_loop, args=(s1, robot, shared, cfg), daemon=True)
+    t2.start()
+    t1.start()
+    t1.join()                                       # S1 硬实时线程；S2 尽力而为
+    t2.join()
+    return s2, s1
+
+main()
+</code></pre>
+  <p class="foot">本页代码全部是对 Figure 官方博客（L1，非源码）的<b>示意重建</b>：S2/S1 的模型对象、<code>load_s2</code>/<code>load_s1</code>、<code>SharedLatent</code>、<code>connect_robot</code> 与训练/优化器接口均未公开；训练形状用 B 维表示，实际部署 B=1。网络对象内部的 S2 架构、S1 层宽/注意力头、D 维度和共享内存/GPU 绑定不由本代码断言。</p>
+  <p class="foot">为什么 S1 不能在循环里等 S2：等一次就是 111–143ms ≈ 22–29 个控制周期，200Hz 硬实时会抖；训练时的 delta 偏移正是为部署时“S1 读到的 z 可能落后”建模，而不是把 S2 输出缓存成对齐标签。</p>
 </section>
 
 <section>
@@ -422,6 +504,18 @@ loss.backward()                              <span class="c"># S1 与 S2 同时�
     <figcaption style="font-size:13px;color:#5b6a79;margin-top:6px"><b>原文 caption：</b>Figure 1: Scaling curves for different approaches to acquiring new robot skills. In conventional heuristic manipulation, skills grow with PhDs who manually script them. In conventional robot imitation learning, skills scale with data collected. With Helix, new skills can be specified on the fly with language.<br><b>中文一句话：</b>官方博客 Figure 1：三条能力扩展曲线——手工脚本、模仿学习数据量、Helix 的语言即时指定</figcaption>
   </figure>
 </section>
+<section>
+  <h2>缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+    <tr><td>VLM</td><td>Vision-Language Model</td><td>视觉语言模型</td></tr>
+    <tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作模型</td></tr>
+    <tr><td>DoF</td><td>Degrees of Freedom</td><td>自由度</td></tr>
+    <tr><td>GPU</td><td>Graphics Processing Unit</td><td>图形处理器</td></tr>
+    <tr><td>MSE</td><td>Mean Squared Error</td><td>均方误差</td></tr>
+  </table>
+</section>
+
 <p class="foot">参考：<a href="https://www.figure.ai/news/helix">Figure 官方 Helix 博客（2025-02-20，L1）</a> ｜ 返回 <a href="index.html">wiki 索引</a> ｜ <a href="../s2-s1-s0-stack/">S2→S0 指南</a></p>
 </section>
 
