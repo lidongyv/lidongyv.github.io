@@ -36,9 +36,9 @@
 <div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
 <div class="wrap">
 <header class="hero">
-  <h1>VAMPO 精读：GRPO 训练视频预测器</h1>
-  <p class="sub">SVD VAE 潜 + 视频预测器（VPM） · 首步 SDE 采样 G 条未来 · 奖励=−L1+cosine · 组归一化 TRPO/GRPO 更新</p>
-  <p class="meta">L3（官方代码） · arXiv:2603.19370 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <h1>VAMPO 精读：用 GRPO 改进视频动作模型的视觉动力学</h1>
+  <p class="sub">SVD 视频预测器 + 独立动作生成器 · 同条件 G 条候选未来 · Euler Hybrid 首步 SDE / 其余 ODE · 专家 latent 的 L1+cosine 奖励 → 只更新 VPM</p>
+  <p class="meta">L3（论文 + 官方仓库核查；页面代码为重建） · arXiv:2603.19370 · <a href="https://github.com/OpenHelix-Team/VAMPO" style="color:#bcd6ef">官方代码：OpenHelix-Team/VAMPO</a> · 核查日期 2027-01-01</p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
@@ -54,84 +54,235 @@
   <a href="data-loops.html">闭环数据</a>
 
 </nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>视频预测模型（VPM）只会模仿专家视频，不能用 RL 提高「对未来动作有用」的预测质量。</td></tr><tr><td class="q">② 问题的价值</td><td>若把视频生成当作可 RL 的生成策略，可不依赖专家动作标签继续提升。</td></tr><tr><td class="q">③ 为什么能解决</td><td>扩散去噪链第一步随机（可算 log-prob）→ 可做 policy gradient；latent 空间奖励便宜且不必解码像素；组内比较降方差。</td></tr><tr><td class="q">④ 怎么解决</td><td>以 SVD VAE 潜为状态，G 条未来轨迹（只首步 SDE），奖励 <code>−L1+cos</code>（逐帧 latent），组归一化优势，clipped PPO；只更新 VPM、动作侧冻结。</td></tr></table></div>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>视频动作模型中的视频预测器（Video Prediction Model，VPM）通常用似然/ELBO（Evidence Lower Bound，证据下界）替代目标训练，画面整体合理，但物体位姿、接触时刻和空间关系仍可能有控制上致命的偏差；错误会被下游动作生成器放大。</td></tr><tr><td class="q">② 问题的价值</td><td>若能直接按「预测的视觉动力学是否接近专家」来优化 VPM，就可在 latent 空间改预测精度，不必把像素解码/真机执行放进训练奖励；动作侧还可以先用冻结的 AGM 评估 VPM 改动是否真有用。</td></tr><tr><td class="q">③ 为什么能解决</td><td>多步去噪可建模为 MDP（Markov Decision Process，马尔可夫决策过程）；但全链随机性信用分配太难。Euler Hybrid 只在第一步用 Euler-Ancestral 的 SDE（Stochastic Differential Equation，随机微分方程），其余走确定性 ODE（Ordinary Differential Equation，常微分方程），于是第一步有可计算的高斯转移和 log-prob；GRPO（Group Relative Policy Optimization，组相对策略优化）用同条件的 G 条候选做组内比较，奖励是最终 latent 与专家 latent 的 L1+cosine。</td></tr><tr><td class="q">④ 怎么解决</td><td>VPM（SVD，Stable Video Diffusion，稳定视频扩散）采样 G 条未来；首步 SDE、后续 ODE；以 <code>r=−λ_L1·||x̂0−x0||_1+λ_cos·cos(x̂0,x0)</code> 打分，组内标准化成优势，按 GRPO 的裁剪目标更新 <code>θ_v</code>；VAE（Variational Autoencoder，变分自编码器）、文本编码器、动作生成器（AGM，Action Generation Model）在本阶段冻结。</td></tr></table></div>
 
 
 <section>
   <h2>1. 定位</h2>
-  <p>把「视频预测器」当策略：同一观测下想象 G 条未来，奖励由与专家未来的潜距离给出；用 GRPO 更新 VPM，动作生成器（AGM）冻结。</p>
+  <p>VAMPO 是视频动作模型的后训练框架。它把视频扩散模型的 <strong>多步去噪</strong>视为一个序列决策过程：不是拿视频画面做人工奖励，而是拿「预测未来 latent 与专家未来 latent 的接近程度」做奖励，用 GRPO 更新 VPM。动作生成器 AGM 在 VAMPO 的 RL 阶段冻结，用来证明改善 VPM 自身能改善动作结果。</p>
   <table>
     <tr><th>项</th><th>值</th></tr>
-    <tr><td>训练对象</td><td>仅 VPM（UNet）；VAE/文本编码器冻结</td></tr><tr><td>组大小/步数</td><td>G=8；20 步去噪；guidance 7.5</td></tr><tr><td>优化</td><td>lr=1e-6；clip=0.2；adv_clip_max=2.0；10k steps</td></tr><tr><td>结果</td><td>CALVIN/LIBERO 视频预测指标提升（论文表格，L3）</td></tr>
+    <tr><td>视频预测器 VPM</td><td>Stable Video Diffusion（SVD）式 latent 视频扩散模型；条件 <code>c_v=(o,l)</code>（观测 + 语言）；预测未来 latent，并从首步去噪的隐藏态抽取中间视觉特征 <code>h</code>。</td></tr>
+    <tr><td>动作生成器 AGM</td><td>扩散动作策略；条件 <code>c_a=(h,l)</code>；输入 <code>h</code> 与语言生成动作序列；VAMPO RL 阶段冻结。</td></tr>
+    <tr><td>奖励</td><td>预测最终去噪 latent <code>x̂0</code> 与专家未来 latent <code>x0</code> 的负 L1 + cosine；只在 latent 空间，不解码像素。</td></tr>
+    <tr><td>训练</td><td>GRPO + Euler Hybrid sampler；首步 SDE、余步 ODE；组大小 G=8，PPO（Proximal Policy Optimization，近端策略优化） clip 0.2，batch 8；VPM 后训练 lr=1e-6。</td></tr>
+    <tr><td>官方实现</td><td><a href="https://github.com/OpenHelix-Team/VAMPO">OpenHelix-Team/VAMPO</a>：README 标明推理/评测和 RL 后训练代码已发布；关键文件 <code>grpo/reward_fn.py</code>、<code>step1_train_svd_grpo.py</code>。</td></tr>
+    <tr><td>证据级别</td><td>L3：论文 §2–§3、Eq.(1)–(19)、Appendix/Table S2；官方仓库的 latent 奖励函数与训练脚本已核查。页面伪代码仍按论文重写，不是官方文件逐行复制。</td></tr>
   </table>
 <h3>Marr 三层</h3>
   <table>
     <tr><th>层级</th><th>内容</th></tr>
-    <tr><td>L1 计算理论</td><td>不与环境交互，改进视频预测器使其「想象」更接近专家未来；约束：奖励必须离线可算（专家潜距离）。</td></tr>
-    <tr><td>L2 表征与算法</td><td>表征：SVD VAE 潜；算法：首步 SDE 采样 + 组归一化 GRPO 截断更新。</td></tr>
-    <tr><td>L3 实现</td><td>UNet VPM；20 步去噪、G=8、lr=1e-6、clip=0.2；动作侧冻结。</td></tr>
+    <tr><td>L1 计算理论</td><td>提升视频动作模型中「对控制有用的视觉动力学」：同一个观测和指令下，预测未来 latent 要在位姿、空间关系、接触时刻上可信；天然约束是下游 AGM 已给定、真机代价高，因此奖励必须在 latent 上离线可算。</td></tr>
+    <tr><td>L2 表征与算法</td><td>表征：未来视频 clip 的 VAE latent <code>x0</code>；状态是加噪 latent、噪声水平、条件；动作是下一步去噪 latent。算法：Euler Hybrid 采样 + 最终 latent 的 L1/cosine 奖励 + GRPO 组内比较。</td></tr>
+    <tr><td>L3 实现</td><td>SVD 视频扩散 VPM + 冻结 AGM/VAE/文本编码器；首步 SDE、其余 ODE；G=8、clip=0.2、batch=8、post-training lr=1e-6；官方奖励函数对 latent 逐帧计算，训练脚本另有额外权重。</td></tr>
   </table>
-  </section>
+</section>
 
 <section>
   <h2>2. 流程图</h2>
-  <div class="svgbox"><img src="vampo-flow.svg" alt="VAMPO 精读：GRPO 训练视频预测器 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：同一条当前观测下想象多种未来；与专家未来越接近的想象越可执行。</p>
+  <div class="svgbox"><img src="vampo-flow.svg" alt="VAMPO 精读：GRPO 训练视频预测器流程图" style="max-width:100%"></div>
+  <p class="foot">物理：对同一个当前观测想象 G 条未来；最终生成的未来 latent 与专家未来越接近（L1 小、cosine 大），VPM 越会被强化。AGM 不参与这一步的梯度，只在下游验证 VPM 的价值。</p>
 </section>
 
 <section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">奖励  r = −L1(pred,expert) + cos(pred,expert)</div><p class="foot">物理：结构像 + 方向像；潜空间计算，不解码像素。</p>
-<div class="eq">优势  A = (r − mean_G(r)) / (std_G(r)+ε)</div><p class="foot">物理：同组比较，组均值当基线——GRPO 与 PPO 的核心区别。</p>
-<div class="eq">目标  min(ρA, clip(ρ,1−c,1+c)A)</div><p class="foot">物理：ρ=π_new/π_old；取 min 得到悲观更新，防单样本带飞。</p>
-<div class="eq">首步 SDE：x←mean+noise·σ_up；其余步 σ_up=0</div><p class="foot">物理：只有首步的随机转移有密度，才有 log-prob 与策略梯度。</p>
+  <h2>3. 架构与角色：VPM、AGM 与谁被训练</h2>
+  <pre>训练 / 推理的两条链
+  c_v=(o,l) ──▶ VPM（SVD 视频潜在扩散）──▶ x̂0（未来 latent）
+                                    └──▶ h（首步隐藏态，给 AGM）
+  c_a=(h,l) ──▶ AGM（扩散动作策略）──▶ â0（动作序列）
+
+VAMPO RL 阶段
+  c_v、专家 x0 ──▶ 固定初始噪声、G 条 Euler Hybrid rollout
+                     └─ 首步 SDE（有 log-prob）/ 余步 ODE → 最终 x̂0^g
+  r_g=R(x̂0^g,x0) → 组内优势 → GRPO → 只更新 VPM</pre>
+  <table>
+    <tr><th>模块</th><th>输入 → 输出</th><th>训练 / 冻结</th><th>角色与边界</th></tr>
+    <tr><td>VPM</td><td>条件 <code>c_v=(o,l)</code>；目标 latent <code>x0=VAE(N)</code>；多步去噪得到 <code>x̂0</code> 与中间特征 <code>h</code></td><td><strong>VAMPO 更新 θ_v</strong>；预训练/VAMPO 是同一网络</td><td>被优化的对象；奖励只要求最终 latent 接近专家。VPM 不是动作生成器。</td></tr>
+    <tr><td>AGM</td><td><code>c_a=(h,l)</code> → 动作序列 <code>â0</code></td><td>VAMPO RL 阶段冻结；论文另外报告了 VPM 后再训 AGM 的结果</td><td>把未来表征翻译为动作的逆动力学侧；VAMPO 训练目标不反传到 AGM。</td></tr>
+    <tr><td>VAE / 文本编码器</td><td>视频 clip ↔ latent；语言 ↔ 文本条件</td><td>冻结</td><td>定义 latent reward 的坐标系统；VAE 的缩放和尺度会影响距离/余弦，必须固定。</td></tr>
+    <tr><td>行为策略 π_old</td><td>与 VPM 同结构、旧参数</td><td>stop-gradient；按迭代更新</td><td>计算 GRPO 的旧 log-prob；rl 每个抽样轨迹只保留首步随机转移的 log-prob。</td></tr>
+    <tr><td>奖励函数 R</td><td><code>(x̂0,x0)</code> → 标量/逐帧 reward</td><td>无参数；官方实现在 no_grad 下算</td><td>可验证的非对抗奖励；不训练奖励模型。</td></tr>
+  </table>
+  <p class="foot">官方代码核查：<code>grpo/reward_fn.py</code> 的 <code>latent_reward_fn</code> 按 <code>[B,F,C,H,W]</code> 输入计算 L1 与 cosine；<code>step1_train_svd_grpo.py</code> 调用该函数并走 SVD GRPO 训练。页面下方把官方逐帧返回和额外 flow-scale 权重简化成每个候选的标量 reward；精确复现时应读源码。</p>
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">仓库 OpenHelix-Team/VAMPO：grpo/reward_fn.py、step1_train_svd_grpo.py（源码级）。</p>
-  <pre><code># 输入：expert_latents [B,F,C,H,W]；输出：更新后的 VPM
-def rollout_group(vpm, z0, cond, G=8, steps=20):
-    # 物理：首步加噪让想象分叉；后续 ODE 保证轨迹可比
-    trajs, logps = [], []
+  <h2>4. 数据流与张量形状</h2>
+  <p>以下为单条条件、一组 rollout；B 为 batch 维。专家视频 clip 经冻结 VAE 编码为未来 latent，下面的 F 是 latent 视频帧数，而不是原始 RGB 帧数。</p>
+  <pre>① 样本：o、l、专家未来 clip N → VAE 编码 → x0 [F,C,H,W]；条件 c_v=(o,l)
+② 共享初始噪声 x_σI [F,C,H,W]；复制成 G 条去噪链
+③ g=1..G：首步 Euler-Ancestral SDE 得 x_σ(I-1)^g 与 log p；其余 I-1 步 Euler ODE
+④ 最终 latent x̂0^g [F,C,H,W]；r_g = −λ_L1||x̂0^g−x0||₁ + λ_cos cos(x̂0^g,x0)
+⑤ A_g = (r_g−mean_G r)/(std_G r+ε)
+⑥ 首步比值 ρ=πθ(a=首步转移|s)/π_old；clipped GRPO → 只更新 VPM</pre>
+  <table>
+    <tr><th>符号</th><th>含义</th></tr>
+    <tr><td><code>o, l</code></td><td>当前观测与语言条件；<code>o</code> 是图像/历史观测，<code>l</code> 是文本 token。论文未给具体分辨率，官方配置按 SVD 默认视频规格。</td></tr>
+    <tr><td><code>F, C, H, W</code></td><td>专家视频 clip 经 VAE 编码后的 latent 帧数、通道、高、宽。官方奖励函数接收 <code>[B,F,C,H,W]</code>。</td></tr>
+    <tr><td><code>x0</code></td><td>专家未来 clip 的 clean latent，<code>[F,C,H,W]</code>；不是像素画面。</td></tr>
+    <tr><td><code>x_σ</code>、<code>x̂0</code></td><td>在噪声水平 σ 的加噪 latent 与去噪后的预测 latent；各 <code>[F,C,H,W]</code>。</td></tr>
+    <tr><td><code>x_init</code>、<code>sigmas</code></td><td>共享初始噪声 <code>[F,C,H,W]</code>；噪声 schedule 长度为 <code>I+1</code>，标量序列。</td></tr>
+    <tr><td><code>G</code></td><td>同条件候选数；官方 Table S2 给 8。</td></tr>
+    <tr><td><code>I</code></td><td>去噪总步数；首步随机、余步确定。</td></tr>
+    <tr><td><code>r_g, A_g</code></td><td>候选 g 的标量奖励与组归一化优势；形状 <code>[G]</code>。</td></tr>
+    <tr><td><code>logp_old</code>、<code>ratio</code></td><td>旧行为策略在首步 SDE 转移上的 log-prob；当前/旧策略的概率比；各 <code>[G]</code>。</td></tr>
+    <tr><td><code>first_steps</code></td><td>长度 G 的列表；每项保存首步 SDE 的 state/action，供新策略重算 log-prob。</td></tr>
+    <tr><td><code>h</code></td><td>VPM 首步去噪选中层隐藏态拼成的中间视觉特征；论文未给精确层数/宽度。AGM 的条件是 <code>c_a=(h,l)</code>。</td></tr>
+    <tr><td><code>a0</code></td><td>AGM 输出的动作序列；形状 <code>[H_a,d_a]</code>（动作时域 × 动作维）。原论文不把它作为 VAMPO RL 的监督目标。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>5. 关键公式与物理意义</h2>
+  <div class="eq">Eq.(3)  L_video = E‖D_θv(x_σ,σ,c_v) − x0‖²</div><p class="foot">物理：预训练阶段让学生去噪器从加噪 latent 还原专家未来；这是 likelihood/回归替代目标，不等于「控制可用」的预测质量。</p>
+  <div class="eq">Eq.(10)–(14)  x_σi−1 = x_det + σ_up·ε；p = N(x_det, σ_up²I)</div><p class="foot">物理：Euler-Ancestral 给每个去噪转移一个高斯概率。只有随机转移才能在策略梯度里计算 log-prob；全 ODE 链没有可用的路径密度。</p>
+  <div class="eq">p(s0:I−1,a1:I | sI) = π_EAS(aI|sI) · Π_{i=1}^{I−1} δ(a_i − f_EDS(s_i))</div><p class="foot">物理：Hybrid 只在第一步随机（有概率密度），其余步按确定性 Euler 更新。这样把信用集中到首步，也减少反向传播步数。</p>
+  <div class="eq">Eq.(16)  r = −λ_L1‖x̂0−x0‖₁ + λ_cos · cos(x̂0,x0)</div><p class="foot">物理：L1 关注每个 latent 元素的结构误差，cosine 关注整体方向；奖励越高，未来更接近专家未来。官方默认两个权重均为 1.0。</p>
+  <div class="eq">Eq.(17)  A_g=(r_g−mean_G(r))/(std_G(r)+ε)</div><p class="foot">物理：同一条件的候选之间互相比较，组均值/方差替代 critic；优于组平均正优势，劣于组平均负优势。</p>
+  <div class="eq">Eq.(18)  J(θ)=E[1/G Σ_g min(ρ_g A_g, clip(ρ_g,1−εc,1+εc)A_g)]</div><p class="foot">物理：GRPO 的裁剪概率比；只有首步 SDE 转移的 ρ_g 可算。公式没有 KL，也不更新 value/critic；Eq.(19) 给出 ρ=πθ/π_old。</p>
+</section>
+
+<section>
+  <h2>6. 核心代码（来自论文与官方接口的重建）</h2>
+  <p class="foot">官方文件是 Python 源码；以下把 VPM 采样、奖励、组优势与 GRPO 合成一套教学接口。函数名不一定是官方函数名；但数据流和更新对象一致。</p>
+  <pre><code># 单条条件、单组 rollout。x0/x_sigma/xhat [F,C,H,W]；G=8；I=采样步数。
+def euler_hybrid_group(vpm, c_v, x_init, sigmas, G):
+    # 输入：vpm、条件 c_v=(o,l)、共享初始噪声 x_init [F,C,H,W]、噪声schedule sigmas[I+1]、候选数 G
+    # 输出：xhat [G,F,C,H,W]；logp_old [G]（只有首步随机转移的 log-prob）；first_steps 列表
+    # 为什么：全链 SDE 使信用分配困难；只首步 SDE，保留可算 log-prob 且其余轨迹确定
+    # 用途：VPM 的 GRPO rollout；不是 AGM 的动作生成
+    xs, logps, first_steps = [], [], []
     for g in range(G):
-        z, logp = z0.clone(), 0.0
-        for i, t in enumerate(scheduler.timesteps(steps)):
-            if i == 0:  z, logp = eas_step_with_logprob(vpm, z, t, cond)   # SDE
-            else:       z = euler_step(vpm, z, t, cond)                    # ODE
-        trajs.append(z); logps.append(logp)
-    return trajs, logps
+        x = x_init.clone()                       # [F,C,H,W]
+        x, lp, first = vpm.eas_first_step(x, sigmas[0], sigmas[1], c_v)
+        first_steps.append(first)
+        for i in range(1, len(sigmas)-1):
+            x = vpm.euler_step(x, sigmas[i], sigmas[i+1], c_v)    # [F,C,H,W]
+        xs.append(x); logps.append(lp)
+    return stack(xs), stack(logps), first_steps   # [G,F,C,H,W], [G], G 个 transition
 
-def latent_reward(pred, expert):
-    # 物理：L1 管结构，cosine 管方向
-    mae = l1(pred, expert).mean(dim=[2,3,4])          # [B,F]
-    cos = cosine_sim(pred.flatten(2), expert.flatten(2))
-    return -mae + cos
+def latent_reward(pred, expert, lam_l1=1.0, lam_cos=1.0):
+    # 输入：pred、expert [G,F,C,H,W]
+    # 输出：r [G]、逐帧（如需要）[G,F]
+    # 为什么：视觉动力学的结构误差和方向误差都可从专家 latent 直接核对，无需真机执行
+    # 用途：GRPO 奖励；不更新奖励模型、VAE 或专家
+    mae = l1(pred, expert).mean(dim=(1,2,3,4))              # [G]
+    cos = cosine(pred.flatten(1), expert.flatten(1))         # [G]
+    return -lam_l1*mae + lam_cos*cos
 
-def grpo_update(vpm, trajs, logps, expert, clip=0.2):
-    r = [latent_reward(z, expert) for z in trajs]
-    adv = (r - mean(r)) / (std(r) + 1e-8)             # 组归一化
-    loss = 0
-    for z, lp, a in zip(trajs, logps, adv):
-        ratio = exp(new_logprob(vpm, z) - lp)
-        loss += min(-a*ratio, -a*clip(ratio, 1-clip, 1+clip))
-    vpm.update(loss)</code></pre>
+def group_advantage(r):
+    # 输入：r [G]；输出：A [G]
+    # 为什么：GRPO 用同条件组均值做基线，不需要 critic
+    # 用途：把标量 reward 归一化后给首步概率比
+    return (r - r.mean()) / (r.std() + 1e-8)
+
+def grpo_loss(vpm, c_v, first_steps, adv, logp_old, cfg):
+    # 输入：vpm、条件、旧 rollout 的首步 transition 列表、优势 [G]、旧首步 logp [G]
+    # 输出：标量 loss（最大化形式取负）
+    # 为什么：只对首步随机转移做重要性采样；首步后的 ODE 不带随机项
+    # 用途：反传 VPM 参数；AGM/VAE/文本编码器不在图里
+    new_logp = stack([vpm.first_step_logprob(c_v, tr) for tr in first_steps])  # [G]
+    ratio = (new_logp - logp_old).exp()                   # [G]
+    clipped = ratio.clamp(1-cfg['clip'], 1+cfg['clip'])
+    return -torch.minimum(ratio*adv, clipped*adv).mean()
+
+def train_step(vpm, old_vpm, cond, expert, sigmas, x_init, cfg):
+    # 输入：当前 VPM、旧行为 VPM、条件 c_v、专家 latent x0 [F,C,H,W]、schedule、共享初始噪声
+    # 输出：loss 标量；reward [G]；xhat [G,F,C,H,W]
+    # 为什么：G 条 rollout 共享初始噪声但首步 SDE 产生多样未来；AGM 不参与 VPM 的梯度
+    # 用途：一个 VAMPO 外层 RL step
+    with torch.no_grad():
+        old_xhat, logp_old, first_steps = euler_hybrid_group(
+            old_vpm, cond, x_init, sigmas, cfg['G'])      # [G,F,C,H,W], [G], G 个 transition
+    r = latent_reward(old_xhat, expert.expand_as(old_xhat))
+    adv = group_advantage(r)
+    loss = grpo_loss(vpm, cond, first_steps, adv, logp_old, cfg)
+    return loss, r, old_xhat
+
+def agm_action(vpm, agm, c_v):
+    # 输入：VPM、冻结 AGM、条件 c_v=(o,l)
+    # 输出：动作序列 â0 [H_a,d_a]
+    # 为什么：VAMPO 改的是 VPM 的视觉动力学；动作要经过独立的 AGM 才变成可执行序列
+    # 用途：部署/下游评测；不在 VPM 的 GRPO 反传图里
+    h = vpm.first_step_hidden(c_v)                  # [N_h,d_h]
+    return agm.sample(cond=(h, c_v['l']))            # [H_a,d_a]
+
+def main(vpm, old_vpm, loader, cfg):
+    # 输入：当前 VPM、旧行为 VPM、数据/条件加载器、超参 cfg
+    # 输出：更新后的 VPM θ_v；AGM、VAE、奖励函数不变
+    # 为什么：只把 VPM 的最终 latent 质量当奖励；不把 AGM 的动作误差反传进 VPM
+    # 用途：VAMPO RL 后训练循环（论文 §3）
+    opt = AdamW(vpm.parameters(), lr=cfg['lr'])      # 官方 post-training lr=1e-6
+    for batch in loader:
+        loss, r, xhat = train_step(vpm, old_vpm, batch['cond'],
+                                   batch['x0'], cfg['sigmas'],
+                                   batch['x_init'], cfg)
+        opt.zero_grad(); loss.backward(); opt.step()
+        periodically_sync(old_vpm, vpm)              # 官方是周期性更新旧行为策略</code></pre>
 </section>
 
 <section>
-  <h2>5. 结果数字</h2>
-  <ul><li>视频预测指标提升（论文表格）</li><li>G=8、20 步去噪、10k steps 为脚本实参</li></ul>
+  <h2>7. 更新与冻结边界</h2>
+  <table>
+    <tr><th>对象</th><th>是否更新</th><th>作用 / 边界</th></tr>
+    <tr><td>VPM θ_v</td><td>更新</td><td>只优化最终 latent 的奖励；不是更新 AGM。</td></tr>
+    <tr><td>旧行为 VPM π_old</td><td>周期同步，stop-gradient</td><td>给 GRPO 的 ratio 提供旧首步 log-prob；官方 Algorithm 1 每轮周期性更新。</td></tr>
+    <tr><td>AGM</td><td>VAMPO RL 阶段冻结</td><td>论文单独报告了 VPM 后再训 AGM 的结果；那是另一个训练阶段。</td></tr>
+    <tr><td>VAE / 文本编码器</td><td>冻结</td><td>固定 latent 坐标系和条件编码；奖励函数在其输出上计算。</td></tr>
+    <tr><td>Reward</td><td>无参数</td><td>专家 latent 的 L1 + cosine；不是可训练奖励模型。</td></tr>
+  </table>
+  <p>官方 Table S2：G=8；PPO clipping ε=0.2；batch size=8；VPM post-training lr=1×10⁻⁶；奖励权重 L1=1.0、cosine=1.0。预训练（stage 1）lr=1×10⁻⁴，属于 SVD 监督/适配阶段，不应当作 RL 的学习率。</p>
 </section>
 
 <section>
-  <h2>6. 坑与边界</h2>
-  <ul><li>只改视频预测，不直接改动作策略</li><li>首步 SDE 的方差需 clip 控制</li><li>奖励只在潜空间，像素级感知差异可能漏掉</li></ul>
+  <h2>8. 结果数字</h2>
+  <table>
+    <tr><th>CALVIN ABC → D</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>Avg. Len</th></tr>
+    <tr><td>Base Policy</td><td>96.0</td><td>91.3</td><td>86.4</td><td>80.4</td><td>74.7</td><td>4.28</td></tr>
+    <tr><td>+ post-training VPM + original AGM</td><td>96.3</td><td>91.4</td><td>87.0</td><td>82.9</td><td>77.2</td><td>4.35</td></tr>
+    <tr><td>+ post-training VPM + post-training AGM</td><td><b>98.0</b></td><td><b>94.8</b></td><td><b>91.3</b></td><td><b>88.3</b></td><td><b>83.1</b></td><td><b>4.56</b></td></tr>
+  </table>
+  <p class="foot">主表 Table 1：即使只后训练 VPM 而 AGM 冻结，五项任务完成率也一致提高（例如 5 连完成 74.7→77.2）；再把 AGM 后训练，提升更大（83.1）。后者是 VPM RL 之外的额外动作侧后训练，不能混成 VAMPO 在同一个 loss 里同时更新两个网络。官方另有真机实验和 CALVIN 对比，页面不在此重复全部表格。</p>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="ok">L3：官方仓库代码 + 论文；以上代码为仓库实现的节选。</div>
-  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+  <h2>9. 坑与边界</h2>
+  <ul>
+    <li><b>只有首步随机</b>：若把整个去噪链都 SDE 化，路径太长、信用分配噪声大；VAMPO 的 Hybrid 是精确的取舍，不是 SDE 全链的近似。</li>
+    <li><b>奖励量纲依赖 VAE latent</b>：L1 和 cosine 在特定 latent 空间定义；换 VAE、缩放或归一化后，不能直接比较奖励数值。</li>
+    <li><b>只看最终 latent 可能漏像素级感知</b>：L1/cosine 对控制有用的姿态和接触更敏感，但不等价人眼判断；论文用真机结果补证。</li>
+    <li><b>AGM 冻结</b>：VPM 单独 RL 的增益有限，且不是对任意 AGM 都保证提升；论文另外训练 AGM 才能看到更大增益。</li>
+    <li><b>官方代码与论文的细节差异</b>：官方 <code>latent_reward_fn</code> 返回 <code>[B,F]</code> 的逐帧奖励，训练脚本还有 flow-scale 等额外权重；论文 Eq.(16) 写作每个候选的标量 r。复现时以脚本为准，不要误以为只有 Eq.(16) 一个公式。</li>
+    <li>页面代码是依论文重建，不是官方源码逐行复制；官方 checkpoint、SVD backbone 和实际数据预处理不在页面代码内。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>10. 证据级别与官方代码入口</h2>
+  <div class="warn">L3：论文 §2–§3、Eq.(1)–(19)、Appendix/Table S2；官方仓库 OpenHelix-Team/VAMPO 的 README 标注推理/评测与 RL 后训练代码已发布，并核查了 <code>grpo/reward_fn.py</code>、<code>step1_train_svd_grpo.py</code>。页面代码仍为重建。</div>
+  <ul>
+    <li><a href="https://arxiv.org/abs/2603.19370">论文 arXiv:2603.19370</a></li>
+    <li><a href="https://github.com/OpenHelix-Team/VAMPO">官方代码 OpenHelix-Team/VAMPO</a> · <a href="https://vampo-robot.github.io/VAMPO/">项目页</a></li>
+    <li>官方路径：<code>grpo/reward_fn.py</code>（<code>latent_reward_fn</code>）、<code>step1_train_svd_grpo.py</code>（RL 训练入口）、<code>step2_train_action_calvin.py</code>（动作后训练入口）。</li>
+  </ul>
+  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型的 RL 后训练实现版</a></p>
+</section>
+
+<section>
+  <h2>11. 缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文全称</th><th>中文</th></tr>
+    <tr><td>VPM</td><td>Video Prediction Model</td><td>视频预测模型</td></tr>
+    <tr><td>AGM</td><td>Action Generation Model</td><td>动作生成模型</td></tr>
+    <tr><td>SVD</td><td>Stable Video Diffusion</td><td>Stable Video Diffusion（稳定视频扩散）</td></tr>
+    <tr><td>VAE</td><td>Variational Autoencoder</td><td>变分自编码器</td></tr>
+    <tr><td>GRPO</td><td>Group Relative Policy Optimization</td><td>组相对策略优化</td></tr>
+    <tr><td>PPO</td><td>Proximal Policy Optimization</td><td>近端策略优化</td></tr>
+    <tr><td>SDE</td><td>Stochastic Differential Equation</td><td>随机微分方程</td></tr>
+    <tr><td>ODE</td><td>Ordinary Differential Equation</td><td>常微分方程</td></tr>
+    <tr><td>ELBO</td><td>Evidence Lower Bound</td><td>证据下界</td></tr>
+    <tr><td>MDP</td><td>Markov Decision Process</td><td>马尔可夫决策过程</td></tr>
+  </table>
 </section>
 </div>
 </body>

@@ -10,8 +10,8 @@
 <div class="wrap">
 <header class="hero">
   <h1>WorldVLN 精读：自回归 WAM 的段级 GRPO</h1>
-  <p class="sub">在线模拟器 rollout + 真观测回灌 · 轨迹/任务/参考三奖励 · γ 衰减合成 · 段级组相对优势</p>
-  <p class="meta">L2（论文正文，无官方代码） · arXiv:2605.15964 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <p class="sub">预测短时世界 latent → 动作解码器输出航点 → 执行 → 真实观测回填自回归上下文 · 两阶段：SFT（Supervised Fine-Tuning，监督微调）+ Action-aware GRPO</p>
+  <p class="meta">L3（论文 + 官方项目页/仓库核查；页面代码为重建） · arXiv:2605.15964 · <a href="https://embodiedcity.github.io/WorldVLN/" style="color:#bcd6ef">项目页</a> · <a href="https://github.com/EmbodiedCity/WorldVLN.code" style="color:#bcd6ef">官方代码</a> · 核查日期 2027-01-01</p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
@@ -27,71 +27,264 @@
   <a href="data-loops.html">闭环数据</a>
 
 </nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>视觉语言导航/长程任务用 WAM 时，如何把在线模拟器与真实观测构成可学习的 RL 信号？</td></tr><tr><td class="q">② 问题的价值</td><td>段级奖励能在稀疏任务成功之外给轨迹/任务进展信号；真实观测回填缓解 sim-real 差距。</td></tr><tr><td class="q">③ 为什么能解决</td><td>每个动作段可分别算轨迹相似度、终点到目标距离、参考策略 log-prob，并加时间折扣；在线模拟器 rollout 便宜，真实观测及时更新。</td></tr><tr><td class="q">④ 怎么解决</td><td>段级 GRPO：<code>r_j=γ^{j−1}(λ_traj r_traj+λ_task r_task+λ_ref log π_ref)</code>，组内标准化优势，clipped 代理更新。</td></tr></table></div>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>无人机空中视觉语言导航（Vision-Language Navigation，VLN）要在三维环境中按自然语言指令闭环飞行。直接由视觉语言动作模型（Vision-Language-Action，VLA）观测→动作，缺少「动作会让世界怎么变」的预测；而全序列视频生成世界模型通常先生成整段视频再反推动作，不能很好对齐短时航点决策。</td></tr><tr><td class="q">② 问题的价值</td><td>把导航表述成「先预测未来 latent 世界状态，再解码动作，再用真实观测更新世界状态」：短时 latent 比生成像素更直接，在线闭环回填能避免自回归误差滚雪球；公开航点决策和真实观测，可在多个 UAV 基准上比较，也能零样本迁移到真机。</td></tr><tr><td class="q">③ 为什么能解决</td><td>预训练视频 transformer 已提供强时空先验；在指令-导航视频上监督微调后，它能把短时未来压到 latent 空间。动作解码器学习 latent→航点动作的映射；执行后真实观测编码的 latent 替换预测 latent，防止想象漂移。阶段 2 的 Action-aware GRPO 将轨迹相似度、终点进展与参考策略一致性变成段级奖励，并对早期决策时间加权。</td></tr><tr><td class="q">④ 怎么解决</td><td>两阶段：Stage 1 用 <code>L_wm</code> 训练自回归世界骨干、用 <code>L_act</code> 训练动作解码器；Stage 2 对每个导航 case 采样 G=4 条在线自回归 rollout，按轨迹、任务、参考奖励得到段级优势 <code>A_j^(i)=γ^(j−1)·(r_j−μ_j)/(σ_j+ε)</code>，用 clipped 的 GRPO（Group Relative Policy Optimization，组相对策略优化）更新策略。</td></tr></table></div>
 
 
 <section>
-  <h2>1. 定位</h2>
-  <p>WorldVLN 把导航拆成段：每段在模拟器里走，段末用真实观测替换想象潜（防漂移）；奖励=轨迹相似 + 任务进度 + 参考策略锚定，按段做 GRPO。</p>
+  <h2>1. 定位与证据口径</h2>
+  <p>WorldVLN 是面向空中 VLN 的<strong>自回归世界动作模型（World Action Model，WAM）</strong>：它借助预训练的自回归视频 latent 预测器表示世界动态，再通过独立动作解码器把「短时未来世界状态」变成可执行的航点动作。它不把预测 latent 解码成像素来参赛；生成器只在训练/可视化时充当监督接口。</p>
   <table>
     <tr><th>项</th><th>值</th></tr>
-    <tr><td>单位</td><td>段（segment），同一 goal 下 J 段</td></tr><tr><td>奖励</td><td>r_j = γ^{j−1}(λ_traj r_traj + λ_task r_task + λ_ref r_ref)</td></tr><tr><td>优势</td><td>段级组归一化 (r_j−mean)/std</td></tr><tr><td>结果</td><td>导航成功率提升（论文表格，L2）</td></tr>
+    <tr><td>任务</td><td>无人机视觉语言导航：输入语言指令与第一视角视觉历史，输出连续三维航点动作；在仿真中在线执行，真机零样本迁移。</td></tr>
+    <tr><td>世界骨干</td><td>latent 时空自回归 Transformer（InfinityStar-8B 系列先验）；文本编码器 + 视频 VAE（Variational Autoencoder，变分自编码器）/离散多尺度 tokenizer + clip-order 自回归。</td></tr>
+    <tr><td>动作解码器</td><td>时空注意力 + MLP（Multi-Layer Perceptron，多层感知机）动作头；从视频解码器与视觉里程计模型初始化；输入预测的世界 latent 段，输出航点动作段。</td></tr>
+    <tr><td>训练</td><td>Stage 1：世界骨干与动作解码器分别做监督训练；Stage 2：Action-aware GRPO（G=4），轨迹/任务/参考三个段级奖励。</td></tr>
+    <tr><td>官方实现</td><td><a href="https://github.com/EmbodiedCity/WorldVLN.code">EmbodiedCity/WorldVLN.code</a>：自回归推理、Stage 1 backbone/action decoder 训练、Stage 2 Action-aware GRPO 代码；权重在 Hugging Face。项目页链接了该仓库。</td></tr>
+    <tr><td>证据级别</td><td>L3：论文 §3–§5、Appendix A.3–A.5；官方仓库 README 与训练入口已核查。页面伪代码为重建，不是官方文件逐行复制。</td></tr>
   </table>
 <h3>Marr 三层</h3>
   <table>
     <tr><th>层级</th><th>内容</th></tr>
-    <tr><td>L1 计算理论</td><td>长程导航中把稀疏任务奖励转成段级可学信号；约束：世界模型长程不可信，必须用真观测校准。</td></tr>
-    <tr><td>L2 表征与算法</td><td>表征：段 + 三奖励（轨迹/任务/参考）；算法：段级 GRPO + 真观测回灌。</td></tr>
-    <tr><td>L3 实现</td><td>在线模拟器；J 段、λ/γ/G 未给。</td></tr>
+    <tr><td>L1 计算理论</td><td>无人机的语言导航是闭环决策：要从第一视角理解指令、预判动作造成的世界变化并在 3D 中执行连续航点。天然约束：机载算力/延迟有限，真实 UAV 不能给每步预测视频解码成像素，世界模型必须短时、可执行、可用真实观测刷新。</td></tr>
+    <tr><td>L2 表征与算法</td><td>表征：文本指令 embedding、视频 clip 的离散/连续 latent token、世界 latent 段；动作：连续航点段。算法：latent clip-order 自回归预测、动作解码、真实观测回填、Action-aware GRPO 的段级信用分配。</td></tr>
+    <tr><td>L3 实现</td><td>InfinityStar-8B 级别的视频骨干 + 视频 tokenizer/VAE + 解码器；K=16 帧一段、压缩比 4；G=4；γ=0.9；clip=0.02；grad clip=0.5；权重（λ_traj, λ_task, λ_ref）=(0.3,1.3,0.03)；GRPO 中可冻结 8B backbone 的前五个 chunk。</td></tr>
   </table>
-  </section>
+</section>
 
 <section>
   <h2>2. 流程图</h2>
   <div class="svgbox"><img src="worldvln-flow.svg" alt="WorldVLN 精读：自回归 WAM 的段级 GRPO 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：真观测回灌防止长程想象误差累积；越早的段权重越大（后面还能纠）。</p>
+  <p class="foot">物理：不是一次性生成整段未来，而是每 K 帧预测一个短时世界 latent，立刻解码为航点并执行；执行后用真实相机观测重新编码，替换上一轮「想象的」latent。Stage 2 用多条在线 rollout 的段级后果训练动作决策。</p>
 </section>
 
 <section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">r_traj = 1/(1+‖a−a*‖)</div><p class="foot">物理：轨迹项：与专家路点的距离，越像越高。</p>
-<div class="eq">r_task = 1/(1+终点距目标)</div><p class="foot">物理：任务项：段末离目标越近越高。</p>
-<div class="eq">r_ref = log π_ref(a|s)</div><p class="foot">物理：参考项：别漂出 SFT 分布（KL 的奖励版）。</p>
-<div class="eq">r_j = γ^{j−1}(λ_traj r_traj+λ_task r_task+λ_ref r_ref)</div><p class="foot">物理：段级合成，早段权重更大。</p>
-<div class="eq">A_j = (r_j−mean_group)/std_group</div><p class="foot">物理：段级组相对优势；正→提高该段概率，负→降低。</p>
+  <h2>3. 架构与角色：谁预测世界、谁产出动作</h2>
+  <pre>闭环链条（每段 K 帧）
+  指令 l ──▶ 文本编码器 ψ ──▶ e_l
+  历史真实观测 ──▶ 视频 tokenizer E_vid ──▶ z_≤t
+  (e_l, z_≤t) ──▶ 自回归 Transformer pθ ──▶ 预测未来 latent ẑ_{t+1:t+K}
+                                           │
+                                           ▼
+                                     动作解码器 Dφ ──▶ 航点动作 a_{t:t+K-1}
+                                                           │
+                                                           ▼
+                                                     环境执行
+                                                           │
+                                     新真实观测 o_{t+1:t+K} ──▶ E_vid ──▶ z_{t+1:t+K}
+                                     用真实 latent 替换上下文中的 ẑ，进入下一段</pre>
+  <table>
+    <tr><th>模块</th><th>输入 → 输出</th><th>训练 / 冻结</th><th>角色</th></tr>
+    <tr><td>文本编码器 ψ</td><td>语言指令 token → <code>e_l [N_l,d_l]</code></td><td>通常在 Stage 1 作为骨干组件；具体冻结策略论文未单列</td><td>把语言指令变成世界预测的条件。</td></tr>
+    <tr><td>视频 tokenizer/VAE</td><td>真实观测段 → latent/离散 token；本页抽象为 <code>z [S_z,d_z]</code></td><td>预训练视频 VAE 提供视觉压缩；论文未报告 Stage 2 单独更新它</td><td>把像素观测压到可自回归预测的 latent 空间；也把真实观测回填。</td></tr>
+    <tr><td>自回归世界骨干 pθ</td><td><code>(e_l, z_≤t) → ẑ_{t+1:t+K}</code></td><td>Stage 1 用 <code>L_wm</code> SFT；Stage 2 部分参数参与 GRPO（官方支持全 backbone 或部分冻结脚本）</td><td>预测短时未来 latent 段；世界模型的主体。</td></tr>
+    <tr><td>动作解码器 Dφ</td><td><code>ẑ_{t+1:t+K} → a_{t:t+K-1}</code>（<code>[K,d_a]</code>）</td><td>Stage 1 用 <code>L_act</code> 监督；Stage 2 随策略一起参与（具体参数组以官方代码为准）</td><td>把预测的世界状态转换变成可执行航点；公开推理的 6D delta 接口在 README。</td></tr>
+    <tr><td>参考策略 π_ref</td><td>同一条件/动作段 → log-prob</td><td>冻结</td><td>Stage 2 的参考奖励 r_ref，防止世界 latent 漂离 SFT 先验。</td></tr>
+    <tr><td>在线环境/回放</td><td>航点动作 → 新观测与评测成功</td><td>不训练；有模拟器和真机</td><td>提供真实观测与任务结果；Stage 2 可在线模拟器 rollout。</td></tr>
+  </table>
+  <p class="foot">官方代码结构：README 把 Stage 1 分成 backbone（<code>train/train.py</code>）与 action decoder（<code>train/action_decoder/</code>）两条训练线；Stage 2 在 <code>action_aware_grpo/</code>，提供 full-backbone 与 partial-freeze（<code>run_stageb_partialfreeze.sh</code>）脚本。论文明确 GRPO 为 8B backbone 省显存时冻结前五个模型 chunk。</p>
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">按论文 §4.2–4.3 重建；无官方代码。</p>
-  <pre><code>def worldvln_step(model, segs, goal, gamma, lam):
-    # 物理：同一 goal 下比较哪段走得更好
-    R = []
-    for j, seg in enumerate(segs, start=1):
-        r_traj = 1/(1+dist(seg.a, seg.a_star))    # 像专家
-        r_task = 1/(1+dist(seg.end, goal))        # 到目标
-        r_ref  = logp_ref(seg.a, seg.s)           # 别漂
-        R.append(gamma**(j-1)*(lam.traj*r_traj + lam.task*r_task + lam.ref*r_ref))
-    R = tensor(R)
-    A = (R - R.mean()) / (R.std() + 1e-8)         # 组相对优势（无 critic）
-    loss = -min(ratio*A, clip(ratio, .8, 1.2)*A).mean()
-    model.update(loss)</code></pre>
+  <h2>4. 数据流与张量形状</h2>
+  <p>论文的训练样本是一条指令 + 一段第一视角导航视频：1 个初始帧 + 3 个 K=16 帧未来段，总计 49 帧；视频 tokenizer 的时间压缩比为 4，因此每个 16 帧段对应 4 个 latent 时间步。具体 token 网格/隐藏宽度论文未公开，下表只定义接口符号。</p>
+  <pre>训练样本（Stage 1）：
+  l、视频序列 {o0, o1:16, o17:32, o33:48} → 分段 latent {z0, z1:16, z17:32, z33:48}
+  L_wm：用真实历史 latent 预测每个未来 latent 段
+  L_act：用真实未来视频的 latent 训练 Dφ → 专家航点
+
+Stage 2（Action-aware GRPO）：
+  case（指令、起终点、初始观测）→ G=4 条在线自回归 rollout
+  每条 rollout 有 n 个决策段；第 j 段：
+    ẑ_j → a_j [K,d_a] → 执行 → 观测 o_{j+1} → 真实 z_{j+1}
+  段奖励 r_j^(i)=γ^(j−1)(λ_traj r_traj + λ_task r_task + λ_ref r_ref)
+  同一段 j 的 G 个 r 组内标准化 → A_j^(i)；clipped GRPO 更新策略</pre>
+  <table>
+    <tr><th>符号</th><th>含义</th></tr>
+    <tr><td><code>K</code></td><td>每段未来帧数；论文 K=16；tokenizer 压缩比 4，因此 latent 时间步为 4。动作段 <code>a [K,d_a]</code>。</td></tr>
+    <tr><td><code>H,W,C</code></td><td>第一视角观测图像的高、宽、通道数。论文不在此页给驱动分辨率；官方推理默认彩色图像输入。</td></tr>
+    <tr><td><code>S_z,d_z</code></td><td>世界 latent/token 段的 token 数与特征宽度；论文未给具体值。本文用 <code>[S_z,d_z]</code> 表示动作解码器的输入抽象。</td></tr>
+    <tr><td><code>N_l,d_l</code></td><td>语言指令 token 数与文本特征宽度。</td></tr>
+    <tr><td><code>K,d_a</code></td><td>动作段的时间长度与单步航点动作维；论文的动作格式依基准；官方在线服务输出 6 维 delta 动作。</td></tr>
+    <tr><td><code>G,n</code></td><td>每个 case 的在线 rollout 数 G=4；每条 rollout 的决策段数 n；<code>j=1..n</code> 是决策段索引。</td></tr>
+    <tr><td><code>r_traj,r_task,r_ref</code></td><td>第 j 段对专家轨迹的相似度、终到目标的进展、参考策略的 log-prob；每个 rollout 一个标量，组成 <code>[G]</code>。</td></tr>
+    <tr><td><code>A_j^(i)</code></td><td>第 i 条 rollout 在第 j 段的优势；论文按同段 j 的 G 条做组归一化，再乘 <code>γ^(j−1)</code>，<code>γ=0.9</code>。</td></tr>
+    <tr><td><code>B</code></td><td>Stage 1 的 batch；论文报告的视频/动作训练 batch 配置与 Stage 2 不同，不能混用。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>5. 结果数字</h2>
-  <ul><li>导航成功率提升（论文表格）</li><li>λ/γ/G/J 数值未给</li></ul>
+  <h2>5. 关键公式与物理意义</h2>
+  <div class="eq">Eq.(3)  ẑ_{t+1:t+K} ~ p_θ(· | e_l, z_≤t)</div><p class="foot">物理：世界骨干在文本指令和真实历史 latent 条件下预测下一段未来 latent；不是一次性生成整条长视频。</p>
+  <div class="eq">Eq.(4)  a_{t:t+K−1}=D_φ(ẑ_{t+1:t+K})</div><p class="foot">物理：动作解码器把世界 latent 段翻成航点；π 的 action 不是另一层世界模型标签。</p>
+  <div class="eq">Eq.(5)  z_{t+1:t+K}=E_vid(o_{t+1:t+K})，Eq.(6) 上下文 ← 真实 z</div><p class="foot">物理：动作执行后，用真实观测的 latent 替换模型自己生成的 latent；否则自回归误差会在下一步继续累积。</p>
+  <div class="eq">Eq.(7)  L_wm=−Σ log p_θ(z_{t+1:t+K} | e_l, z_≤t)</div><p class="foot">物理：Stage 1 用真实导航视频做 latent 预测的下一段监督；目标是让视频先验落到指令条件导航动力学。</p>
+  <div class="eq">Eq.(8)  L_act=Σ‖D_φ(E_vid(o_{t+1:t+K}))−a*_{t:t+K−1}‖</div><p class="foot">物理：用真实视频段的 latent 监督动作解码器；对齐推理时 Dφ 的输入接口。动作侧与视频 latent 侧在 Stage 1 分别训练。</p>
+  <div class="eq">Eq.(9)  r_j^(i)=γ^(j−1)(λ_traj r_traj,j + λ_task r_task,j + λ_ref r_ref,j)</div><p class="foot">物理：越早的决策影响越长未来，因此乘 γ^(j−1)（论文 γ=0.9）；三个权重分别为 0.3、1.3、0.03。</p>
+  <div class="eq">Eq.(10)  r_traj=1/(1+‖a−a*‖)，Eq.(11)  r_task=1/(1+‖endpoint−target‖₂)</div><p class="foot">物理：局部像专家 + 整条 rollout 是否接近目标；参考奖励 Eq.(12) 为 log π_ref(a|历史,语言)，防止策略过度偏离 SFT 世界先验。</p>
+  <div class="eq">Eq.(13)  A_j^(i)=γ^(j−1)(r_j^(i)−μ_j)/(σ_j+ε)；J=E[min(ρA, clip(ρ)A)]</div><p class="foot">物理：每段在同条件 G 条 rollout 内比较，再按时间衰减；PPO（Proximal Policy Optimization，近端策略优化）/GRPO 式裁剪限制更新幅度。奖励是 per-segment 的，故同一段的优势只归到该段动作。</p>
 </section>
 
 <section>
-  <h2>6. 坑与边界</h2>
-  <ul><li>需要在线模拟器与真观测同步</li><li>距离范数与 a* 定义论文未逐字写明</li><li>组内奖励方差大时优势噪声大</li></ul>
+  <h2>6. 核心代码（重建）</h2>
+  <p class="foot">以下按论文 §4.1–4.2 与 Eq.(3)–(13) 重写；函数名/返回类型为教学接口，不是官方源码逐行复制。官方实现见 §10。</p>
+  <pre><code># 单 case；K=16 帧/段；G=4；latent 段抽象为 tokens [S_z,d_z]；动作段 [K,d_a]。
+def encode_latent(tokenizer, obs_seg):
+    # 输入：obs_seg [K,H,W,3]（单段）；也接受批量 [B,K,H,W,3]；tokenizer 为预训练视频 VAE/离散 tokenizer
+    # 输出：z_seg [S_z,d_z]（或批量 [B,S_z,d_z]）；动作解码器/world backbone 的条件
+    return tokenizer.encode(obs_seg)
+
+def stage1_world_loss(backbone, text_encoder, tokenizer, batch):
+    # 输入：batch 含 instructions、obs 的 3 个未来段；obs [B,K,H,W,3]
+    # 输出：L_wm 标量；只更新 world backbone（Stage 1 的其中一条训练线）
+    # 为什么：将视频先验落到「按导航指令预测未来 latent」的分布
+    # 用途：Stage 1 SFT；与动作解码器训练分开
+    e_l = text_encoder(batch['instruction'])             # [B,N_l,d_l]
+    L = 0.0
+    for seg in batch['future_segments']:
+        z = encode_latent(tokenizer, seg)               # [B,S_z,d_z]
+        L += backbone.next_segment_nll(e_l, z)           # -log pθ(z_next | z_ctx)
+    return L
+
+def stage1_act_loss(decoder, tokenizer, batch):
+    # 输入：decoder Dφ；真实未来视频段 [B,K,H,W,3]；专家动作 [B,K,d_a]
+    # 输出：L_act 标量；只更新动作解码器
+    # 为什么：让 Dφ 学会从真实世界 latent 恢复航点，对齐推理输入
+    # 用途：Stage 1 动作解码器 SFT；动作目标来自专家轨迹
+    z_true = encode_latent(tokenizer, batch['future_segment'])  # [B,S_z,d_z]
+    a_hat = decoder(z_true)                                      # [B,K,d_a]
+    return l1(a_hat, batch['expert_action'])
+
+def rollout_group(policy, env, case, cfg):
+    # 输入：policy=(backbone, decoder)、模拟器 env、case(指令、起终点、初始观测)；G=4
+    # 输出：actions [G,n,K,d_a]；轨迹/最终位置等信息供 reward 用
+    # 为什么：Stage 2 要比较同一 case 的多条真实闭环后果，而不是单条 SFT 标签
+    # 用途：在线 rollout 采集；world latent 在每段后由真实观测刷新
+    e_l = policy.text_encoder(case.instruction)          # [N_l,d_l]
+    z_ctx = encode_latent(policy.tokenizer, case.obs0)   # 初始真实 latent
+    actions = []
+    for g in range(cfg['G']):
+        context = z_ctx
+        traj = []
+        for j in range(cfg['n_segments']):
+            z_hat = policy.backbone.sample_next(e_l, context)      # [S_z,d_z]
+            a_seg = policy.decoder(z_hat)                         # [K,d_a]
+            env.step(a_seg)                                       # 执行航点段
+            obs_next = env.get_observation()                      # [K,H,W,3]
+            z_real = encode_latent(policy.tokenizer, obs_next)    # 真实 latent
+            context = replace_last(context, z_real)               # 用 z_real 替换 z_hat
+            traj.append(a_seg)
+        actions.append(stack(traj))                               # [n,K,d_a]
+    return stack(actions)                                        # [G,n,K,d_a]
+
+def segment_reward(actions, case, rollouts, ref_logp, cfg):
+    # 输入：actions [G,n,K,d_a]；case 的专家动作/目标；rollouts 的最终位置；ref_logp [G,n]
+    # 输出：r [G,n]；先按段算，再交给组内标准化
+    # 为什么：世界模型 RL 的目标是动作后果，而不是像素重建；轨迹/任务/参考三种信号分别约束
+    # 用途：Action-aware GRPO 的 segment reward
+    G, n = actions.shape[0], actions.shape[1]
+    r = zeros(G, n)
+    for g in range(G):
+        for j in range(n):
+            r_traj = 1.0/(1.0 + distance(actions[g,j], case.expert_action[j]))
+            r_task = 1.0/(1.0 + distance(rollouts[g].endpoint, case.target))
+            r_ref = ref_logp[g,j]
+            r[g,j] = cfg['gamma']**j                  # 代码 j 从 0 起；对应论文 1-index 的 j−1
+            r[g,j] *= (0.3*r_traj + 1.3*r_task + 0.03*r_ref)
+    return r
+
+def action_aware_grpo_loss(policy, rollouts, r, logp_old, cfg):
+    # 输入：rollouts 的旧行为 log-prob [G,n]；r [G,n]；当前策略
+    # 输出：标量 GRPO loss；只更新 policy（backbone/decoder 的具体参数组按配置）
+    # 为什么：段级 group 比较让早期决策得到更大的时间折扣权重；参考奖励保住 SFT 世界先验
+    # 用途：Stage 2 的策略更新；不需要 value critic
+    adv = zeros(G, n)
+    for j in range(n):
+        mu = r[:,j].mean(); sd = r[:,j].std() + 1e-8
+        adv[:,j] = cfg['gamma']**j * (r[:,j] - mu) / sd      # [G]
+    logp_new = policy.logprob_actions(rollouts.actions, rollouts.contexts)  # [G,n]
+    ratio = (logp_new - logp_old).exp()                       # [G,n]
+    clipped = ratio.clamp(1-cfg['clip'], 1+cfg['clip'])
+    return -torch.minimum(ratio*adv, clipped*adv).mean()
+
+def main_stage2(policy, ref_policy, env, cases, cfg):
+    # 输入：初始化自 Stage 1 的 policy、冻结参考、模拟器、case 集
+    # 输出：更新后的策略；参考/环境不更新
+    # 为什么：Stage 2 在在线后果上做 Action-aware GRPO；不是把 Stage 1 的 NLL 再跑一遍
+    # 用途：论文 §4.2.2 的 GRPO 阶段；G=4，clip=0.02，γ=0.9
+    opt = AdamW(policy.parameters(), lr=8e-7)              # 官方 GRPO 设置
+    for case in cases:
+        rollouts = rollout_group(policy, env, case, cfg)    # [G,n,K,d_a]
+        old_logp = policy.logprob_actions(rollouts.actions,
+                                          rollouts.contexts).detach()  # [G,n]
+        ref_logp = ref_policy.logprob_actions(rollouts.actions,
+                                              rollouts.contexts).detach()  # [G,n]
+        r = segment_reward(rollouts.actions, case, rollouts.rollout_data,
+                           ref_logp, cfg)                   # [G,n]
+        loss = action_aware_grpo_loss(policy, rollouts, r, old_logp, cfg)
+        opt.zero_grad(); loss.backward(); opt.step()</code></pre>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="warn">L2：论文 §4.2–4.3；代码为依论文重建。</div>
-  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+  <h2>7. 训练与更新边界</h2>
+  <table>
+    <tr><th>阶段 / 对象</th><th>更新</th><th>冻结 / 条件</th><th>说明</th></tr>
+    <tr><td>Stage 1 世界骨干</td><td>pθ 做 <code>L_wm</code> 自回归 latent 预测</td><td>视频 tokenizer/VAE 由预训练提供；论文未把其列为本阶段独立训练对象</td><td>把视频先验落在指令-导航视频的短时未来预测上。</td></tr>
+    <tr><td>Stage 1 动作解码器</td><td>Dφ 做 <code>L_act</code> 专家动作监督</td><td>与 backbone 分开训练；视觉里程计/视频解码器特征用于初始化</td><td>动作头学习 <code>latent transition → waypoint</code>。</td></tr>
+    <tr><td>Stage 2 Action-aware GRPO</td><td>更新策略（world backbone 的可训练部分 + 动作路径，按官方配置）</td><td>π_ref 冻结；首五 chunk 可冻结（8B backbone 省显存）；官方另有 full-backbone 脚本</td><td>用 G=4 在线 rollout 的段级奖励；不是有 critic 的 PPO，也没有显式 value network。</td></tr>
+    <tr><td>环境 / 参考</td><td>不更新</td><td>环境执行产生真实观测；参考 π_ref 只供奖励/概率比</td><td>Stage 2 需要模拟器或真实执行循环；真机零样本迁移是评测，不是 Stage 2 训练。</td></tr>
+  </table>
+  <p>官方附录配置：Action-aware GRPO 最大 3000 iteration、lr=8×10⁻⁷、PPO（Proximal Policy Optimization，近端策略优化）比率裁剪 0.02、grad clip 0.5、G=4、γ=0.9、奖励权重 (0.3,1.3,0.03)，视频 batch 1、最大 token 长度 20,480；8B world backbone 在省显存设置中冻结前 5 个 chunk。部分冻结与全 backbone 训练的具体表现、以及动作解码器是否在配置中更新，以官方 README/脚本为准。</p>
+</section>
+
+<section>
+  <h2>8. 结果数字</h2>
+  <table>
+    <tr><th>基准</th><th>结果</th></tr>
+    <tr><td>UAV-Flow-Sim Fixed / Open</td><td>平均成功率 <b>79.12% / 78.02%</b>；比最强基线高 19.78 / 15.38 个百分点。</td></tr>
+    <tr><td>IndoorUAV-VLA（full test）</td><td>成功率 <b>41.76%</b>，NDTW（Normalized Dynamic Time Warping，归一化动态时间规整）13.48%；Hard split SR 41.19%。</td></tr>
+    <tr><td>自回归 vs 全序列 SFT（消融）</td><td>UAV-Flow +7.70 SR 点；IndoorUAV +5.70 SR 点。</td></tr>
+    <tr><td>真机</td><td>只在模拟器训练，零样本部署到室内/室外 UAV；只能作为定性/受控环境证据，不是全场景泛化保证。</td></tr>
+  </table>
+  <p class="foot">结果来自论文 Table 1–2、§5.1、§5.3；NDTW（Normalized Dynamic Time Warping，归一化动态时间规整）衡量预测轨迹与参考路径的时序对齐。论文报告的是完整系统；单看 Action-aware GRPO 的贡献见其消融/分析。</p>
+</section>
+
+<section>
+  <h2>9. 坑与边界</h2>
+  <ul>
+    <li><b>不是生成完整视频：</b>WorldVLN 的目标是短时 latent 世界过渡 + 航点动作；把它当“全序列视频规划器”会误读。</li>
+    <li><b>真实观测替换预测 latent 是闭环关键：</b>如果自回归上下文继续吃模型生成的 ẑ，误差会累积；论文在 Stage 2 rollouts 也强制未来帧不提供给模型，执行后才刷新真实观测。</li>
+    <li><b>奖励混合了专家轨迹与全局任务：</b>r_traj 是局部专家距离，r_task 是终点任务进展；不能把它们合成单一路径监督。参考奖励是交叉熵式的 log π_ref，不是额外 critic。</li>
+    <li><b>GRPO 的段级信用：</b>同一 case 的 G=4 条 rollout 在每段分别比较，再乘 γ^(j−1)；如果忽略时间衰减或把整条轨迹只给一个奖励，就改变算法。</li>
+    <li><b>部分冻结：</b>8B world backbone 可冻结前五个 chunk；官方也提供 full-backbone 训练脚本。不要假设所有 Stage 2 实验都是同一参数组。</li>
+    <li><b>真机/长程限制：</b>论文自陈短程导航为主、长程 VLN 仍待验证；真机推理依赖地面服务器，算力不允许全机载。</li>
+    <li>页面代码按论文重建；官方代码中的具体 token 形状、训练器实现、配置与部分冻结参数组以仓库为准。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>10. 证据级别与官方代码</h2>
+  <div class="warn">L3：论文 §3–§5、Eq.(3)–(13)、Appendix A.3–A.5；官方项目页与 <a href="https://github.com/EmbodiedCity/WorldVLN.code">EmbodiedCity/WorldVLN.code</a> 已核查（2027-01-01），README 包含自回归推理、Stage 1 训练与 Stage 2 Action-aware GRPO。页面伪代码仍为依论文重建。</div>
+  <ul>
+    <li><a href="https://arxiv.org/abs/2605.15964">论文 arXiv:2605.15964</a>；<a href="https://embodiedcity.github.io/WorldVLN/">项目页</a>；<a href="https://github.com/EmbodiedCity/WorldVLN.code">官方代码</a>；官方权重在 Hugging Face。</li>
+    <li>官方 Stage 1：<code>train/train.py</code>、<code>train/action_decoder/</code>；Stage 2：<code>action_aware_grpo/</code>、<code>run_stageb_full.sh</code>、<code>run_stageb_partialfreeze.sh</code>；推理：<code>infer/server.py</code>。</li>
+  </ul>
+  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型的 RL 后训练实现版</a></p>
+</section>
+
+<section>
+  <h2>11. 缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文全称</th><th>中文</th></tr>
+    <tr><td>VLN</td><td>Vision-Language Navigation</td><td>视觉-语言导航</td></tr>
+    <tr><td>WAM</td><td>World Action Model</td><td>世界动作模型</td></tr>
+    <tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作</td></tr>
+    <tr><td>VAE</td><td>Variational Autoencoder</td><td>变分自编码器</td></tr>
+    <tr><td>SFT</td><td>Supervised Fine-Tuning</td><td>监督微调</td></tr>
+    <tr><td>GRPO</td><td>Group Relative Policy Optimization</td><td>组相对策略优化</td></tr>
+    <tr><td>PPO</td><td>Proximal Policy Optimization</td><td>近端策略优化</td></tr>
+    <tr><td>MLP</td><td>Multi-Layer Perceptron</td><td>多层感知机</td></tr>
+    <tr><td>NDTW</td><td>Normalized Dynamic Time Warping</td><td>归一化动态时间规整</td></tr>
+  </table>
 </section>
 </div>
 </body>
