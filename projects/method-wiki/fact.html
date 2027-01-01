@@ -10,8 +10,8 @@
 <div class="wrap">
 <header class="hero">
   <h1>FACT 精读：失败感知的因果世界-动作模型</h1>
-  <p class="sub">act-then-imagine：动作条件未来 + 进度价值；失败样本掩动作、保留后果；两阶段推理 + best-of-N</p>
-  <p class="meta">L3（论文 + 官方代码） · arXiv:2608.10232 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <p class="sub">act-then-imagine · 共享因果扩散 Transformer 同时学动作、价值与未来 · 干净动作槽 G 隔离世界分支 · 失败样本只掩动作模仿、保留后果监督 · 两阶段推理与可选 best-of-N</p>
+  <p class="meta">L3（论文 + 官方仓库核查；页面代码为重建） · arXiv:2608.10232 · <a href="https://github.com/Bariona/FACT" style="color:#bcd6ef">官方代码：Bariona/FACT</a> · 核查日期 2027-01-01</p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
@@ -27,80 +27,341 @@
   <a href="data-loops.html">闭环数据</a>
 
 </nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>失败 rollout 通常被丢；但失败里也含「动作→坏后果」的信息。</td></tr><tr><td class="q">② 问题的价值</td><td>若失败也能学，数据利用率大幅提高，且学到的价值函数可用于选动作。</td></tr><tr><td class="q">③ 为什么能解决</td><td>失败的动作不该被模仿（mask 掉动作损失），但后果预测与进度价值仍可学；进度的成功/失败目标设计成可监督。</td></tr><tr><td class="q">④ 怎么解决</td><td>三路损失 <code>L_s=w_aL_a+w_vL_v+w_IL_I</code>（成功）/ <code>L_f=w_vL_v+w_IL_I</code>（失败，动作项被 mask，w_a=20）；Eq.6 价值目标；推理 best-of-N 用 value 选。</td></tr></table></div>
-
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>世界-动作模型（World-Action Model，WAM）通常用成功示范学动作，也想用未来预测增强动作；但失败 rollout 的动作不能当作行为目标。若只学成功数据，价值头会把「看起来不错的坏动作」估得过于乐观；若把失败动作也拿去模仿，会直接学坏策略。</td></tr><tr><td class="q">② 问题的价值</td><td>失败轨迹本身含有稀缺信息：执行某个动作后，真实未来会发生什么、任务进展会怎样下降。只要把「动作生成」和「动作条件化的后果预测」拆开，失败数据就能教模型后果，而不污染策略；推理时还能只生成动作，或按需多采样少量候选来排序，算力可调。</td></tr><tr><td class="q">③ 为什么能解决</td><td>把序列显式分成带噪动作槽 A（Action）与干净动作槽 G（Ground-truth action），让世界侧只看见 G、A 又看不见 G。这样训练时未来视频和价值由真实动作条件化，失败样本即使屏蔽动作损失，仍能监督真实未来和更低的任务进展。A 与 G 共享一个因果 Transformer 主干，未来预测的梯度仍能通过主干影响动作分支。</td></tr><tr><td class="q">④ 怎么解决</td><td>以 Wan2.2 视频扩散 Transformer 为共享主干，加入机器人状态/动作/价值 token 与每层低秩前馈网络（Feed-Forward Network，FFN）适配器；用 flow matching 联合去噪动作、未来状态、价值和未来视频。失败回合只把动作模仿损失乘 0，未来和价值损失保留；价值目标按失败事件下调。推理先解动作槽，再把干净动作填入 G，去噪价值（必要时再加视频），最后可用 N 个候选的价值排序。</td></tr></table></div>
 
 <section>
-  <h2>1. 定位</h2>
-  <p>FACT 把「该模仿什么」和「该预测什么」分开：失败轨迹的动作不学，但失败的后果（未来视频、进度价值）要学——所以价值头能识别坏动作。</p>
+  <h2>1. 定位与证据口径</h2>
+  <p>FACT（Failure-Aware Causal Training，失败感知因果训练）不是「先生成未来视频、再反推动作」的视频优先系统，也不是把动作网络和世界网络完全分开的 Mixture-of-Transformers（MoT）。它让一个共享视频扩散 Transformer 同时解开动作、价值与未来，且用<strong>因果顺序</strong>把「动作生成」与「动作造成的后果」隔开。最重要的不是四个头并列，而是它们各自能看见谁。</p>
   <table>
-    <tr><th>项</th><th>值</th></tr>
-    <tr><td>骨干</td><td>Wan2.2-5B 初始化；动作 adapter + 共享 DiT</td></tr><tr><td>动作块</td><td>H=48；未来帧偏移 [0,H/4,H/2,3H/4,H]</td></tr><tr><td>损失权重</td><td>w_a=20，w_v=w_I=1；λ_fail=1</td></tr><tr><td>结果</td><td>RoboTwin Clean/Rand. 平均提升（论文表 1）</td></tr>
+    <tr><th>项</th><th>内容</th></tr>
+    <tr><td>模型类型</td><td>因果世界-动作模型：一个扩散 Transformer 联合建模动作条件化的未来视频、任务进展价值和附加的未来本体状态。</td></tr>
+    <tr><td>主干</td><td>WAN2.2-5B 视频扩散 Transformer（官方 README 用 Wan2.2-TI2V-5B-Diffusers 权重）；有冻结的变分自编码器（Variational Autoencoder，VAE）、文本条件、机器人 token 编解码器与每层动作适配器。</td></tr>
+    <tr><td>动作输出</td><td>动作 chunk 长度 H=48，动作维 d_a=14；具体通道由 RoboTwin 的动作模板定义，官方 config 只给出维度 14。失败回合的动作项被掩掉。</td></tr>
+    <tr><td>价值输出</td><td>对动作条件化未来任务进展的标量预测；论文是 [0,1] 的 progress，官方代码用剩余进度分数并训练成归一化值。</td></tr>
+    <tr><td>失败样本</td><td>失败动作不供动作模仿；真实失败未来与降低后的价值目标继续训练世界侧。官方还利用失败标记额外计算 next-state 监督。</td></tr>
+    <tr><td>推理</td><td>Stage 1 先只去噪动作；若要排序或后果预测，Stage 2 用 Stage 1 的干净动作当作 G，去噪价值，未来视频是可选项。论文默认 20 个 flow-Euler 步。</td></tr>
+    <tr><td>官方证据</td><td><a href="https://github.com/Bariona/FACT">Bariona/FACT</a>，Apache-2.0；GitHub main 在 2027-01-01 核查为 commit <code>5b299a2</code>，README 标明模型/数据/训练/推理/RoboTwin 评测流水线。论文与官方代码存在若干差异，见 §10。</td></tr>
+    <tr><td>证据级别</td><td>L3：论文全文、官方轨迹/权重/代码均可核查；下方页面代码按论文 Eq.(5)–(10) 与官方接口重建，不是逐行源码复制。</td></tr>
   </table>
-<h3>Marr 三层</h3>
+  <h3>Marr 三层</h3>
   <table>
     <tr><th>层级</th><th>内容</th></tr>
-    <tr><td>L1 计算理论</td><td>利用失败数据同时提升策略与后果预测；约束：失败动作不可模仿，但失败后果有信息量。</td></tr>
-    <tr><td>L2 表征与算法</td><td>表征：token 序列 [P_ref‖A_pred‖G_gt‖V‖I]，V/I 只看干净 G；算法：act-then-imagine + 失败掩码 + 进度价值目标。</td></tr>
-    <tr><td>L3 实现</td><td>Wan2.2-5B；H=48；w_a=20、w_v=w_I=1；两阶段推理 + best-of-N。</td></tr>
+    <tr><td>L1 计算理论</td><td>细粒度操作中，小动作偏差会在关键接触阶段放大；因此需要知道「我选的这串动作让世界怎样变化、任务进展还剩多少」。失败轨迹是唯一直接展示坏后果的数据，但坏动作不能当作行为示范。天然约束是推理要低延迟，不能每次都先完整生成视频再动作。</td></tr>
+    <tr><td>L2 表征与算法</td><td>把动作、价值、未来视频放进同一个扩散序列，但用两份动作 token 做因果因子化：带噪 A 供动作去噪，干净 G 供世界侧条件化。失败样本仅掩 A 的监督；价值目标失败时下调；两阶段采样将「取动作」和「评估后果」分开。</td></tr>
+    <tr><td>L3 实现</td><td>WAN 视频扩散 Transformer（Diffusion Transformer，DiT）+ 机器人向量编码器/解码器 + FFN adapter rank 1024；单 AdamW、两组 lr（主干 2e-5、动作相关 2e-4）；官方损失权重 1.0/10.0/0.4/0.4；默认 action chunk 48、推理 20 步。</td></tr>
   </table>
-  </section>
+</section>
 
 <section>
   <h2>2. 流程图</h2>
-  <div class="svgbox"><img src="fact-flow.svg" alt="FACT 精读：失败感知的因果世界-动作模型 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：失败教「后果」，不教「动作」；价值头因此能识别坏动作。</p>
+  <div class="svgbox"><img src="fact-flow.svg" alt="FACT 精读：失败感知的因果世界-动作模型流程图" style="max-width:100%"></div>
+  <p class="foot">物理：先得到策略动作，再用「实际执行的动作」去问世界会怎样；失败轨迹可以告诉模型坏动作的后果，但不被当作要模仿的动作。推理时动作不必等待未来视频生成。</p>
 </section>
 
 <section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">Eq.(2)  p(o&#x27;,v|o,l,a)</div><p class="foot">物理：动作条件的世界分支：这个动作导致什么。</p>
-<div class="eq">Eq.(3)  p_t=G_t/G_T（均匀奖励 t/T）</div><p class="foot">物理：跨 episode 可比的进度。</p>
-<div class="eq">Eq.(6)  成功 v=p_{t+H}；失败 clip(p−λ_fail,0,1)</div><p class="foot">物理：失败动作的进度目标下调（λ_fail=1）。</p>
-<div class="eq">Eq.(8/9)  成功三路损失；失败只保留价值+未来</div><p class="foot">物理：行为与后果解耦。</p>
-<div class="eq">Eq.(10)  a*=argmax_k V(o,l,a^(k))</div><p class="foot">物理：推理期用价值给候选打分。</p>
+  <h2>3. 架构与角色：共享主干，分支可见性不同</h2>
+  <pre>官方训练 token 顺序（单样本）
+  [ 当前状态 | 参考图像 latent | 带噪动作 A | 干净动作 G | 带噪未来状态 | 带噪价值 | 带噪未来视频 ]
+       P_state       P_ref            A             G             future_state      value        I
+
+  同一个 Wan 因果 Transformer 主干 + 机器人 token 编解码器 + 每层 robot-FFN adapter
+  输出：动作速度、未来状态速度、价值速度、未来视频速度</pre>
+  <table>
+    <tr><th>模块</th><th>输入 → 输出</th><th>是否训练</th><th>角色与边界</th></tr>
+    <tr><td>共享视频扩散 Transformer</td><td>参考图像 latent、带噪未来视频 latent、文本条件、机器人 token → 各模态速度/预测</td><td>联合训练所有 Transformer 参数；VAE 冻结</td><td>保留视频先验；未来/价值损失可以经共享主干影响动作分支。它不是独立的世界专家。</td></tr>
+    <tr><td>机器人向量编码器</td><td>状态 [1,14]、动作 [48,14]、未来状态 [1,14]、价值 [1,1] → 各投影到主干宽度</td><td>训练，属动作相关参数组</td><td>把连续控制量变成 token；状态与未来状态共用 14 维状态编码器，带噪动作与 G 共用动作编码器。</td></tr>
+    <tr><td>机器人向量解码器</td><td>主干隐藏态 → 动作 [48,14]、未来状态 [1,14]、价值 [1,1]</td><td>训练，属动作相关参数组</td><td>动作头服务于策略；价值头是动作条件化的进展预测，不是独立 critic；未来视频头由视觉输出投影得到。</td></tr>
+    <tr><td>FFN adapter</td><td>每层 FFN 后只加到机器人相关 token：14/动作/价值/状态与 G/A 槽</td><td>训练；rank=1024</td><td>给机器人 token 额外容量，同时保留预训练视频路径。论文称 lightweight；官方默认 rank 1024，不能理解为极小 LoRA。</td></tr>
+    <tr><td>VAE 与文本编码器</td><td>视频 ↔ latent；文本 → 条件 embedding</td><td>冻结/precomputed；VAE encode 在 no_grad 下</td><td>定义世界分支的视觉坐标系；不接收策略梯度。</td></tr>
+  </table>
+  <h3>训练时的因果可见性（Q 行看 K 列）</h3>
+  <table>
+    <tr><th>Query 段</th><th>可看见的段</th><th>关键限制</th></tr>
+    <tr><td>P（状态 + 参考 latent）</td><td>P</td><td>只读当前条件，不读任何未来或动作。</td></tr>
+    <tr><td>A（带噪动作）</td><td>P、A</td><td>A 是汇点；动作去噪只看当前条件与自身，不看干净 G。</td></tr>
+    <tr><td>G（干净动作）</td><td>P、G</td><td>G 不能看 A；否则「干净动作」的隐藏态会带上待去噪动作的信息，世界侧条件化被泄漏。</td></tr>
+    <tr><td>SV（未来状态 + 价值）</td><td>P、G、SV</td><td>不看 A，也不看未来视频 token I；未来状态和价值先形成动作条件化的预测。</td></tr>
+    <tr><td>I（带噪未来视频）</td><td>P、G、SV、I</td><td>不看 A；未来视频可以去噪以读取视频先验，但不把 A 当作条件。</td></tr>
+  </table>
+  <p class="foot">官方 <code>transformer_wa_casual.py</code> 的 <code>_build_teacher_forcing_mask</code> 用这五行规则构造上三角禁看掩码；推理 Stage 1 没有 G，只对 [P,A] 去噪动作；Stage 2 才把已求出的干净动作填入 G。</p>
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">仓库 Bariona/FACT：world_action_model/trainer/wa_casual_trainer.py（源码级）。</p>
-  <pre><code>action_loss_mask = batch[&#x27;action_loss_mask&#x27;]   # 1=成功, 0=失败
-def _masked_mean(loss, mask):
-    # 物理：失败样本动作项置零（Eq.9）
-    m = mask.reshape(-1)
-    return (loss*m).sum() / m.sum().clamp_min(1e-8)
-
-def fact_train_step(batch, model):
-    # 物理：动作只学成功；价值/未来全样本学
-    pred_action, pred_value, pred_future = model(batch)
-    L_act = _masked_mean(action_loss(pred_action, batch.a), action_loss_mask)
-    L_val = mse(pred_value, batch.value_target)     # Eq.6
-    L_fut = flow_mse(pred_future, batch.future_latents)
-    return 20.0*L_act + 1.0*L_val + 1.0*L_fut
-
-def fact_infer(obs, instruction, N=1):
-    # 物理：先出动作；需要时再评估后果
-    a = denoise_action(obs, instruction, steps=20)  # Stage 1
-    if N == 1: return a
-    cands = [denoise_action(obs, instruction) for _ in range(N)]
-    scores = [value_head(obs, instruction, c) for c in cands]  # Stage 2
-    return cands[argmax(scores)]                    # Eq.10</code></pre>
+  <h2>4. 数据流与张量形状</h2>
+  <pre>① 采样 episode：3 路 RGB（Red-Green-Blue，彩色图像）、当前本体状态 s_t、动作 chunk a、未来 s/H、进度标签 v、失败标记
+② 图像/视频 → 冻结 VAE → z_ref [1,1,Cz,hz,wz]（当前参考帧）；z_future [Fz−1,Cz,hz,wz]（未来帧）
+③ 动作/状态/未来状态/价值各自加噪 → 与 P、G 拼成 teacher-forcing 序列 → 共享 Transformer 预测速度
+④ 动作损失只在成功回合（action_loss_mask=1）；视频/未来状态/价值损失全部回合；失败样本价值目标更低
+⑤ 推理 Stage 1：P 条件下解出 a_hat [H,Da]；Stage 2：把 a_hat 放进 G，解价值（可选解未来视频）
+⑥ 若要 best-of-N：重复 ⑤ 的动作采样 N 次，再对每个候选跑 Stage 2 价值分支，按进程方向选择</pre>
+  <table>
+    <tr><th>符号</th><th>张量形状与含义</th></tr>
+    <tr><td><code>B</code></td><td>批维。以下为单样本形状，实际前向带 B。</td></tr>
+    <tr><td><code>H, Da</code></td><td>动作块长度 48、动作维 14；动作 token 是逐时间步的 14 维向量，所以 <code>a [B,H,Da]</code>。</td></tr>
+    <tr><td><code>s, s_future</code></td><td>当前与未来本体状态，<code>[B,1,14]</code>；论文只写 s_t ∈ R^d_s，官方 config 用 14 并经 state_mean/std 归一化。</td></tr>
+    <tr><td><code>v</code></td><td>标量任务进展/剩余进度；训练张量 <code>[B,1,1]</code>，经 value 统计归一化到 [-1,1]。</td></tr>
+    <tr><td><code>u, u_fail</code></td><td><code>u</code> 是 prompt embedding（语言条件）；<code>u_fail</code> 仅表示失败标签/掩码，不参与为额外网络输入。</td></tr>
+    <tr><td><code>z_ref, z_future</code></td><td>冻结 Wan VAE 的 latent：<code>z_ref [B,Cz,1,hz,wz]</code>、<code>z_future [B,Fz−1,Cz,hz,wz]</code>。Fz 由采样的 5 个时间点经时序 VAE 压缩得到，不是 48 帧逐帧 latent。</td></tr>
+    <tr><td><code>A, G</code></td><td>带噪动作与干净动作，均 <code>[B,48,14]</code>；G 是真实动作或 Stage 1 输出，不是另一个可学习策略。</td></tr>
+    <tr><td><code>I</code></td><td>带噪未来视频 latent，<code>[B,Cz,Fz−1,hz,wz]</code>；对应论文 Eq.(5) 的未来视频段，不是动作。</td></tr>
+    <tr><td><code>τ / sigma</code></td><td>flow 时间/噪声水平；<code>z_τ=(1−τ)z_0+τz_1</code>，<code>z_1</code> 是标准高斯噪声。官方 trainer 每个样本采样一个基础 sigma 后广播；论文 Eq.(7) 写的是逐模态期望。</td></tr>
+    <tr><td><code>P</code></td><td>前缀：当前状态 token、参考图像 latent patch token、文本条件。训练中不带未来信息。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>5. 结果数字</h2>
-  <ul><li>RoboTwin Clean/Rand. 平均提升（论文表 1）</li><li>失败数据减少未来幻觉（论文 §4.3 消融）</li></ul>
+  <h2>5. 关键公式与物理意义</h2>
+  <div class="eq">Eq.(4)  p_θ(o′_{t:t+K}, v_t(a_gt) | o_t, l, a_gt_{t:t+H})</div><p class="foot">物理：世界侧条件在「实际执行的动作」上，而不是待优化动作；这样失败轨迹的未来与低进展也能成为监督。</p>
+  <div class="eq">Eq.(5)  z = [z_ref ∥ z_pred_action ∥ z_gt_action ∥ z_value ∥ z_future]</div><p class="foot">物理：A 与 G 是两份动作表示。A 用来去噪动作，G 是只读的干净后果条件；训练可同时存在，推理时先用 A 得到动作，再用它填入 G。</p>
+  <div class="eq">Eq.(6)  v_t = p_{t+H}（成功）； clip(p_{t+H} − λ_fail·I_fail(t+H), 0, 1)（失败）</div><p class="foot">物理：失败事件使同一动作对应的目标进展更低；λ_fail=1、均匀进展奖励时 p_t=t/T。注意官方代码的进度方向和归一化不同，见 §10。</p>
+  <div class="eq">Eq.(7)  L_x = E‖u_θ^x(z_τ^x, τ; z) − (z_1^x − z_0^x)‖²，x∈动作、价值、视频</div><p class="foot">物理：每个模态都预测从干净数据指向噪声的速度；训练目标不是交叉熵，也不是只回归最终图像。价值分支学标量，动作分支学 14 维速度。</p>
+  <div class="eq">Eq.(8)–(9)  成功：L = w_a L_a + w_v L_v + w_I L_I；失败：L = w_v L_v + w_I L_I</div><p class="foot">物理：失败回合的 A 损失消失，但其未来/价值损失保留；分母只按有效成功样本归一化，全失败批次也不能除零。</p>
+  <div class="eq">Eq.(10)  a* = argmax_k V_θ(o_t, l, a^(k))  （论文的 progress 语义）</div><p class="foot">物理：同一个观测下多采动作，用动作条件化进展头挑最接近成功的候选。官方把该值实现为「剩余进度分数」，因此服务端用 argmin；不要混用 argmax/argmin，见 §10。</p>
+  <div class="eq">推理：a_hat = Stage1(P, A_noise)；v_hat = Stage2(P, G=a_hat, value_noise)</div><p class="foot">物理：Stage 1 完全不依赖未来视频；Stage 2 的后果预测只读干净 G。FACT 的值为导向排序不需要生成像素。</p>
 </section>
 
 <section>
-  <h2>6. 坑与边界</h2>
-  <ul><li>失败样本动作掩码的对象要选对</li><li>Stage 2 价值依赖干净动作条件化</li><li>w_a=20 的权重要按数据量调</li></ul>
+  <h2>6. 核心代码（按论文与官方接口重建）</h2>
+  <table>
+    <tr><th>代码解读项</th><th>内容</th></tr>
+    <tr><td>物理意义</td><td>动作 A 与后果条件 G 分工：A 产生可执行动作；G 让未来和价值在训练时接受真实动作条件，在推理时接受已选定动作。</td></tr>
+    <tr><td>为什么这么做</td><td>失败 rollout 的动作不能模仿，但其后果可学习；共享主干让后果损失反哺动作生成，注意力掩码防止未来条件泄漏进动作去噪。</td></tr>
+    <tr><td>方法出处</td><td>论文 §3.2–3.3、Eq.(5)–(10)；官方 <code>transformer_wa_casual.py</code>、<code>wa_casual_trainer.py</code> 与 <code>robotwin.py</code> 的接口和损失权重。</td></tr>
+    <tr><td>优势与代价</td><td>推理可只解动作，省掉世界分支；两个阶段共享网络，无独立 critic 网络。代价是训练序列同时容纳 A/G/未来/价值，掩码一旦写错就会泄漏或误伤；共享主干也意味着视觉损失会改动动作基座。</td></tr>
+  </table>
+  <pre><code># 形状标签：B 批；H=48；Da=14；Cz/Fz/hz/wz 由冻结 Wan VAE 决定。函数名为重建接口，不是官方逐行源码。
+def flow_noise(x0, sigma, gen):
+    # 输入：x0 为干净目标，任意形状 [B,...]；sigma 为基础流时间 [B,1,...]；gen 为随机数发生器
+    # 输出：x_tau、target、noise，均与 x0 同形；x_tau 是加噪样本，target=noise-x0 是速度目标
+    # 为什么：Eq.(7) 让网络预测从干净指向噪声的速度；若用均方误差（Mean Squared Error，MSE）直接回归 x0，网络头与采样器会不一致
+    # 用途：动作、未来状态、价值、未来视频四个模态共享同一训练形式
+    noise = torch.randn(x0.shape, generator=gen, device=x0.device, dtype=x0.dtype)
+    x_tau = sigma * noise + (1.0 - sigma) * x0
+    return x_tau, noise - x0, noise
+
+def encode_video(vae, clip, z_mean, z_inv_std):
+    # 输入：clip [B,3,T,H,W]（RGB 归一化后）；z_mean/z_inv_std [1,Cz,1,1,1] 为冻结 VAE 的 latent 统计
+    # 输出：z0 [B,Cz,Fz,hz,wz]；是未来视频分支的目标，不是图像像素
+    # 为什么：世界分支在压缩 latent 上省计算；VAE 不接收策略梯度，避免 encode 被未来损失改动
+    # 用途：生成 Eq.(7) 中视觉模态的干净目标 z0
+    with torch.no_grad():
+        z0 = vae.encode(clip).latent_dist.mode()
+        z0 = (z0 - z_mean) * z_inv_std
+    return z0
+
+def failure_value_target(p_after, failed, lam_fail):
+    # 输入：p_after [B,1,1] 为执行动作后的 [0,1] 进展；failed [B,1,1] 为 0/1 失败事件
+    # 输出：v_target [B,1,1]，失败时按 Eq.(6) 下调并夹到 [0,1]
+    # 为什么：价值学的是动作后果，不是事件发生前的历史回报；失败必须比正常进展更低
+    # 用途：价值回归标签；官方实现用剩余进度+惩罚再归一化，不等价于这里的方向，见 §10
+    return (p_after - lam_fail * failed).clamp(0.0, 1.0)
+
+def masked_mean(per_sample, mask, eps=1e-8):
+    # 输入：per_sample [B] 为每个样本损失；mask [B] 为 1 成功/0 失败（官方 action_loss_mask）
+    # 输出：标量损失；只在成功动作样本上平均，失败样本贡献 0
+    # 为什么：失败动作不应成为模仿目标；不能把失败损失计入动作分母，否则会稀释成功样本
+    # 用途：只用于动作模仿项；视频/价值/未来状态损失不做此掩码
+    return (per_sample * mask).sum() / mask.sum().clamp_min(eps)
+
+def build_optimizer(transformer, base_lr, action_lr):
+    # 输入：transformer 为完整共享主干加机器人模块；base_lr=2e-5，action_lr=2e-4 为官方默认
+    # 输出：单个 AdamW，内有两组 lr；不是两个独立优化器
+    # 为什么：运动/价值/状态 token 的编解码器与 adapter 需要更大步长，视频主干保持较小 lr
+    # 用途：训练所有 Transformer 参数；VAE/文本编码器不在这个优化器里
+    robot = ("state_encoder", "action_encoder", "action_decoder", "value_encoder",
+             "future_state_decoder", "value_decoder")
+    fast, slow = [], []
+    for name, param in transformer.named_parameters():
+        if not param.requires_grad:
+            continue
+        if name.startswith(robot) or ".robot_ffn_adapter." in name:
+            fast.append(param)
+        else:
+            slow.append(param)
+    groups = [{"params": slow, "lr": base_lr}, {"params": fast, "lr": action_lr}]
+    return torch.optim.AdamW(groups, betas=(0.9, 0.95), weight_decay=1e-4)
+
+def fact_train_losses(transformer, vae, batch, stats, weights, gen):
+    # 输入：transformer 为共享因果扩散网络；batch 含 action [B,48,14]、state [B,1,14]、future_state [B,1,14]、
+    #       value [B,1,1]、failure_mask [B]、prompt [B,L,D]、sigma [B]；weights 为官方四项权重
+    # 输出：total（标量）、四个分项 dict、各分支预测；总损失对一个 AdamW 反传
+    # 为什么：四个模态共享主干，但只有动作项受失败掩码；世界侧必须看见真实动作 G
+    # 用途：一个训练 step；不是分别训练两个网络
+    action = batch["action"]
+    state = batch["state"]
+    future_state = batch["future_state"]
+    value = batch["value_normalized"]
+    mask = batch["action_loss_mask"].reshape(-1)
+    z0 = encode_video(vae, batch["clip"], stats["z_mean"], stats["z_inv_std"])
+    z_ref, z_future = z0[:, :, :1], z0[:, :, 1:]
+    b = action.shape[0]
+    sigma_img = batch["sigma"].view(b, 1, 1, 1, 1)
+    sigma_act = batch["sigma"].view(b, 1, 1)
+    noisy_future, target_img, _ = flow_noise(z_future, sigma_img, gen)
+    noisy_action, target_action, _ = flow_noise(action, sigma_act, gen)
+    noisy_fs, target_fs, _ = flow_noise(future_state, sigma_act, gen)
+    noisy_value, target_value, _ = flow_noise(value, sigma_act, gen)
+    # 官方接口把掩码建在网络内部：A 是汇点；G 不看 A；SV/I 不看 A；SV 不看 I。
+    video_pred, action_pred, fs_pred, value_pred = transformer(
+        ref_latents=z_ref, noisy_latents=noisy_future,
+        timestep=batch["timestep"], encoder_hidden_states=batch["prompt"],
+        return_dict=False, action=noisy_action, gt_action=action,
+        state=state, future_state=noisy_fs, value=noisy_value)
+    visual_loss = ((video_pred[:, :, 1:] - target_img) ** 2).mean()
+    action_per = ((action_pred - target_action) ** 2).mean(dim=(1, 2))
+    action_loss = masked_mean(action_per, mask)
+    fs_loss = ((fs_pred - target_fs) ** 2).mean()
+    value_loss = ((value_pred - target_value) ** 2).mean()
+    parts = {"visual": visual_loss, "action": action_loss,
+             "future_state": fs_loss, "value": value_loss}
+    total = sum(weights[key] * loss for key, loss in parts.items())
+    return total, parts, {"action": action_pred, "value": value_pred}
+
+def sample_actions(transformer, state, z_ref, prompt, sigmas, n_candidates, stochastic):
+    # 输入：state [1,1,14]、z_ref [1,Cz,1,hz,wz]、prompt [1,L,D]；sigmas 长度为去噪步数+1；
+    #       n_candidates=N；stochastic=True 用随机微分方程（Stochastic Differential Equation，SDE）采样候选；
+    #       False 用确定性常微分方程（Ordinary Differential Equation，ODE）取默认动作
+    # 输出：action_hat [N,48,14]，仍处于归一化动作空间，尚未反归一化/加回状态
+    # 为什么：Stage 1 只需要 [P,A]，动作生成不等待未来视频；候选来自同一速度场，不是无约束搜索
+    # 用途：默认动作或 best-of-N 的候选；该函数不反传，策略/世界共享权重的训练已在上面完成
+    action = torch.randn(n_candidates, 48, 14, device=z_ref.device)
+    for step in range(len(sigmas) - 1):
+        t = sigmas[step]
+        drift = transformer.action_velocity(action=action, state=state.expand(n_candidates, -1, -1),
+                                             z_ref=z_ref.expand(n_candidates, -1, -1, -1, -1),
+                                             prompt=prompt.expand(n_candidates, -1, -1), timestep=t)
+        if stochastic:
+            action = action + (sigmas[step + 1] - sigmas[step]) * drift
+            action = action + (sigmas[step] - sigmas[step + 1]).sqrt() * torch.randn_like(action)
+        else:
+            action = action + (sigmas[step + 1] - sigmas[step]) * drift
+    return action
+
+def stage2_values(transformer, state, z_ref, prompt, actions, sigmas):
+    # 输入：actions [N,48,14] 为 Stage 1 的干净候选（填入 G 槽），其他前缀扩展成 N 份
+    # 输出：scores [N]；论文语义为进展，值越高越好；官方剩余进度语义则越低越好
+    # 为什么：价值分支只看 G 与值 token，不看带噪 A，也不需要解码未来视频
+    # 用途：best-of-N 排序；value-only 解码省掉视频生成开销
+    n = actions.shape[0]
+    value = torch.randn(n, 1, 1, device=actions.device)
+    for step in range(len(sigmas) - 1):
+        velocity = transformer.value_velocity(state=state.expand(n, -1, -1),
+                                               z_ref=z_ref.expand(n, -1, -1, -1, -1),
+                                               prompt=prompt.expand(n, -1, -1),
+                                               gt_action=actions, value=value, timestep=sigmas[step])
+        value = value + (sigmas[step + 1] - sigmas[step]) * velocity
+    return value.reshape(n)
+
+def fact_infer(transformer, state, z_ref, prompt, sigmas, n_candidates, do_score):
+    # 输入：n_candidates≥1；do_score=True 时需 N=1 或更多候选做 best-of-N；不返回任何伪造的中间网络输出
+    # 输出：selected_action [48,14]；scores [N]（未评分时为空 tensor）
+    # 为什么：先行动、后想象；动作-only 与 best-of-N 是同一套网络的两个推理阶段
+    # 用途：部署；Stage 1 先解动作，非评分模式直接返回第一个候选
+    actions = sample_actions(transformer, state, z_ref, prompt, sigmas, n_candidates, stochastic=n_candidates > 1)
+    if not do_score:
+        return actions[0], torch.empty(0, device=actions.device)
+    scores = stage2_values(transformer, state, z_ref, prompt, actions, sigmas)
+    best = int(scores.argmax().item())
+    return actions[best], scores
+
+def main():
+    # 训练：加载 Wan 初始化，构造 VAE/共享 Transformer/机器人头，并只冻结 VAE
+    vae = load_wan_vae("Wan2.2-TI2V-5B-Diffusers")
+    transformer = load_fact_transformer("Wan2.2-TI2V-5B-Diffusers")
+    optimizer = build_optimizer(transformer, base_lr=2e-5, action_lr=2e-4)
+    weights = {"visual": 1.0, "action": 10.0, "future_state": 0.4, "value": 0.4}
+    for batch in train_loader:
+        optimizer.zero_grad()
+        total, parts, _ = fact_train_losses(transformer, vae, batch, stats, weights, gen)
+        total.backward()
+        optimizer.step()
+    # 推理：sigmas 由 20 个 flow-Euler 步生成；可选 N 个候选，按价值分支排序
+    state, z_ref, prompt = prepare_one_observation(observation)
+    action, scores = fact_infer(transformer, state, z_ref, prompt, sigmas_20, n_candidates=4, do_score=True)
+    return denormalize_action(action, stats)
+</code></pre>
+  <p class="foot">官方默认权重实际为 visual 1.0、action 10.0、future_state 0.4、value 0.4；论文正文写 w_a=20、w_v=w_I=1，且没有把 future_state 列为主公式模态。页面代码采用官方默认权重来展示完整损失，复现论文数字时应按论文设置，复现仓库默认配置时以 config 为准。</p>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="ok">L3：论文 + 官方仓库训练器代码。</div>
-  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+  <h2>7. 损失与更新边界：共享主干，不共享可见性</h2>
+  <table>
+    <tr><th>参数/模块</th><th>被哪些损失更新</th><th>是否进入梯度图</th><th>边界说明</th></tr>
+    <tr><td>Wan 视频 Transformer 主干</td><td>视觉、动作、未来状态、价值四项联合反传</td><td>是，所有可训练参数</td><td>一个 AdamW；主干 lr=2e-5。不是世界模型单独训练后再接动作。</td></tr>
+    <tr><td>动作编码器/解码器</td><td>动作损失（失败回合被掩掉）；共享主干的其他损失经共享层间接影响</td><td>是</td><td>lr=2e-4；两套编码器分别给状态与动作；不能把失败动作送到动作解码器监督。</td></tr>
+    <tr><td>未来状态/价值头</td><td>未来状态 MSE、价值 MSE；所有回合</td><td>是</td><td>官方额外分支；论文主文虽未把它列进 Eq.(8)，trainer 和 config 均实现。</td></tr>
+    <tr><td>FFN adapter（每层）</td><td>四项损失经机器人 token 反传</td><td>是，rank=1024</td><td>只加在机器人相关 token 后，不替代独立世界专家；未来视频注意力能看到 G/SV，因此视觉损失可影响这些 token 的表示。</td></tr>
+    <tr><td>Wan VAE / 文本编码器</td><td>无</td><td>否；VAE no_grad 且 requires_grad=False</td><td>固定视觉 latent 坐标；T5（Text-to-Text Transfer Transformer）embedding 是预计算条件。</td></tr>
+    <tr><td>Stage 权重的流向</td><td>训练期四项同图；Stage 1/Stage 2 是推理阶段</td><td>推理不反传</td><td>Stage 2 不更新任何参数；价值排序不依赖未来视频解码。</td></tr>
+  </table>
+  <p class="foot">「联合训练」在这里指一个损失和、一次反向传播、一个优化器；不是动作网络和世界网络各自持有不同权重。共享主干与「世界侧看不到带噪 A」同时成立，二者不矛盾：对象是权重共享，数据是可见性隔离。</p>
+</section>
+
+<section>
+  <h2>8. 结果数字</h2>
+  <table>
+    <tr><th>设置</th><th>结果</th><th>对照/消融</th><th>来源</th></tr>
+    <tr><td>RoboTwin，50 任务（Clean/Rand/Avg）</td><td>86.3 / 84.9 / <b>85.6</b></td><td>加入失败数据后 88.4 / 86.6 / <b>87.5</b>；Motus 平均 87.8</td><td>论文 Table 1</td></tr>
+    <tr><td>真机已见 5 任务，平均成功率</td><td><b>82%</b>（无失败数据）→ <b>89%</b>（失败数据）→ <b>92%</b>（再加可选评分，N=4）</td><td>无失败数据但做评分：79%；π0.5：88%</td><td>论文 Table 2</td></tr>
+    <tr><td>真机未见 3 变体，平均成功率</td><td>67% → <b>77%</b> → <b>82%</b></td><td>π0.5：85%；Motus：62%</td><td>论文 Table 3</td></tr>
+    <tr><td>未来视频峰值信噪比（Peak Signal-to-Noise Ratio，PSNR），512 个留出样本</td><td>全部 22.82 → <b>26.00</b></td><td>失败 rollout 未来 19.51 → 25.92；成功未来 26.12 → 26.08</td><td>论文 Table 4</td></tr>
+    <tr><td>失败数据比例消融，三个 RoboTwin clean 任务</td><td>p=0% 到 100%：32.7% → <b>57.3%</b></td><td>p=100% 时失败数据约占训练集 45%</td><td>论文 §4.3 / Fig. 6</td></tr>
+    <tr><td>因果掩码/失败动作 Loss 消融</td><td>完整 82%；无因果掩码 77%；失败动作不掩 63%；无视频联合训练 58%</td><td>真机已见任务；说明三个设计分别起作用</td><td>论文 §4.3</td></tr>
+  </table>
+  <p class="foot">数字是论文表格口径，不能把可选的 best-of-N 当作常规推理成本。论文报告 4 个真机任务每任务 40 次试验；官方仓库主要释放 RoboTwin 流水线，真机完整复现仍受机器人平台与数据限制。</p>
+</section>
+
+<section>
+  <h2>9. 坑与边界</h2>
+  <ul>
+    <li><b>先行动、后想象，不是先想象再行动：</b>推理 Stage 1 的动作完全不看未来视频；若只返回动作，甚至不需要 Stage 2。动作侧的提升来自训练时共享主干受到的后果监督，不要写成「测试时先生成未来再反推动作」。</li>
+    <li><b>失败数据不是丢弃：</b>失败 rollout 仍监督真实未来、价值和额外未来状态；只屏蔽动作模仿项。把整个失败样本删掉，或把失败动作当正常模仿目标，都会改变方法本意。</li>
+    <li><b>A 与 G 的掩码容易写反：</b>A 只能看 P+A，G 只能看 P+G，SV 不看 A，I 不看 A。若世界侧看见带噪 A，训练与 Stage 2 的干净 G 条件不一致；若动作侧看见 G，动作去噪被监督答案泄漏。</li>
+    <li><b>价值方向必须和代码一起核对：</b>论文 Eq.(6) 是进展 p（越高越好），Eq.(10) 选 argmax；官方 value 实际是剩余进度分数加失败惩罚，归一化后服务端选 argmin。只照公式写 argmax，会与官方 checkpoint 的语义相反。</li>
+    <li><b>价值不是 Q 函数：</b>它预测的是动作后的任务进展（或剩余进度），不是累积回报，也没有独立的 critic 或 advantage。失败感知的价值只有在含失败后果训练后才适合排序；论文中仅加评分而不用失败数据时，平均成功率 79%，低于单样本的 82%。</li>
+    <li><b>未来视频监督是稀疏关键帧：</b>H=48 是动作 chunk 长度；视频监督用当前时刻加 H/4、H/2、3H/4、H 等采样偏移（官方 config 为 0/12/24/36/48 共 5 个时刻），不是 48 帧密集视频，也不是每个控制步生成一帧。</li>
+    <li><b>官方默认与论文主文有多处不一致：</b>损失权重、额外 future_state 头、价值方向和流时间采样均需按目标选择。要复现论文数字用论文配方；要复现仓库默认 checkpoint 用官方 config/源码。</li>
+    <li><b>共享不是全对称：</b>共享的是 Transformer 权重；可见性是单向的。不要用「一个模型联合训练」推导出「未来预测可以读策略动作的中间状态」。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>10. 证据级别与官方代码入口</h2>
+  <table>
+    <tr><th>证据</th><th>核查结果</th></tr>
+    <tr><td>论文</td><td><a href="https://arxiv.org/abs/2608.10232">arXiv:2608.10232</a>；本页读取 HTML 全文，方法 §3.1–3.3、附录实现细节、Table 1–4。</td></tr>
+    <tr><td>官方仓库</td><td><a href="https://github.com/Bariona/FACT">Bariona/FACT</a>；核查 commit <code>5b299a2059f00c043fedc5c9dd17bf43fa14cbec</code>（2026-09-15）。</td></tr>
+    <tr><td>关键文件</td><td><a href="https://github.com/Bariona/FACT/blob/5b299a2059f00c043fedc5c9dd17bf43fa14cbec/world_action_model/configs/robotwin.py">robotwin.py</a>（动作维、帧偏移、权重、学习率）；<a href="https://github.com/Bariona/FACT/blob/5b299a2059f00c043fedc5c9dd17bf43fa14cbec/world_action_model/models/transformer_wa_casual.py">transformer_wa_casual.py</a>（token 顺序、掩码、四个头）；<a href="https://github.com/Bariona/FACT/blob/5b299a2059f00c043fedc5c9dd17bf43fa14cbec/world_action_model/trainer/wa_casual_trainer.py">wa_casual_trainer.py</a>（联合损失、VAE 冻结、优化器分组）；<a href="https://github.com/Bariona/FACT/blob/5b299a2059f00c043fedc5c9dd17bf43fa14cbec/scripts/inference_server.py">inference_server.py</a>（Stage 2 与 best-of-N）。</td></tr>
+    <tr><td>权重与项目页</td><td>官方 README 指向 <a href="https://huggingface.co/Bariona/fact-wam">Bariona/fact-wam</a> 与 <a href="https://fact-wam.github.io/">项目页</a>；权重可用不等于真机数据与评测脚本完整可用。</td></tr>
+    <tr><td>页面代码</td><td>重建级：依据论文 Eq.(5)–(10) 与官方接口重写；不是官方训练器逐行复制，也不保证可直接运行。</td></tr>
+  </table>
+  <h3>论文与官方实现的差异（必须显式记录）</h3>
+  <table>
+    <tr><th>项目</th><th>论文</th><th>官方代码（commit 5b299a2）</th></tr>
+    <tr><td>价值目标方向</td><td>进度 p_t 从 0 到 1，失败时 clip(p−λ_fail,0,1)，Eq.(10) 取 argmax。</td><td><code>wa_transforms_lerobot.py</code> 用 <code>(episode_length−future_index−1)/(episode_length−1)</code> 的剩余比例；失败加 +1 再按 value 统计归一化；<code>inference_server.py</code> 对 raw value 做 argmin。</td></tr>
+    <tr><td>损失权重</td><td>w_a=20，w_v=w_I=1。</td><td>visual=1.0，action=10.0，future_state=0.4，value=0.4；且 future_state 是额外目标。</td></tr>
+    <tr><td>模态集合</td><td>动作、价值、未来视频 {a,v,I}。</td><td>额外学习未来本体状态头；state/future_state 编码器共享。</td></tr>
+    <tr><td>流时间采样</td><td>Eq.(7) 写逐模态期望。</td><td>trainer 每个样本采一个基础 sigma 再按模态广播；动作/未来状态/价值共享缩放后的时间。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>11. 缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+    <tr><td>WAM</td><td>World-Action Model</td><td>世界-动作模型</td></tr>
+    <tr><td>DiT</td><td>Diffusion Transformer</td><td>扩散 Transformer</td></tr>
+    <tr><td>VAE</td><td>Variational Autoencoder</td><td>变分自编码器</td></tr>
+    <tr><td>FFN</td><td>Feed-Forward Network</td><td>前馈网络</td></tr>
+    <tr><td>MoT</td><td>Mixture-of-Transformers</td><td>多 Transformer 混合</td></tr>
+    <tr><td>MSE</td><td>Mean Squared Error</td><td>均方误差</td></tr>
+    <tr><td>PSNR</td><td>Peak Signal-to-Noise Ratio</td><td>峰值信噪比</td></tr>
+    <tr><td>T5</td><td>Text-to-Text Transfer Transformer</td><td>文本到文本迁移 Transformer</td></tr>
+    <tr><td>RGB</td><td>Red-Green-Blue</td><td>彩色图像三通道</td></tr>
+    <tr><td>SDE</td><td>Stochastic Differential Equation</td><td>随机微分方程</td></tr>
+    <tr><td>ODE</td><td>Ordinary Differential Equation</td><td>常微分方程</td></tr>
+  </table>
+  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型的 RL 后训练实现版</a></p>
 </section>
 </div>
 </body>

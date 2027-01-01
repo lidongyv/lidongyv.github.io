@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DreamAvoid 精读：触发式 dreaming + 混合数据价值模型</title>
+<title>DreamAvoid 精读：关键阶段测试时想象</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -36,9 +36,9 @@
 <div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
 <div class="wrap">
 <header class="hero">
-  <h1>DreamAvoid 精读：触发式 dreaming + 混合数据价值模型</h1>
-  <p class="sub">DINOv2 帧编码 + value token · 成功/失败/边界数据训练价值 · 关键阶段才展开候选想象</p>
-  <p class="meta">L3（官方代码） · arXiv:2605.11750 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <h1>DreamAvoid 精读：只在关键阶段想象后果</h1>
+  <p class="sub">冻结的基础视觉-语言-动作策略平时直接执行 · Dream Trigger 用因果视觉历史 + 本体状态触发 · 随机微分采样候选动作 · DreamDojo 想象短时未来 · 值模型按进度增量选动作 · 成功/失败/边界数据自主补课</p>
+  <p class="meta">L2（论文 v2 全文；论文所给官方代码链接当前不可访问，未做源码级核查；页面代码为重建） · arXiv:2605.11750v2 · <a href="https://github.com/XianzheFan/DreamAvoid" style="color:#bcd6ef">论文所给代码链接（核查时 404）</a> · 核查日期 2027-01-01</p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
@@ -54,72 +54,308 @@
   <a href="data-loops.html">闭环数据</a>
 
 </nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>策略在关键时点会选坏动作导致失败；真机试错危险。</td></tr><tr><td class="q">② 问题的价值</td><td>若能在关键阶段「先想后果再选」，就能以低算力避坑。</td></tr><tr><td class="q">③ 为什么能解决</td><td>混合了成功/失败/边界数据训的价值模型能看出「这动作导致的未来会不会失败」；触发式只在关键阶段展开候选，平时几乎不增开销。</td></tr><tr><td class="q">④ 怎么解决</td><td>DINOv2 逐帧编码 + value token 汇总 obs+future+action+state → 标量价值；触发式 dreaming：关键时采 8 个候选、展开 future 后取最高价值。</td></tr></table></div>
-
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>视觉-语言-动作（Vision-Language-Action，VLA）策略主要从成功示范学习，缺少对失败边界的显式认识；细粒度操作里，关键接触阶段的小偏差可能迅速变成不可逆失败。若每个决策步都做测试时想象，延迟又太高；只用成功数据训练的想象模型还会对坏动作给出「乐观未来」。</td></tr><tr><td class="q">② 问题的价值</td><td>若能在即将进入关键阶段时才花算力，就在不重训基础策略的前提下，用少量候选动作和短时未来预测避免部分失败。失败与边界轨迹恰好携带成功数据没有的信息：哪些看似合理的动作会把任务推进变成灾难；把它们补进世界/价值模型，能让想象从「预测成功」变成「比较后果」。</td></tr><tr><td class="q">③ 为什么能解决</td><td>关键阶段起点可从近因视觉历史（当前及过去，不能用未来）与本体状态预测；DINOv2 特征加轻量多层感知机（Multi-Layer Perceptron，MLP）足以做触发。候选动作来自同一冻结 VLA 的速度场，只是在 flow 采样中加入噪声以产生多样性，不是无约束随机搜索。动作条件化的世界模型能生成候选对应的短时未来，值模型从真实与想象的未来里读取进度增量；失败边界数据可把不可逆失败的标签压到最低。</td></tr><tr><td class="q">④ 怎么解决</td><td>Dream Trigger 周期检查 p_t；只有 p_t 超过阈值且该阶段尚未触发时，把持久标志 d_t 置 1。Action Proposer 用同一基础 VLA 的随机微分方程采样流程采 N 个动作 chunk；Dream Evaluator 用微调并蒸馏的 DreamDojo-2B 为每个候选生成未来，再由任务专属值模型预测进度增量，选分数最高的候选。离线用成功、失败和边界 rollout 重训值模型并微调世界模型；基础 VLA 保持冻结。</td></tr></table></div>
 
 <section>
-  <h2>1. 定位</h2>
-  <p>DreamAvoid 不在每一步想象：由 trigger 判断「是否关键阶段」，只有关键阶段才采样多个候选动作、想象它们的未来、用价值模型挑最安全的执行。</p>
+  <h2>1. 定位与证据口径</h2>
+  <p>DreamAvoid 是<strong>测试时计算调度 + 动作选择</strong>框架，不是新的 VLA 架构，也不是对基础策略做强化学习更新。它的三个可学习部件各有明确分工：判断「何时该想」的 Dream Trigger、提供候选的 Action Proposer（复用冻结 VLA）、判断「想了以后哪条更好」的 Dream Evaluator（动作条件世界模型 + 进度值模型）。论文的核心主张是：把想象集中用在关键阶段，比始终开启想象更便宜；但前提是评价器见过失败。</p>
   <table>
-    <tr><th>项</th><th>值</th></tr>
-    <tr><td>价值模型</td><td>冻结 DINOv2 + 3 层时序注意力 + 标量头</td></tr><tr><td>数据</td><td>成功/失败/边界混合训练</td></tr><tr><td>触发</td><td>关键阶段由 trigger 判定；候选 8 个</td></tr><tr><td>结果</td><td>成功率提升（论文表格，L3）</td></tr>
+    <tr><th>项</th><th>内容</th></tr>
+    <tr><td>论文</td><td>DreamAvoid: Critical-Phase Test-Time Dreaming to Avoid Failures in VLA Policies；arXiv:2605.11750v2（2026-09-23 修订）。</td></tr>
+    <tr><td>基础策略</td><td>真实世界、RoboTwin 与 LIBERO 用 π0.5；SimplerEnv 用 GR00T-N1.6。基础策略是 flow matching 动作策略，输出动作 chunk。</td></tr>
+    <tr><td>触发</td><td>冻结的 DINOv2-ViT-B/14（ViT：Vision Transformer，视觉 Transformer）编码多相机视觉历史，时间聚合后与本体状态拼接，三层 MLP 输出关键阶段开始分数；β=5 帧，γ=0.5，异步 1 Hz 轮询。</td></tr>
+    <tr><td>候选</td><td>不另训一个 proposer：把基础 VLA 原有确定性常微分方程（Ordinary Differential Equation，ODE）采样换成随机微分方程（Stochastic Differential Equation，SDE）采样，保持同一速度场。真实世界 N_c=8、动作视界 H=50；各任务 σ 为 0.05–0.1。</td></tr>
+    <tr><td>评价</td><td>世界模型从 DreamDojo-2B 初始化，在目标机器人数据上后训练并蒸馏成因果自回归学生；值模型输入当前观测、候选动作与未来视觉，输出短时进度增量，选 argmax。</td></tr>
+    <tr><td>失败学习</td><td>先用仅成功数据部署初版；在关键阶段主动采多样候选，得到成功/边界/失败混合数据；再微调世界模型、训练值模型。基础策略始终冻结。</td></tr>
+    <tr><td>真实结果</td><td>4 个真机任务、每任务 40 次：基础 π0.5 48.8%，GPC-RANK 54.4%，DreamAvoid-ABL（Autonomous Boundary Learning，自主边界学习）72.5%。</td></tr>
+    <tr><td>证据与代码</td><td>论文声称代码在 <code>XianzheFan/DreamAvoid</code>；2027-01-01 直接访问 GitHub 返回 HTTP 404。论文全文可核查，但没有任何可读的官方源码、权重或训练脚本，因此本页定为 L2，代码为依论文重建。</td></tr>
   </table>
-<h3>Marr 三层</h3>
+  <h3>Marr 三层</h3>
   <table>
     <tr><th>层级</th><th>内容</th></tr>
-    <tr><td>L1 计算理论</td><td>只在关键阶段用想象评估候选动作的安全性；约束：全时想象太贵，价值必须由混合数据学出。</td></tr>
-    <tr><td>L2 表征与算法</td><td>表征：价值 V(obs, future, a, state, task)；算法：trigger 判定 + 候选采样 + 价值打分。</td></tr>
-    <tr><td>L3 实现</td><td>冻结 DINOv2 + 3 层时序注意力；8 候选；触发阈值可调。</td></tr>
+    <tr><td>L1 计算理论</td><td>操作失败集中在少数关键阶段，且一旦进入不可逆状态就难以挽回；天然约束是基础策略不能实时重训、全程视频想象成本过高、测试时只能看因果历史。目标是以稀疏干预换可靠动作，并让后果评估对坏动作敏感。</td></tr>
+    <tr><td>L2 表征与算法</td><td>触发用「关键阶段开始与否」的概率与持久阶段标志做门控；动作空间用同一 flow 速度场的 SDE 采样增加多样性；世界模型预测动作条件化的短时未来；值模型学动作后的进度增量，以失败标签 -1 强化灾难边界。</td></tr>
+    <tr><td>L3 实现</td><td>DINOv2 ViT-B/14 + 3 层 MLP；π0.5 + SDE；DreamDojo-2B 蒸馏；Robometer 离线伪标签；真实 H=50、N_c=8、1–3 次干预；触发 1 Hz、约 50 ms/次；价值头给 8 个候选打分约 40 ms。</td></tr>
   </table>
-  </section>
+</section>
 
 <section>
   <h2>2. 流程图</h2>
-  <div class="svgbox"><img src="dreamavoid-flow.svg" alt="DreamAvoid 精读：触发式 dreaming + 混合数据价值模型 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：价值不是「动作本身好不好」，而是「这个动作导致的未来会不会失败」。</p>
+  <div class="svgbox"><img src="dreamavoid-flow.svg" alt="DreamAvoid 精读：关键阶段测试时想象流程图" style="max-width:100%"></div>
+  <p class="foot">物理：大多数步骤直接听冻结策略；只有触发时才用同一策略的不同候选，去问世界模型「这样动会看到什么」，再问值模型「离完成推进了多少」。触发是一次性的阶段标志，不是每个控制步都重跑完整想象。</p>
 </section>
 
 <section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">V = f_θ(obs, future, action, state, task)</div><p class="foot">物理：价值模型输入当前画面、未来帧、动作、本体、任务，输出标量。</p>
-<div class="eq">a* = argmax_{a∈候选} V(obs, rollout(a), a, state, task)</div><p class="foot">物理：从候选里挑最安全的执行。</p>
-<div class="eq">触发条件：仅在关键阶段展开候选</div><p class="foot">物理：平时直接执行，控制算力。</p>
+  <h2>3. 架构与角色：谁负责看、谁来想、谁打分</h2>
+  <pre>常规步（未触发）
+  o_t, l ──▶ 冻结基础 VLA π_θ ──ODE──▶ u_t [H,Da] ──▶ 执行
+
+触发步（进入新关键阶段）
+  o_hist, s_t ──▶ f_φ ──▶ p_t ≥ γ 且 d_t=0 ──▶ d_t←1
+  o_t, l ──▶ 同一 π_θ ──SDE──▶ N 个候选 u_t^(k) [H,Da]
+  o_t, u_t^(k) ──▶ W_ψ（DreamDojo 蒸馏学生）──▶ 未来视觉序列 y_hat^(k)
+  o_t, u_t^(k), y_hat^(k) ──▶ V_ω ──▶ 进度增量 v_hat^(k)
+  argmax_k v_hat^(k) ──▶ 执行选中动作</pre>
+  <table>
+    <tr><th>模块</th><th>输入 → 输出</th><th>训练/冻结状态</th><th>角色与边界</th></tr>
+    <tr><td>基础 VLA π_θ</td><td>当前视觉观测 o_t、语言 l → 动作 chunk u_t = [a_t,…,a_{t+H−1}]，形状 [H,Da]</td><td>在成功遥操作数据上训练；在边界学习与部署中冻结。DreamAvoid 不更新它。</td><td>默认做确定性 ODE；触发时同一速度场改做 SDE 采样。候选不是另一个生成策略。</td></tr>
+    <tr><td>Dream Trigger f_φ</td><td>多相机近因观测历史 O_{t−K+1:t}、当前本体状态 s_t → 关键阶段开始分数 p_t，多阶段为 [M]</td><td>DINOv2 冻结；三层 MLP 头用视频帧软标签训练；ABL 只描述评估器适配，未说触发被更新。</td><td>训练标签由 Gemini 3.6 Flash 离线标注，在线推理只用因果观测和状态。M 个阶段共享视觉 backbone/MLP，各有自己的持久标志。</td></tr>
+    <tr><td>Action Proposer</td><td>o_t、l、随机噪声 → N 个动作 chunk；仍由 π_θ 的速度场生成</td><td>无独立参数；推理时采样。σ 是任务级超参。</td><td>用随机性暴露「局部看起来都合理」的候选；不是对动作空间做无约束搜索。默认模式不使用它。</td></tr>
+    <tr><td>世界模型 W_ψ</td><td>o_t、候选动作 u_t^(k) → 短时未来视觉 y_hat^(k)</td><td>DreamDojo-2B 初始化；目标机器人数据后训练；Self Forcing 蒸馏为因果自回归学生；边界学习阶段在混合数据上微调。</td><td>只负责生成后果，不直接决定动作。真实世界为适配 DreamDojo 单图接口把三视角拼成 2×2 输入；推理目标是 13 帧短时未来。</td></tr>
+    <tr><td>值模型 V_ω</td><td>o_t、u_t^(k)、未来视觉（真实或想象）→ 标量进度增量 v_hat^(k)</td><td>任务专属值模型；用 Huber 回归 + 连续间隔排序损失训练；ABL 再用混合数据适配。基础 VLA 不接收其梯度。</td><td>在线打分的是轻量任务值模型，不是 Robometer。Robometer 只在离线给帧级进度标签；值模型给 8 个候选打分约 40 ms。</td></tr>
+    <tr><td>离线工具</td><td>Gemini 3.6 Flash 标注临界起点与接触时刻；Robometer 生成帧级进展和伪标签</td><td>不参与在线控制；不接收策略梯度</td><td>论文没有给出它们的替代品；这使方法依赖强离线模型和任务标注。</td></tr>
+  </table>
+  <p class="foot">论文用 π_θ、f_φ、W_ψ、V_ω 四个不同符号描述这些模块，未声明基础策略与评价器共享权重。DreamEvaluator 是 W_ψ 与 V_ω 的系统名称，不应把两者写成同一个网络。</p>
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">仓库 XianzheFan/DreamAvoid：DreamDojo-da/examples/value_model.py、openpi-da/agilex/agilex_infer_dream_trigger.py（源码级）。</p>
-  <pre><code>class ValueModel(nn.Module):
-    def forward(self, obs, future, action, state, task_id):
-        # 物理：当前帧与未来帧各自编码，value token 汇总
-        obs_tok = encoder(obs) + frame_emb[0]
-        fut_tok = encoder(future) + frame_emb[1] + time_emb[:L]
-        seq = transformer([value_token] + obs_tok + fut_tok)
-        x = cat([seq[:,0], proj(action), task_emb(task_id), proj(state)])
-        return head(x).squeeze(-1)               # 标量价值
-
-def dream_avoid_step(policy, value_model, obs, state, task):
-    # 物理：只在关键阶段花算力想象
-    if not trigger(obs): return policy.act(obs)
-    cands = [policy.sample_action(obs) for _ in range(8)]
-    return max(cands, key=lambda a: value_model.score(
-        obs, rollout_future(policy, obs, a), a, state, task))</code></pre>
+  <h2>4. 数据流与张量形状</h2>
+  <pre>① 初始化：d_t^m=0；每个策略决策时刻异步读取触发分数 p_t^m
+② 若没有阶段可触发：π_θ 走 ODE，执行一个默认动作 chunk
+③ 若触发：先把所有 eligible 阶段的 d_t^m 置 1，再并行采 N_c 个 SDE 候选
+④ 对每个候选：W_ψ 生成短时未来（只用于评估，不写回真机状态）
+⑤ V_ω 读取真实/想象的未来，输出每个候选的进度增量；执行 argmax 对应的动作 chunk
+⑥ 轨迹结束后重置阶段标志；离线 ABL 用本轮成功、边界、失败数据更新评价器</pre>
+  <table>
+    <tr><th>符号</th><th>形状与含义</th></tr>
+    <tr><td><code>o_t</code> / <code>O_hist</code></td><td>当前多相机 RGB（Red-Green-Blue，彩色图像）观测；历史为 K 个近因时刻的多相机图像，形状约 <code>[N_cam,K,H_img,W_img,3]</code>。论文用 K 表示历史长度但未在正文给固定数值。</td></tr>
+    <tr><td><code>s_t</code></td><td>当前本体感知向量，形状 <code>[d_s]</code>；具体机器人维度由平台决定。</td></tr>
+    <tr><td><code>p_t</code></td><td>触发概率向量，形状 <code>[M]</code>；M=1 为单阶段，M&gt;1 为多阶段共享网络的多个头。</td></tr>
+    <tr><td><code>d_t</code></td><td>持久阶段标志，形状 <code>[M]</code> 的 0/1；rollout 开始为 0，阶段首次触发后置 1，直到回合重置。</td></tr>
+    <tr><td><code>u_t</code></td><td>基础策略动作 chunk，<code>[H,Da]</code>。真实世界 H=50；LIBERO 为 10；SimplerEnv 的 H 在论文 Table 5 该行空缺，不能按 N_c=16 补。</td></tr>
+    <tr><td><code>u_t^(k)</code>, N_c</td><td>第 k 个候选，<code>[H,Da]</code>；真实世界 N_c=8；LIBERO 为 4 或 10，SimplerEnv 为 16。</td></tr>
+    <tr><td><code>σ(ρ)</code></td><td>SDE 扩散项强度；真实世界任务级常数为 0.05/0.08/0.1，LIBERO 为 0.3/0.5，SimplerEnv 为 0.3。</td></tr>
+    <tr><td><code>y_hat^(k)</code></td><td>世界模型为候选 k 生成的未来视觉序列，形状约 <code>[T_f,3,H_img,W_img]</code>；真实世界部署的短时片段为 13 帧。它是想象，不是执行后的真实视频。</td></tr>
+    <tr><td><code>η_t</code> / <code>z_t</code></td><td>Robometer 给出的帧级任务进度 <code>η_t∈[0,1]</code> 与短视界进度增量 <code>z_t=η_{t+H}−η_t</code>，标量；不可逆失败覆盖为 −1。</td></tr>
+    <tr><td><code>v_hat^(k)</code></td><td>值模型对候选 k 的标量预测；部署按最大预测进度增量选动作，不把 Robometer 当在线打分器。</td></tr>
+    <tr><td><code>β, γ</code></td><td>软标签过渡尺度 β=5 帧；触发阈值 γ=0.5。p_t 是经过判定的开始分数，不是直接风险概率。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>5. 结果数字</h2>
-  <ul><li>成功率提升（论文表格）</li><li>候选 8 个、触发阈值可调</li></ul>
+  <h2>5. 关键公式与物理意义</h2>
+  <div class="eq">Eq.(1)  y_t = I[t≥t_crit]；ỹ_t = sigmoid((t−t_crit)/β)，L_trigger = −(1/T)Σ[w_+·ỹ_t log p_t + (1−ỹ_t)log(1−p_t)]</div><p class="foot">物理：触发头学「是否已经跨过该阶段的开始时刻」；软标签把标注不确定的边界平滑成过渡带，硬标签只用来计算正负帧数 N−/N+。w_+=N−/N+ 缓解关键阶段帧稀少的问题。</p>
+  <div class="eq">门控：c_t^test = (1−d_t)·I[p_t≥γ]；d_t 首次触发后置 1</div><p class="foot">物理：只在阶段刚进入时干预一次；如果 p_t 持续高但 d_t=1，不重复展开想象。多阶段时任一 eligible 阶段即可触发一次共享评估周期。</p>
+  <div class="eq">动作生成：du = v_θ(u,ρ|o_t,l)dρ（ODE）；du = v_θ(u,ρ|o_t,l)dρ + σ(ρ)dW_ρ（SDE）</div><p class="foot">物理：候选仍沿同一个基础策略的局部速度场，随机项只是把原本确定的采样轨迹分叉成多个局部可行假设；σ 太大会远离预训练分布，太小又采不出多样性。</p>
+  <div class="eq">评价：y_hat^(k)=W_ψ(o_t,u_t^(k))；v_hat^(k)=V_ω(o_t,u_t^(k),y_hat^(k))；k*=argmax_k v_hat^(k)</div><p class="foot">物理：世界模型先问「这串动作会让相机看到什么」，值模型再问「这段未来让任务进度增加了多少」。即使所有候选分数都低，论文 Algorithm 1 仍执行最高分者，不退回基础策略。</p>
+  <div class="eq">Eq.(3)  z_t=η_{t+H}−η_t；若视界内出现不可逆失败，z_t=−1</div><p class="foot">物理：值不是绝对成功率，也不是 Q 值，而是执行这个动作 chunk 后短视界内的进展变化；Failure override 迫使模型把「掉物体、严重碰撞」的动作排在常规正进展之后。</p>
+  <div class="eq">Eq.(4)  L_VE = (1/|B|)Σ_i Huber(v_hat_i,z_i) + (λ_rank/|P|)Σ_(i,j)∈P max(0, −(v_hat_i−v_hat_j)+α(z_i−z_j))</div><p class="foot">物理：Huber 负责连续进度回归，排序项只在 z_i&gt;z_j 的有效对子上要求预测差值至少张开 α 倍目标间隔；P 为空时排序项为零。论文从成功终点、边界/失败、日常平稳段按 20%/40%/40% 取样，避免值模型只输出「差不多正一点」而失去辨别危险的能力。</p>
 </section>
 
 <section>
-  <h2>6. 坑与边界</h2>
-  <ul><li>关键阶段标注与触发阈值需调</li><li>价值模型依赖想象的未来质量</li><li>候选数×想象步数的算力成本</li></ul>
+  <h2>6. 核心代码（依论文重建，非官方源码）</h2>
+  <table>
+    <tr><th>代码解读项</th><th>内容</th></tr>
+    <tr><td>物理意义</td><td>先用相位门控决定是否值得想；一旦触发，让同一个冻结策略给出几个合理候选，世界模型用动作条件化的短时未来回答「会发生什么」，值模型用进度增量回答「哪个后果更好」。</td></tr>
+    <tr><td>为什么这么做</td><td>始终进行想象会增加延迟；成功数据训出的评价器对坏动作过于乐观；随机动作不符合基础策略先验。所以采用一次性阶段触发、同策略 SDE 候选、失败感知的值监督三者组合。</td></tr>
+    <tr><td>方法出处</td><td>论文 §3.1–3.4、Algorithm 1、Eq.(1)–(4)；附录 C.1–C.3。没有可访问官方代码，不能声称文件名、接口或训练超参与实现一致。</td></tr>
+    <tr><td>优势与代价</td><td>无需重训基础 VLA；大部分时刻维持原计算量，只在关键阶段支付生成未来的代价。代价是依赖离线大模型标注、任务专属的触发/世界/值适配，以及多相机/多候选的推理延迟；触发漏检或值模型误判均会把候选选坏。</td></tr>
+  </table>
+  <pre><code># 重建接口。基础策略、触发头、世界模型、值模型都是独立的可学习/可调用模块，不是外部常数。
+def trigger_targets(frame_ids, t_crit, beta):
+    # 输入：frame_ids [T] 为视频帧索引；t_crit 为标量临界起点；beta 为标量过渡宽度（帧）
+    # 输出：soft [T] 在 (0,1) 的开始软标签；hard [T] 为布尔/0-1 硬标签
+    # 为什么：Eq.(1) 用 sigmoid 平滑标注不确定的边界，硬标签只用于类别权重
+    # 用途：训练 Dream Trigger 的 MLP 头，DINOv2 特征不反传
+    soft = torch.sigmoid((frame_ids.float() - t_crit) / beta)
+    hard = (frame_ids >= t_crit).float()
+    return soft, hard
+
+def trigger_loss(logits, soft, hard, eps=1e-8):
+    # 输入：logits [T]、soft [T]、hard [T]；logits 是触发 MLP 输出的未归一化分数
+    # 输出：标量二元交叉熵（Binary Cross-Entropy，BCE）；正类帧权重 w_+=N−/N+，只加权正类项
+    # 为什么：关键阶段帧通常很少；对正类加权可防止头只学「尚未触发」
+    # 用途：只更新触发 MLP；若多阶段则对 M 个头的损失求和
+    pos = hard.sum().clamp_min(1.0)
+    neg = hard.numel() - hard.sum()
+    w_plus = neg / pos
+    prob = torch.sigmoid(logits).clamp(1e-8, 1.0 - 1e-8)
+    pos_term = -w_plus * soft * torch.log(prob)
+    neg_term = -(1.0 - soft) * torch.log((1.0 - prob).clamp_min(eps))
+    return (pos_term + neg_term).mean()
+
+def gate_stages(probs, flags, gamma):
+    # 输入：probs [M] 为各阶段触发概率；flags [M] 为布尔型持久阶段标志；gamma 为阈值
+    # 输出：launch（本决策是否启动一次评价周期）、更新后的 flags [M]
+    # 为什么：c_t=(1−d_t)I[p_t≥γ] 保证每个阶段在一次 rollout 中至多触发一次
+    # 用途：调度器；多阶段任一 eligible 就共享一次候选评估
+    eligible = (~flags) & (probs >= gamma)
+    new_flags = flags.clone()
+    new_flags[eligible] = True
+    return bool(eligible.any().item()), new_flags
+
+def propose_actions(policy, o_t, language, horizon, dim, n_candidates, sigma, stochastic, flow_grid):
+    # 输入：policy 为冻结 flow-matching 基础 VLA；o_t/language 为当前观测和指令；
+    #       horizon=H、dim=Da；n_candidates=N_c；sigma 为任务级常数；flow_grid 为 rho 网格
+    # 输出：候选动作 [N_c,H,Da]；每个候选都是网络中速度场积分出来的动作 chunk
+    # 为什么：候选应贴近基础策略的先验，同时通过 SDE 噪声暴露多个局部可行解
+    # 用途：默认 ODE 路径（N_c=1, stochastic=False）或触发后的 SDE 候选；不训练 policy
+    candidates = []
+    for candidate in range(n_candidates):
+        u = torch.randn(horizon, dim, device=o_t.device)
+        for i in range(len(flow_grid) - 1):
+            rho = flow_grid[i]
+            velocity = policy.velocity(u.unsqueeze(0), rho, obs=o_t, instruction=language)[0]
+            step = flow_grid[i + 1] - flow_grid[i]
+            u = u + step * velocity
+            if stochastic:
+                u = u + (step * sigma) ** 0.5 * torch.randn_like(u)
+        candidates.append(u)
+    return torch.stack(candidates)
+
+def world_rollout(world_model, o_t, actions, n_frames):
+    # 输入：world_model 为动作条件因果世界模型；o_t 当前观测；actions [N_c,H,Da]；n_frames 为未来视觉帧数
+    # 输出：dreams [N_c,T_f,3,H_img,W_img]；从动作条件生成、只用于评估，不写回环境状态
+    # 为什么：需要对每个局部合理动作比较其短时后果，而不是依赖成功数据下的乐观先验
+    # 用途：Dream Evaluator 的前半段；推理时可用 W_ψ 的蒸馏学生批量展开
+    return world_model.generate(obs=o_t, actions=actions, frames=n_frames)
+
+def progress_delta_target(eta_t, eta_after, irreversible):
+    # 输入：eta_t/eta_after [N] 为真实执行轨迹在 t 与 t+H 的 Robometer 帧级进度 [0,1]；
+    #       irreversible [N] 为布尔型「视界内不可逆失败」标签
+    # 输出：z [N]；常规样本为 eta_after−eta_t，不可逆失败强制 −1
+    # 为什么：值应反映这个动作 chunk 对任务的净推进，灾难后果必须明确低于所有常规进展
+    # 用途：离线价值标签；Robometer 只用于产生目标，不在线打分
+    z = eta_after - eta_t
+    return torch.where(irreversible, torch.full_like(z, -1.0), z)
+
+def value_objective(pred, target, alpha=0.5, lam_rank=1.0):
+    # 输入：pred/target [N] 为同一批样本的预测与进度增量标签；alpha 为排序间隔；lam_rank 为排序权重
+    # 输出：标量联合损失；Huber 回归 + 仅在 target_i>target_j 的有效对子上的排序 hinge
+    # 为什么：只用 Huber 会被大量平稳正进展淹没；排序项迫使模型把灾难与正常推进分开
+    # 口径：alpha=0.5、lam_rank=1.0 是页面示例默认，论文正文未给这两个数值
+    # 用途：训练 V_ω 的任务值模型；该损失不直接更新基础 VLA
+    huber = torch.nn.functional.huber_loss(pred, target)
+    diff_pred = pred[..., :, None] - pred[..., None, :]
+    diff_true = target[..., :, None] - target[..., None, :]
+    valid = diff_true > 0
+    penalty = torch.relu(-diff_pred + alpha * diff_true)
+    rank = (penalty * valid.float()).sum() / valid.float().sum().clamp_min(1.0)
+    return huber + lam_rank * rank
+
+def value_model_loss(value_model, world_model, o_t, actions, real_future, targets, n_frames):
+    # 输入：value_model 为 V_ω；world_model 为冻结/独立训练的 W_ψ；actions [N_c,H,Da]；
+    #       real_future [N_c,T_f,3,H_img,W_img] 为真实未来；targets [N_c] 来自 progress_delta_target
+    # 输出：标量 loss；真实未来和想象未来都评同样的目标，梯度只进入值模型
+    # 为什么：测试时 V_ω 见到的是生成的 dream，训练时见过真实与生成两种视觉分布更稳
+    # 用途：值模型的 real-dream 联合训练；对 world_model 只生成、不借价值损失反传，detach 是重建选择
+    with torch.no_grad():
+        dreams = world_model.generate(obs=o_t, actions=actions, frames=n_frames)
+    pred_real = value_model(o_t, actions, real_future).reshape(-1)
+    pred_dream = value_model(o_t, actions, dreams).reshape(-1)
+    return value_objective(pred_real, targets) + value_objective(pred_dream, targets)
+
+def dream_avoid_step(policy, trigger, world_model, value_model, o_hist, s_t, o_t, language,
+                     flags, horizon, dim, n_candidates, sigma, flow_grid, n_frames):
+    # 输入：冻结基础策略、触发头、世界模型、值模型；因果视觉历史 o_hist、状态 s_t、当前观测/指令；
+    #       阶段 flags [M]；动作/候选等推理参数
+    # 输出：selected_action [H,Da]、scores [N_c] 或空 tensor、更新后的 flags [M]
+    # 为什么：这是 Algorithm 1 的完整一步：未触发走默认策略；触发则先采候选→想未来→值排序
+    # 用途：部署循环；不更新任何参数；即使所有分数低于 0 也执行 argmax，不回退到默认动作
+    probs = trigger(o_hist, s_t)
+    launch, flags = gate_stages(probs, flags, gamma=0.5)
+    if not launch:
+        actions = propose_actions(policy, o_t, language, horizon, dim, 1, sigma, False, flow_grid)
+        return actions[0], torch.empty(0, device=o_t.device), flags
+    actions = propose_actions(policy, o_t, language, horizon, dim,
+                              n_candidates, sigma, True, flow_grid)
+    dreams = world_rollout(world_model, o_t, actions, n_frames)
+    scores = value_model(o_t, actions, dreams).reshape(-1)
+    best = int(scores.argmax().item())
+    return actions[best], scores, flags
+
+def main():
+    # 加载：基础 π_θ 冻结；触发 MLP 已训练；W_ψ 与 V_ω 已按目标任务适配
+    policy = load_frozen_base_policy("pi0.5")
+    trigger = load_trigger("DINOv2-ViT-B-14", "three_layer_mlp")
+    world_model = load_world_model("DreamDojo-2B", distilled=True)
+    value_model = load_task_value_model("DreamAvoid-value")
+    horizon, dim = 50, robot.action_dim
+    flags = torch.zeros(1, dtype=torch.bool, device=robot.device)
+    while not robot.done:
+        o_hist, s_t, o_t, language = robot.observe()
+        action, scores, flags = dream_avoid_step(
+            policy, trigger, world_model, value_model, o_hist, s_t, o_t, language,
+            flags, horizon, dim, n_candidates=8, sigma=0.08,
+            flow_grid=torch.linspace(0.0, 1.0, 11), n_frames=13)
+        robot.execute(action)
+    # 回合重置时 flags 清零，使多个关键阶段可在下一次 rollout 中分别触发
+</code></pre>
+  <p class="foot">论文没有公开基础策略的完整部署接口，也没有公开值模型的具体 backbone、宽度、触发 MLP 宽度或优化器。上述函数名均为重建；<code>DreamEvaluator</code> 的 W_ψ 与 V_ω 是分开的模型，代码也分别加载。值模型训练中的 detach 是页面为防止误传梯度而显式写出的实现选择，论文未声明其源码行为。</p>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="ok">L3：官方仓库代码。</div>
-  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+  <h2>7. 训练阶段与更新边界</h2>
+  <table>
+    <tr><th>对象</th><th>训练信号</th><th>是否更新</th><th>梯度/阶段边界</th></tr>
+    <tr><td>基础 VLA π_θ</td><td>成功遥操作示范上的动作监督</td><td>在 DreamAvoid 的边界学习与部署中不更新</td><td>动作候选只由它前向生成；世界/值损失不流入 π_θ。测试时选动作不是策略梯度更新。</td></tr>
+    <tr><td>Dream Trigger MLP</td><td>Eq.(1) 的帧级软标签 BCE，w_+=N−/N+；多阶段求和</td><td>DINO backbone 冻结；MLP 头训练。ABL 未报告更新触发头。</td><td>训练用离线 Gemini 标注起点；推理仅用因果视觉/本体状态。触发头与基础策略不同损失、不同优化对象。</td></tr>
+    <tr><td>世界模型 W_ψ</td><td>DreamDojo 目标机器人后训练；Self Forcing 蒸馏；ABL 用 D_teleop∪D_online 微调</td><td>更新；但不是由值模型排序损失端到端训练</td><td>论文将「微调世界模型」与「训练值模型」分别描述；未给共享优化器，也未说排序损失反传到 W_ψ。</td></tr>
+    <tr><td>值模型 V_ω</td><td>Huber + 排序损失；标签来自 Robometer 真实未来；输入真实未来和 World 生成的 dream</td><td>更新</td><td>推理只用 V_ω 打分；Robometer 只产生离线 z。是否 detach dream 在论文中未明说，页面重建显式 detach。</td></tr>
+    <tr><td>Action Proposer</td><td>无独立训练目标</td><td>不更新；复用冻结 π_θ 的参数</td><td>SDE 噪声只是推理超参；候选共享基础权重。</td></tr>
+    <tr><td>阶段 0（Vanilla）</td><td>成功遥操作数据训练/适配世界模型和值模型</td><td>基础 VLA/触发在测试时固定；评价器只在成功数据上</td><td>会产生乐观想象，是 ABL 的对照。</td></tr>
+    <tr><td>阶段 1（ABL）</td><td>部署初版，主动采多样候选，得到成功/边界/失败混合的 D_online</td><td>收集数据；基础 VLA 冻结</td><td>探索来自推理 SDE，而非额外随机动作；论文未给单独强化学习目标。</td></tr>
+    <tr><td>阶段 2（ABL）</td><td>在 D_teleop∪D_online 上微调 W_ψ、重新训练/适配 V_ω</td><td>评价器更新；基础策略和（据正文）触发头不变</td><td>这是离线数据增补，不是策略 RL；失败标签 −1 与混合采样解决标签偏斜。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>8. 结果数字</h2>
+  <table>
+    <tr><th>设置</th><th>DreamAvoid-ABL</th><th>对照</th><th>来源</th></tr>
+    <tr><td>真实世界 4 任务，每任务 40 次，平均成功率</td><td><b>72.5%</b></td><td>基础 π0.5 48.8%；GPC-RANK 54.4%</td><td>论文 §4、Fig. 4</td></tr>
+    <tr><td>真实世界数据消融</td><td>ABL 比 Vanilla 再高 5.6 个百分点；Vanilla 已比基础高 18.1 个百分点</td><td>ABL 仅在评价器混合数据上适配，基础策略冻结</td><td>论文 §4</td></tr>
+    <tr><td>RoboTwin 2.0，8 个双臂任务 × 100 回合</td><td>70.8%</td><td>基础 66.3%</td><td>论文 §5</td></tr>
+    <tr><td>LIBERO 四设置</td><td>97.8%</td><td>基础 96.5%；失败回合 28→18</td><td>论文 §5</td></tr>
+    <tr><td>SimplerEnv，Bridge / Fractal</td><td>63.6% / 80.7%</td><td>基础 59.9% / 76.4%</td><td>论文 §5</td></tr>
+    <tr><td>真实世界开销</td><td>每条 300–480 帧轨迹约 1–3 次干预；累计推理约 2.7–7.3 s</td><td>GPC-RANK 约 8.3–13.9 s</td><td>论文 §4、附录 D.3</td></tr>
+    <tr><td>单候选参数（真机）</td><td>N_c=8；H=50；σ=0.05–0.1；触发 1 Hz、约 50 ms/次</td><td>生成 13 帧约 2 s（单张 RTX 4090，论文口径）</td><td>附录 C.1–C.3、Table 5</td></tr>
+  </table>
+  <p class="foot">真机提升幅度大但仅四个任务、每任务 40 次；LIBERO 只提高 1.3 个百分点，不能把它外推为所有 VLA 的普遍收益。GPC-RANK 始终开启想象，DreamAvoid 通过稀疏触发节省推理时间，但比较仍受具体实现、硬件和任务影响。</p>
+</section>
+
+<section>
+  <h2>9. 坑与边界</h2>
+  <ul>
+    <li><b>它不是用 RL 改进 VLA：</b>基础策略在边界学习和部署中冻结，DreamAvoid 通过测试时采样、想象和排序改变动作；没有对策略参数做策略梯度、PPO 或 GRPO 更新。</li>
+    <li><b>Dream Trigger 是「阶段开始」检测器，不是通用风险分：</b>软标签在 t_crit 之后保持高；如果没有持久标志 d_t，高帧率下会在同一阶段反复触发。轨迹重置于下次 rollout 才能再次使用。</li>
+    <li><b>候选不是一条新策略：</b>SDE 只改变同一 flow 速度场的积分随机性；σ 要做任务验证，过大会离开预训练动作流形。论文的 Repeated ODE 对照就是为隔离「噪声多样性」与「评价器」的贡献。</li>
+    <li><b>不是先成功预测再行动：</b>DreamDojo 生成的是动作条件化的短时未来，用来比较候选；真机执行后仍用真实观测闭环，想象不会写回环境状态。</li>
+    <li><b>值模型不是在线 Robometer：</b>Robometer 只在离线产生帧级进度伪标签；部署的是任务专属值模型，而且它同时训练真实未来与 dream 输入，否则测试时图像域偏移会让打分失灵。</li>
+    <li><b>全选最高分，不设「低于阈值则回退」：</b>Algorithm 1 明确即使所有候选值的预测都低，也执行分数最高的候选；这与一些工程实现的 fallback 规则不同。</li>
+    <li><b>失败数据只在离线阶段使用：</b>在线推理不做失败检测后的重训；所谓边界学习是部署初版收集 D_online，再离线适配评价器。不要把在线 ABL 当成闭环策略更新。</li>
+    <li><b>对离线大模型的重依赖：</b>Gemini 3.6 Flash 提供临界起点与接触标注，Robometer 提供进度标签；二者不是自有、可忽略的平凡组件。论文没有给出触发/值模型全部的架构与优化器，当前也没有可核查官方来源，严格复现存在信息缺口。</li>
+    <li><b>弱证据不是强结论：</b>没有可读官方代码，值模型 backbone、触发 MLP 宽度、DINO 多相机拼接方式、蒸馏损失细节、是否 detach 以及各阶段 epoch/优化器均未能源码核对；本页的硬件时延与数字只能引用论文报告。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>10. 证据级别与未知项</h2>
+  <table>
+    <tr><th>项目</th><th>核查结果</th></tr>
+    <tr><td>论文</td><td><a href="https://arxiv.org/abs/2605.11750">arXiv:2605.11750v2</a>；本页读取 HTML 全文，方法 §3.1–3.4、Algorithm 1、附录 C 与 Table 5。</td></tr>
+    <tr><td>代码链接</td><td>论文摘要和附录给出 <a href="https://github.com/XianzheFan/DreamAvoid">github.com/XianzheFan/DreamAvoid</a>；截至 2027-01-01，直接请求返回 HTTP 404，GitHub 用户公开仓库列表也没有该项目。不能把第三方转载的 README 片段当作可读官方源码。</td></tr>
+    <tr><td>已核实</td><td>问题设定、触发软标签/门控、SDE–ODE 对比、世界模型/值模型分工、ABL 三阶段、真实与仿真结果、Table 5 的 H/N_c/σ。</td></tr>
+    <tr><td>未知/未公开</td><td>值模型具体 backbone 与宽度；触发 MLP 宽度与全部视觉 token 聚合细节；DreamDojo/值模型优化器和 epoch；D_teleop/D_online 确切规模；dream 是否 detach；触发头是否在 ABL 阶段更新；真机训练和推理代码。</td></tr>
+    <tr><td>证据级别</td><td><b>L2</b>：完整论文可读，但缺乏可核查官方源码。旧页标注 L3（官方代码）不成立，已改为 L2。</td></tr>
+    <tr><td>页面代码</td><td>重建级：依论文 Algorithm 1、Eq.(1)–(4) 和附录 C 写成；函数名、接口和训练细节不是官方源码复现。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>11. 缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+    <tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作</td></tr>
+    <tr><td>SDE</td><td>Stochastic Differential Equation</td><td>随机微分方程</td></tr>
+    <tr><td>ODE</td><td>Ordinary Differential Equation</td><td>常微分方程</td></tr>
+    <tr><td>BCE</td><td>Binary Cross-Entropy</td><td>二元交叉熵</td></tr>
+    <tr><td>ABL</td><td>Autonomous Boundary Learning</td><td>自主边界学习</td></tr>
+    <tr><td>MLP</td><td>Multi-Layer Perceptron</td><td>多层感知机</td></tr>
+    <tr><td>RGB</td><td>Red-Green-Blue</td><td>红绿蓝彩色图像</td></tr>
+    <tr><td>Huber</td><td>Huber loss</td><td>Huber 鲁棒回归损失</td></tr>
+  </table>
+  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型的 RL 后训练实现版</a></p>
 </section>
 </div>
 </body>
