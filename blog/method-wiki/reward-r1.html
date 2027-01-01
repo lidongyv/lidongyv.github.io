@@ -37,7 +37,7 @@
 <div class="wrap">
 <header class="hero">
   <h1>Robotic Reward-R1 精读：用 GRPO 训练「先推理、再打分」的机器人奖励模型</h1>
-  <p class="sub">Qwen3-VL 8B：SFT 预热 → GRPO（G=8，正确性奖励）→ CoT + 五级进度分；clip 构造（33 帧 @512px）比推理更决定准确率</p>
+  <p class="sub">面向视觉-语言-动作模型（Vision-Language-Action，VLA）与世界-动作模型（World-Action Model，WAM）强化学习（Reinforcement Learning，RL）的机器人奖励模型：视觉语言模型（Vision-Language Model，VLM）Qwen3-VL 8B，监督微调（Supervised Fine-Tuning，SFT）预热 → 组相对策略优化（Group Relative Policy Optimization，GRPO；G=8，答案正确性奖励）→ 思维链（Chain-of-Thought，CoT）+ 五级进度分；clip 构造（33 帧 @512px）比推理更决定准确率</p>
   <p class="meta">L2（论文正文 v2；模型权重 pkulium/RoboReward-R1） · <a href="https://arxiv.org/abs/2612.19314">arXiv:2612.19314</a> · 2026-12-11 / v2 2026-12-16 · Ming Liu, Liwen Wang, Yunbei Zhang 等 6 人 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
 </header>
 <nav class="top">
@@ -70,7 +70,7 @@
 
 <div class="tldr"><strong>30 秒速览</strong> · Qwen3-VL 8B：同数据 SFT 预热 → GRPO（奖励=answer 分是否正确）→ 先写 &lt;think&gt; 再给 5 级进度分。clip 构造=每个 action chunk 一帧（33 帧）、上采样 512px、按 2fps 编码；终端奖励 r_T=(r̂−1)/4。</div>
 <div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>WM-RL 的 reward 通常是「目标套件标注帧上训的 ResNet 分类器」，换套件就失效。</td></tr><tr><td class="q">② 问题的价值</td><td>可迁移的奖励裁判让 WM-RL 不必为每个新任务重新标帧，还能给出比二值成功更细的进度。</td></tr><tr><td class="q">③ 为什么能解决</td><td>reward 预测可写成「先推理再打分」的生成题，可验证的答案正确性可用 GRPO 强化；VLM 自带视觉-语言先验能跨套件；clip 构造保证关键帧进 VLM。</td></tr><tr><td class="q">④ 怎么解决</td><td>Qwen3-VL 8B 同数据 SFT 预热 → GRPO（G=8，答案对错 0/1）；5 级进度分；clip = 每 chunk 留 1 帧共 33 帧、512px、2fps、开 CoT → 终端奖励 <code>r_T=(r̂−1)/4</code>。</td></tr></table></div>
-<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 流程图</a><a href="#s3">3. 关键公式与物理意义</a><a href="#s4">4. 核心代码（带物理意义注释）</a><a href="#s5">5. 实现规格（复现清单）</a><a href="#s6">6. 结果数字</a><a href="#s7">7. 坑与边界</a><a href="#s8">8. 证据级别与入口</a></nav>
+<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 模型架构与角色</a><a href="#s3">3. 流程图</a><a href="#s4">4. 关键公式与物理意义</a><a href="#s5">5. 核心代码（带物理意义注释）</a><a href="#s6">6. 实现规格（复现清单）</a><a href="#s7">7. 结果数字</a><a href="#s8">8. 坑与边界</a><a href="#s9">9. 更新与梯度边界</a><a href="#s10">10. 证据级别与入口</a><a href="#s11">11. 缩写表</a></nav>
 
 <section id="s1">
   <h2>1. 定位与论文信息<a class="hlink" href="#s1" aria-label="本节链接">#</a></h2>
@@ -81,7 +81,7 @@
 <tr><td>核心主张</td><td>把奖励预测当成「生成」：用 GRPO 强化模型写出 chain-of-thought 再给五级进度分；同时给出把一段想象 rollout 变成 clip 的构造配方（帧数、分辨率、采样率）。</td></tr>
 <tr><td>作者 / 日期</td><td>Ming Liu, Liwen Wang, Yunbei Zhang, Jingru Cheng, Huiyuan Chen, Wensheng Zhang · arXiv:2612.19314v1（12-11）/ v2（12-16）</td></tr>
 <tr><td>链接 / 权重</td><td><a href="https://arxiv.org/abs/2612.19314">arXiv:2612.19314</a> · <a href="https://huggingface.co/pkulium/RoboReward-R1">huggingface.co/pkulium/RoboReward-R1</a> · 未见训练代码链接</td></tr>
-<tr><td>证据级别</td><td>L2：正文 §3 Eq.1–4、§4 表 1–5；模型权重在 HF（论文 Given）</td></tr>
+<tr><td>证据级别</td><td>L2：正文 §3 Eq.1–4、§4 表 1–5；模型权重在 Hugging Face（HF）（论文 Given）</td></tr>
 </table>
 <h3>Marr 三层</h3>
 <table>
@@ -94,12 +94,28 @@
 </section>
 
 <section id="s2">
-  <h2>2. 流程图<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
-<div class="svgbox"><img src="reward-r1-flow.svg" alt="Robotic Reward-R1 流程图" style="max-width:100%"></div>
+  <h2>2. 模型架构与角色<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
+
+<h3>模型架构与角色（§3.2–§3.3）</h3>
+<table>
+<tr><th>组件</th><th>输入 → 输出</th><th>训练/冻结</th><th>角色与边界</th></tr>
+<tr><td>Qwen3-VL 8B 生成式奖励模型</td><td>任务指令与构造后的机器人执行 clip → 先输出思维链，再输出 &lt;answer&gt;1–5 五级进度分&lt;/answer&gt;</td><td>SFT 预热后作为 GRPO 当前策略更新；参考模型 π_ref 为冻结副本，另存 old 策略快照</td><td>没有独立 scalar reward head；奖励来自答案 token 的解析。论文未说明视觉塔是否冻结、是否使用 LoRA 或全参数微调，不能从「8B」推断。</td></tr>
+<tr><td>Qwen3-VL 视频前端</td><td>clip 帧序列 → 按 2 fps 采样后的视频 token；输入帧数决定真正进入模型的内容</td><td>与主模型一起前向；训练时是否有 LoRA/冻结未公开</td><td>固定 fps 子采样是评测构造 clip 的原因：257 帧 60fps 直接编码只保留 8 帧，33 帧构造后才逐帧进入。</td></tr>
+<tr><td>clip 构造器</td><td>世界模型 60fps 原生 rollout [257,3,256,256] → 33 帧 @512×512 → 2fps 编码</td><td>无参数；每 action chunk 留一帧、上采样、编码、开 CoT</td><td>不是网络；它决定 reward model 实际能看到什么。CoT 是推理时开启的提示，不是答案标签的一部分。</td></tr>
+<tr><td>SFT 预热 / RoboReward 8B</td><td>45,072 对 episode-score 数据 → SFT checkpoint → GRPO 起点</td><td>SFT 更新模型；RoboReward 8B 是同样数据/大小的基线，不等同于本页 SFT 起点</td><td>SFT 只拟合分数 token；GRPO 才开始用「同 episode 内正确/错误回答」的相对优势强化推理。</td></tr>
+<tr><td>下游 WoVR（奖励消费者）</td><td>clip → 冻结后的 Reward-R1 分数 r̂ → 终端奖励 r_T=(r̂−1)/4 → 视频 WM 的策略优化</td><td>奖励模型在推理时固定；WoVR 的策略/世界模型在另一训练过程中更新</td><td>本页的 SFT/GRPO 不训练策略或世界模型；WoVR 结果只说明该奖励可接入，不能当作奖励模型训练数据的策略梯度。</td></tr>
+</table>
+<p class="foot">Qwen3-VL 8B 的内部视觉/语言层数、参数拆分与可训练模块论文没有作为贡献给出；本页只写实际验证的输入、输出、训练阶段与视频前端行为。近端策略优化（Proximal Policy Optimization，PPO）和 KL 散度（Kullback–Leibler，KL）只用于 GRPO 目标。</p>
+
 </section>
 
 <section id="s3">
-  <h2>3. 关键公式与物理意义<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+  <h2>3. 流程图<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+<div class="svgbox"><img src="reward-r1-flow.svg" alt="Robotic Reward-R1 流程图" style="max-width:100%"></div>
+</section>
+
+<section id="s4">
+  <h2>4. 关键公式与物理意义<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
 <div class="eq">Eq.(1)  r_{t+1} = 1[ R^cls_ψ(õ_{t+1}) ≥ 0.5 ]  （WoVR 默认的每帧 ResNet 分类器）</div><p class="foot">物理：对比基线：逐帧二值成功信号；episode 在第一帧正向时终止；分类器在目标套件标注帧上训练。</p>
 <div class="eq">Eq.(2)  R(y_k^{(i)}) = 1[ r̂(y_k^{(i)}) = r_k ]</div><p class="foot">物理：GRPO 的奖励就是一个二值正确性：从 answer 标签抽出的分是否等于标注分；不训练过程奖励、不要求 CoT 与标注一致。</p>
 <div class="eq">Eq.(3)  J(ψ) = E[ (1/G)Σ_i min(ρ_k^{(i)} Â_k^{(i)}, clip(ρ_k^{(i)},1±ε)Â_k^{(i)}) − β·D_KL(π_ψ‖π_ref) ]</div><p class="foot">物理：组内标准化优势 Â=(R_k^{(i)}−μ_k)/σ_k；同一 episode 的 G 个回答里有的对有的错才有梯度——学习集中在模型不确定的样本上。</p>
@@ -107,8 +123,8 @@
 <div class="eq">Clips: (i) 每 action chunk 留 1 帧 → 33 帧; (ii) 上采样到 512×512; (iii) 按 2 fps 编码; (iv) CoT</div><p class="foot">物理：世界模型 8 个动作步出 1 个 chunk、60fps 原生 256 帧 → 不构造就只有 8 帧进模型；构造后 33 帧全进。</p>
 </section>
 
-<section id="s4">
-  <h2>4. 核心代码（带物理意义注释）<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
+<section id="s5">
+  <h2>5. 核心代码（带物理意义注释）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
 
 <p class="foot"><b>代码解读</b>：物理意义=给「想象的视频」当一个稳定的裁判；为什么=SFT 只监督一个分数 token、没有理由；GRPO 让「答对」的推理路径变多；clip 构造则防止 VLM 的 fps 子采样把关键帧全丢掉；出处=§3.2 Eq.2–3、§3.3 clip 构造、§3.4 Eq.4；<b>依论文重建，非官方源码</b>；优势=跨套件零样本（相对逐套件分类器），且不依赖目标套件标签；代价=奖励只在终端、VLM 推理与 clip 构造；没有证据说下游一定显著更好。</p>
 <h3>4.1 变量表</h3>
@@ -126,53 +142,95 @@
 <tr><td>r_T</td><td>∈[0,1]</td><td>给策略优化的终端奖励</td></tr>
 </table>
 <h3>4.2 奖励模型训练 + clip 构造（重建）</h3>
-<pre><code># 输入：RoboReward 训练集 D = {(v_k, l_k, r_k)}；SFT 预热后的 Qwen3-VL 8B；输出：RL 后的打分模型
-def grpo_reward_train(model, ref, D, G=8, eps=0.2, beta=0.04):
-    for batch in epoch(D, size=128):                       # 128 episodes/step
-        for (v, l, r) in batch:
-            # ① 组采样：G 条「推理 + 分数」回答
-            ys = [sample(model, prompt(v, l), temperature=1.0) for _ in range(G)]
-            # ② 奖励只看 answer 标签里的分是否等于标注（Eq.2）
-            rewards = [1.0 if parse_answer(y) == r else 0.0 for y in ys]
-            adv = (rewards - mean(rewards)) / (std(rewards) + 1e-8)   # 全对/全错→0 梯度
-            # ③ clipped GRPO + KL 到初始 π_ref（Eq.3）
-            for y, a in zip(ys, adv):
-                rho = exp(logp(model, y | v, l) - logp(old_model, y | v, l))
-                loss += -min(rho * a, clip(rho, 1-eps, 1+eps) * a)
-                loss += beta * kl(model, ref, y | v, l)
-            update(model, loss)
+<pre><code># 单条 clip 的构造；B 批；G=8 回答/ episode；r 为五级标注。
+def parse_answer(response):
+    # 输入：reward model 生成的完整文本（含 CoT 与统一 answer 标签）；输出：整数分数或 -1
+    # 为什么：GRPO 只给最终 answer 标签的正确性奖励，CoT 过程不监督
+    # 用途：从采样回答抽取 r̂；训练和下游奖励共用的解析接口
+    text = response.split(&quot;&lt;answer&gt;&quot;)[-1].split(&quot;&lt;/answer&gt;&quot;)[0]
+    try:
+        return int(text.strip())
+    except ValueError:
+        return -1
 
-# ── clip 构造：把一条想象的 rollout 变成 reward model 的输入 ──
+def sft_warmup(model, records, epochs):
+    # 输入：Qwen3-VL 8B；records 为 45,072 对（clip, task, label）；epochs 为配置值
+    # 输出：SFT checkpoint；只拟合分数输出，之后才用 GRPO 学推理
+    # 为什么：没有预热时从采样回答解析出的分数没有校准，组内正确性没有起点
+    # 用途：GRPO 初始化；论文的同数据、同大小 SFT；不等同于发布的 RoboReward 8B 基线
+    for epoch in range(epochs):
+        for clip, task, label in records:
+            model.supervised_step(clip=clip, prompt=task, target=label)
+    return model
+
 def build_clip(frames_60fps, n_chunks=33, size=512):
-    # 物理：世界模型每 8 个动作步出 1 帧（60fps 原生共 257 帧）；
-    #       VLM 前端 2fps 子采样 → 不构造只看到 8 帧（≈第 1 秒的 4 秒窗口）
-    kept = [frames_60fps[i * 8] for i in range(n_chunks)]   # ① 每 chunk 留一帧
-    kept = [resize(f, size, size) for f in kept]             # ② 上采样 512
-    clip = encode_2fps(kept)                                 # ③ 全部保留帧进前端
-    return clip, prompt_cot()                                # ④ CoT 开
+    # 输入：世界模型原生 60fps rollout [257,3,256,256]；n_chunks=33；size=512
+    # 输出：构造后的 33 帧 clip（每帧 [3,512,512]，编码为 2fps 供 Qwen 前端）
+    # 为什么：直接按 60fps 编码时 2fps 前端只取 8 帧、256px 的物体太小，reward 没有可辨信号
+    # 用途：奖励模型输入；无参数，不属于训练
+    kept = [frames_60fps[i * 8] for i in range(n_chunks)]
+    kept = [resize(frame, size, size) for frame in kept]
+    return encode_2fps(kept)
 
-# ── 给策略优化的奖励（Eq.4）──
-def reward_for_rollout(rm, clip, task):
-    score = parse_answer(sample(rm, clip, task, cot=True))   # r̂∈{1..5}
-    return (score - 1) / 4.0                                 # 终端只给一次；2–4 分也进优势
+def grpo_reward_train(model, ref, old_model, records, G=8, eps=0.2, beta=0.04):
+    # 输入：当前模型、冻结参考模型、行为/旧策略快照；records 含 (video, task, label)；G=8 回答
+    # 输出：更新后的打分模型；参考模型与 old_model 不接收梯度
+    # 为什么：同一 episode 内比较 G 个回答，只有 r̂ 正确与否给奖励；不训练世界模型或策略
+    # 用途：奖励模型 RL 阶段；每步 128 episodes，使用同策略生成 clip 后再判分
+    for batch in epoch(records, size=128):
+        for frames, task, label in batch:
+            clip = build_clip(frames)
+            answers = [sample(model, prompt=task, clip=clip, temperature=1.0) for _ in range(G)]
+            rewards = [1.0 if parse_answer(y) == label else 0.0 for y in answers]
+            mean = rewards.mean()
+            std = rewards.std(correction=0) + 1e-8
+            advantages = (rewards - mean) / std
+            loss = 0.0
+            for answer, advantage in zip(answers, advantages):
+                rho = torch.exp(model.log_prob(answer, task, clip) - old_model.log_prob(answer, task, clip))
+                surrogate = torch.minimum(rho * advantage, rho.clamp(1.0 - eps, 1.0 + eps) * advantage)
+                loss = loss - surrogate + beta * model.kl_to(ref, answer, task, clip)
+            model.optimizer.zero_grad()
+            loss.backward()
+            model.optimizer.step()
+    return model
+
+def reward_for_rollout(rm, frames_60fps, task):
+    # 输入：训练后的 rm；环境/世界模型的 60fps rollout；语言 task
+    # 输出：标量终端奖励 r_T=(r̂−1)/4；只取一次，不进入 RM 的梯度
+    # 为什么：GRPO 用奖励给策略组比较；还要把五级进度分映射到 [0,1]，2–4 级仍高于失败
+    # 用途：WoVR 的训练时奖励计算；RM 在这里只前向，不更新
+    clip = build_clip(frames_60fps)
+    score = parse_answer(sample(rm, prompt=task, clip=clip, cot=True, temperature=1.0))
+    return max(0.0, min(1.0, (score - 1) / 4.0))
+
+def main():
+    data = load_robo_reward()
+    model = load_qwen3vl_8b()
+    model = sft_warmup(model, data, epochs=sft_epochs)
+    reference = copy(model)                    # 冻结的 KL 参考
+    old_model = copy(model)                    # GRPO 概率比的旧策略快照
+    model = grpo_reward_train(model, reference, old_model, data, G=8, eps=0.2, beta=0.04)
+    # 下游：固定 RM，用 r_T 接进 WoVR 的策略优化；本函数不更新 WoVR 的策略/世界模型
+    return model
 </code></pre>
 <p class="foot">论文 §3.2：SFT 预热是「他们自己的 SFT」，不是发布的 RoboReward 8B checkpoint（后者只当基线）；RoboReward 8B 是同样 backbone + 同数据但无推理的 SFT 模型。GRPO 学习率 1e-6 with cosine decay。</p>
 
 </section>
 
-<section id="s5">
-  <h2>5. 实现规格（复现清单）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
-<h3>5.1 数据、训练与推理（§3.2–3.4）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>base 模型</td><td>Qwen3-VL 8B；先在同训练集上做自己的 SFT warm-up（<b>不是</b>发布的 RoboReward 8B），再 GRPO；π_ref=初始模型；奖励只抽 answer 标签里的分</td></tr><tr><td>训练集</td><td>RoboReward 训练集 45,072 episode–score 对；来自 Open X-Embodiment + RoboArena；含反事实 relabel 与时间裁剪的负样本</td></tr><tr><td>GRPO 配置</td><td>每步 128 episodes；每 episode 采 G=8 个回答；lr 1e-6（cosine decay）；ε=0.2；KL 系数 β=0.04；优势=组内标准化 (R−μ)/σ；全对/全空前向无梯度</td></tr><tr><td>输出格式</td><td>先 &lt;think&gt;…&lt;/think&gt; 写推理，再 &lt;answer&gt; 写 1–5 分；奖励=答案分是否等于标注（Eq.2）</td></tr><tr><td>5 级 rubric（RoboReward 的 end-of-episode rubric）</td><td>1=无目标相关变化；2=小但不足的变化；3=好的进展但违反一个主要要求；4=区域与意图正确、漏一个次要要求；5=所有要求满足</td></tr><tr><td>clip 构造</td><td>WM 生成 256×256 帧、每 8 个动作步 1 帧、256 步 rollout → 257 帧；① 每 action chunk 留 1 帧 → 33 帧；② 上采样 512×512；③ VLM 前端按 2 fps 编码（恰让每帧进入）；④ 开 CoT 查询；一整个 rollout batch 作为一次 vLLM 批量请求；奖励计算占 policy 优化步 &lt;2% 时间</td></tr><tr><td>奖励接入</td><td>r_T=(r̂−1)/4；r_t=0（t&lt;T）；5 分算成功（日志口径）；2–4 分仍进入策略的组相对优势；WoVR keyframe-initialized rollouts；reward clip 从最后一个条件帧开始，只评策略自己生成的帧</td></tr><tr><td>评测集</td><td>RoboRewardBench 2,831 episode = RoboArena 1,000（DROID 平台上策略 rollout）+ OXE 1,831（22 数据集）；指标 MAE、exact、within-one、Kendall τ、off-by≥2、mean signed error；95% paired bootstrap CI</td></tr><tr><td>零样本成功检测</td><td>LIBERO-Spatial 160 条、Object 96、Goal 96（base policy rollout，真值来自仿真成功 flag）；VLM 奖励以 score 5 判成功；分类器 any frame 正向判成功</td></tr></table><h3>5.2 下游策略优化设置（§4.4）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>实现</td><td>WoVR 的 RLInf 开源实现 + 发布的 Wan2.2 行动条件世界模型（LIBERO-Spatial）；base policy=OpenVLA-OFT，每任务 1 条示教微调</td></tr><tr><td>算法</td><td>GRPO，<b>全部在世界模型内</b>：64 个并行想象环境、每组 8、256 步 rollout、每个优化步 512 条轨迹</td></tr><tr><td>预算</td><td>单节点 2 GPU；每个 run 20 个优化步（10,240 条想象轨迹）；2 个 seeds；两种 reward 的唯一差别是奖励函数</td></tr><tr><td>两条臂</td><td>in-domain ResNet 成功分类器（WoVR 默认，逐帧）vs Robotic Reward-R1（只给终端分）</td></tr><tr><td>评估</td><td>仿真 LIBERO 480 episodes（96 并行环境 × 5 epochs × 10 任务 × 256 步 horizon）；每点 95% 区间约 ±4.4pp；seed1 在第 5/10/15/20 步评，seed2 在 10/20 步评</td></tr><tr><td>结果口径</td><td>最终 60.0% vs 60.3%（分类器）vs 58.8% base；想象内成功率 0.38→0.50（R1）/0.39→0.57（分类器）</td></tr></table><p class="foot"><b>缺失项</b>：SFT warm-up 的超参、最大输出长度/采样温度、KL 的具体估计方式、reward model 的提示词全文、训练数据配比。</p>
+<section id="s6">
+  <h2>6. 实现规格（复现清单）<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
+<h3>5.1 数据、训练与推理（§3.2–3.4）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>base 模型</td><td>Qwen3-VL 8B；先在同训练集上做自己的 SFT warm-up（<b>不是</b>发布的 RoboReward 8B），再 GRPO；π_ref=初始模型；奖励只抽 answer 标签里的分</td></tr><tr><td>训练集</td><td>RoboReward 训练集 45,072 episode–score 对；来自 Open X-Embodiment + RoboArena；含反事实 relabel 与时间裁剪的负样本</td></tr><tr><td>GRPO 配置</td><td>每步 128 episodes；每 episode 采 G=8 个回答；lr 1e-6（cosine decay）；ε=0.2；KL 系数 β=0.04；优势=组内标准化 (R−μ)/σ；全对/全空前向无梯度</td></tr><tr><td>输出格式</td><td>先 &lt;think&gt;…&lt;/think&gt; 写推理，再 &lt;answer&gt; 写 1–5 分；奖励=答案分是否等于标注（Eq.2）</td></tr><tr><td>5 级 rubric（RoboReward 的 end-of-episode rubric）</td><td>1=无目标相关变化；2=小但不足的变化；3=好的进展但违反一个主要要求；4=区域与意图正确、漏一个次要要求；5=所有要求满足</td></tr><tr><td>clip 构造</td><td>WM 生成 256×256 帧、每 8 个动作步 1 帧、256 步 rollout → 257 帧；① 每 action chunk 留 1 帧 → 33 帧；② 上采样 512×512；③ VLM 前端按 2 fps 编码（恰让每帧进入）；④ 开 CoT 查询；一整个 rollout batch 作为一次 vLLM 批量请求；奖励计算占 policy 优化步 &lt;2% 时间</td></tr><tr><td>奖励接入</td><td>r_T=(r̂−1)/4；r_t=0（t&lt;T）；5 分算成功（日志口径）；2–4 分仍进入策略的组相对优势；WoVR keyframe-initialized rollouts；reward clip 从最后一个条件帧开始，只评策略自己生成的帧</td></tr><tr><td>评测集</td><td>RoboRewardBench 2,831 episode = RoboArena 1,000（DROID 平台上策略 rollout）+ Open X-Embodiment（OXE，1,831；22 数据集）；指标平均绝对误差（Mean Absolute Error，MAE）、exact、within-one、Kendall τ、off-by≥2、mean signed error；95% paired bootstrap 置信区间（Confidence Interval，CI）</td></tr><tr><td>零样本成功检测</td><td>LIBERO-Spatial 160 条、Object 96、Goal 96（base policy rollout，真值来自仿真成功 flag）；VLM 奖励以 score 5 判成功；分类器 any frame 正向判成功</td></tr></table><h3>5.2 下游策略优化设置（§4.4）</h3><table><tr><th>项</th><th>设置</th></tr><tr><td>实现</td><td>WoVR 的 RLInf 开源实现 + 发布的 Wan2.2 行动条件世界模型（LIBERO-Spatial）；base policy=OpenVLA-OFT，每任务 1 条示教微调</td></tr><tr><td>算法</td><td>GRPO，<b>全部在世界模型内</b>：64 个并行想象环境、每组 8、256 步 rollout、每个优化步 512 条轨迹</td></tr><tr><td>预算</td><td>单节点 2 GPU；每个 run 20 个优化步（10,240 条想象轨迹）；2 个 seeds；两种 reward 的唯一差别是奖励函数</td></tr><tr><td>两条臂</td><td>in-domain ResNet 成功分类器（WoVR 默认，逐帧）vs Robotic Reward-R1（只给终端分）</td></tr><tr><td>评估</td><td>仿真 LIBERO 480 episodes（96 并行环境 × 5 epochs × 10 任务 × 256 步 horizon）；每点 95% 区间约 ±4.4pp；seed1 在第 5/10/15/20 步评，seed2 在 10/20 步评</td></tr><tr><td>结果口径</td><td>最终 60.0% vs 60.3%（分类器）vs 58.8% base；想象内成功率 0.38→0.50（R1）/0.39→0.57（分类器）</td></tr></table><p class="foot"><b>缺失项</b>：SFT warm-up 的超参、最大输出长度/采样温度、KL 的具体估计方式、reward model 的提示词全文、训练数据配比。</p>
 </section>
 
-<section id="s6">
-  <h2>6. 结果数字<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
+<section id="s7">
+  <h2>7. 结果数字<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>指标</th><th>RoboReward 8B (SFT)</th><th>Robotic Reward-R1 (GRPO+CoT)</th></tr>
-<tr><td>MAE 全量（2,831 episode）</td><td>0.597</td><td><b>0.499</b></td></tr>
+<tr><td>平均绝对误差（Mean Absolute Error，MAE）全量（2,831 episode）</td><td>0.597</td><td><b>0.499</b></td></tr>
 <tr><td>MAE RoboArena（1,000 真机 rollout）</td><td>0.992</td><td><b>0.694</b></td></tr>
-<tr><td>MAE OXE（1,831）</td><td>0.381</td><td>0.392（统计不可区分）</td></tr>
+<tr><td>MAE Open X-Embodiment（OXE，1,831）</td><td>0.381</td><td>0.392（统计不可区分）</td></tr>
 <tr><td>Exact acc / within-one / Kendall τ</td><td>60.8% / 85.7% / 0.647</td><td>64.5% / 89.5% / 0.724</td></tr>
 </table>
 <table>
@@ -189,8 +247,8 @@ def reward_for_rollout(rm, clip, task):
 
 </section>
 
-<section id="s7">
-  <h2>7. 坑与边界<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
+<section id="s8">
+  <h2>8. 坑与边界<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
 
 <ul>
 <li><b>平均提升主要来自 RoboArena</b>：23 个数据集中 R1 在 8 个更好、13 个更差；按数据集等权平均几乎持平（0.410 vs 0.402）。</li>
@@ -203,11 +261,51 @@ def reward_for_rollout(rm, clip, task):
 
 </section>
 
-<section id="s8">
-  <h2>8. 证据级别与入口<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
+<section id="s9">
+  <h2>9. 更新与梯度边界<a class="hlink" href="#s9" aria-label="本节链接">#</a></h2>
+
+<h3>更新与梯度边界（§3.2、§3.4）</h3>
+<table>
+<tr><th>对象</th><th>损失/信号</th><th>更新/冻结</th><th>梯度边界</th></tr>
+<tr><td>Qwen3-VL 8B 奖励模型</td><td>SFT：标注分数 token 的监督；GRPO：最终 answer 标签正确性 0/1 的组相对优势</td><td>更新；SFT 预热作为 GRPO 起点</td><td>没有独立 reward head；训练损失不包含世界模型/策略目标。论文未说明视觉塔冻结、LoRA 或全参数更新，不能假定。</td></tr>
+<tr><td>参考模型 π_ref</td><td>KL 正则的锚点</td><td>冻结</td><td>只在 loss 中计算 KL；不接收梯度。GRPO 每个 episode 的组内比较只奖励最终答案正确，不奖励 CoT 文本。</td></tr>
+<tr><td>old policy 快照</td><td>GRPO/PPO 比率的分母</td><td>冻结副本</td><td>不更新；ρ=π_current/π_old。clip 只在概率比上作用，不训练过程奖励模型。</td></tr>
+<tr><td>clip 构造器</td><td>把 257 帧 rollouts 变成 33 帧 @512</td><td>无参数</td><td>不反传；帧数、采样、上采样、CoT 开关是推理前的数据变换，不是网络层。</td></tr>
+<tr><td>下游 WoVR 策略/世界模型</td><td>用冻结 RM 的 r_T 当奖励，由 WoVR 自己的 RL 循环更新</td><td>不在奖励模型训练中更新</td><td>RM 只前向；奖励模型的 SFT/GRPO 不通过环境或策略梯度训练。WoVR 的政策结果是外部使用证据，非 Reward-R1 的训练目标。</td></tr>
+<tr><td>评测与解析</td><td>answer 标签解析 r̂；r_T=(r̂−1)/4</td><td>不更新</td><td>CoT 可以生成但不用于正确性奖励；parse 失败/越界需工程处理；论文的组内奖励只针对五级标签。</td></tr>
+</table>
+<p class="foot">论文设置：SFT 预热用 45,072 对 episode-score；GRPO 每步 128 episodes、G=8、lr=1e-6 cosine、ε=0.2、β=0.04；vLLM 批量 server 计算奖励，论文称 &lt;2% 策略优化步时间。SFT 的 epoch/优化器/视觉塔策略未在正文给出。</p>
+
+</section>
+
+<section id="s10">
+  <h2>10. 证据级别与入口<a class="hlink" href="#s10" aria-label="本节链接">#</a></h2>
 
 <div class="warn">L2：arXiv:2612.19314v2（§3 Eq.1–4、§4 表 1–5）。模型权重 pkulium/RoboReward-R1（论文给出）；训练代码未给，代码块为依论文重建。</div>
 <p class="foot">相关：WoVR（arXiv:2602.13977）在旧 Wiki 没有单独页；看 <a href="vampo.html">VAMPO</a> 的 GRPO 基础 ｜ <a href="rehearsal.html">Rehearsal 的 rubric 奖励</a> ｜ <a href="scale-wm-rl.html">Scaling WM-RL 的 VLM reward</a> ｜ <a href="index.html">Wiki 索引</a></p>
+
+</section>
+
+<section id="s11">
+  <h2>11. 缩写表<a class="hlink" href="#s11" aria-label="本节链接">#</a></h2>
+
+<table>
+<tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+<tr><td>VLM</td><td>Vision-Language Model</td><td>视觉语言模型</td></tr>
+<tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作</td></tr>
+<tr><td>WAM</td><td>World-Action Model</td><td>世界-动作模型</td></tr>
+<tr><td>RL</td><td>Reinforcement Learning</td><td>强化学习</td></tr>
+<tr><td>GRPO</td><td>Group Relative Policy Optimization</td><td>组相对策略优化</td></tr>
+<tr><td>SFT</td><td>Supervised Fine-Tuning</td><td>监督微调</td></tr>
+<tr><td>CoT</td><td>Chain-of-Thought</td><td>思维链</td></tr>
+<tr><td>PPO</td><td>Proximal Policy Optimization</td><td>近端策略优化</td></tr>
+<tr><td>KL</td><td>Kullback–Leibler</td><td>KL 散度</td></tr>
+<tr><td>MAE</td><td>Mean Absolute Error</td><td>平均绝对误差</td></tr>
+<tr><td>OXE</td><td>Open X-Embodiment</td><td>开放跨本体数据集</td></tr>
+<tr><td>HF</td><td>Hugging Face</td><td>Hugging Face 模型平台</td></tr>
+<tr><td>CI</td><td>Confidence Interval</td><td>置信区间</td></tr>
+</table>
+<p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型后训练实现版</a></p>
 
 </section>
 

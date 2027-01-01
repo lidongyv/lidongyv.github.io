@@ -10,7 +10,7 @@
 <div class="wrap">
 <header class="hero">
   <h1>DAPC 精读：Flow-VLA 强化学习里「一个优势、多个去噪步」的信用分配</h1>
-  <p class="sub">环境只给每个 action chunk 一个优势 A～；K 个随机去噪步怎么分：Static 线性 ramp (τ+1)/K ／ Learned 用去噪 critic V_τ 做 τ-Bellman 残差修正</p>
+  <p class="sub">去噪感知策略信用（Denoising-Aware Policy Credit，DAPC）用于视觉-语言-动作模型（Vision-Language-Action，VLA）与世界-动作模型（World-Action Model，WAM）的强化学习（Reinforcement Learning，RL）：一个 chunk 只拿一个优势；K 个随机去噪步用 Static 线性 ramp 或 Learned 去噪 critic 的 τ-Bellman 残差来分，代替单步近端策略优化（Proximal Policy Optimization，PPO）</p>
   <p class="meta">L2（正文 §3–§6 + Appendix A/B 实现细节；论文未给代码链接） · <a href="https://arxiv.org/abs/2612.30083">arXiv:2612.30083</a> · 2026-12-18 · Lang Qin 等 10 人（含 Axel Laborieux 等）· π0 / LIBERO · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：VLA/WAM 的 RL 后训练</a></p>
 </header>
 <nav class="top">
@@ -43,7 +43,7 @@
 
 <div class="tldr"><strong>30 秒速览</strong> · flow VLA 每个 chunk 过 K=4 个随机去噪步，却只有一个环境优势 A。Static 用 <b>w_τ=(τ+1)/K</b>；Learned 用 <b>c_τ=αA+(1−α)(y_τ−V_τ)</b>，V_τ 是 τ-Bellman 去噪 critic。与 single-step PPO / pooled / Chain 等同协议比较。</div>
 <div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>flow VLA 的每个 action chunk 要过 K 个随机去噪步，而环境只给一个优势——信用该怎么分？</td></tr><tr><td class="q">② 问题的价值</td><td>用对去噪结构的信用分配代替「随机挑一步」的 PPO，可降方差、提样本效率且不增加环境交互。</td></tr><tr><td class="q">③ 为什么能解决</td><td>去噪链每一步都是可打分的随机转移（可算逐 step 似然比）；末端优势、以及「这一步比从这步出发的平均回报好多少」，都可作为信用来源。</td></tr><tr><td class="q">④ 怎么解决</td><td>逐 step 比率 ρ_τ 与行为权重 β_τ；Static <code>w_τ=(τ+1)/K</code>，Learned <code>αA+(1−α)(y_τ−V_τ)</code>；V_τ 用 τ-Bellman + 锚 + 单调项训练；联合标准化后逐 step clipped PPO。</td></tr></table></div>
-<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 流程图</a><a href="#s3">3. 关键公式与物理意义</a><a href="#s4">4. 核心代码（带物理意义注释）</a><a href="#s5">5. 实现规格（复现清单）</a><a href="#s6">6. 结果数字</a><a href="#s7">7. 坑与边界</a><a href="#s8">8. 证据级别与入口</a></nav>
+<nav class="pagenav" aria-label="本页导航"><a href="#s1">1. 定位与论文信息</a><a href="#s2">2. 模型架构与角色</a><a href="#s3">3. 流程图</a><a href="#s4">4. 关键公式与物理意义</a><a href="#s5">5. 核心代码（带物理意义注释）</a><a href="#s6">6. 实现规格（复现清单）</a><a href="#s7">7. 结果数字</a><a href="#s8">8. 坑与边界</a><a href="#s9">9. 更新与梯度边界</a><a href="#s10">10. 证据级别与入口</a><a href="#s11">11. 缩写表</a></nav>
 
 <section id="s1">
   <h2>1. 定位与论文信息<a class="hlink" href="#s1" aria-label="本节链接">#</a></h2>
@@ -51,7 +51,7 @@
 <table>
 <tr><th>项</th><th>值</th></tr>
 <tr><td>问题</td><td>flow-based VLA 生成一个 action chunk 要经过 K 个随机去噪步，但 RL 只给 chunk 一个优势。这个优势该记到哪一步？（单步 PPO 只用随机抽一步；pooled/chain PPO 把整条链当一个比率）</td></tr>
-<tr><td>核心主张</td><td>把「信用规则」拆成固定结构 + 可学残差：c_{t,τ} = w_τ A_t + r_{t,τ}。Static 取 w_τ=(τ+1)/K（越靠后的步越像最终动作）；Learned 取 αA+(1−α)(y_τ−V_τ)，V_τ 是在 (s, x^τ, τ) 上训练的带 τ 去噪 critic。二者都逐去噪步算 PPO 比率。</td></tr>
+<tr><td>核心主张</td><td>把「信用规则」拆成固定结构 + 可学残差：c_{t,τ} = w_τ A_t + r_{t,τ}。Static 取 w_τ=(τ+1)/K（越靠后的步越像最终动作）；Learned 取 αA+(1−α)(y_τ−V_τ)，V_τ 是在 (s, x^τ, τ) 上训练的带 τ 去噪 critic。二者都逐去噪步算近端策略优化（Proximal Policy Optimization，PPO）比率。</td></tr>
 <tr><td>作者 / 日期</td><td>Lang Qin, Jingwen Li, Xiang Wang, Juan Gabriel Kostelec, Christos Sourmpis, Axel Laborieux 等 · arXiv:2612.30083v1 · 2026-12-18</td></tr>
 <tr><td>链接 / 代码</td><td><a href="https://arxiv.org/abs/2612.30083">arXiv:2612.30083</a> · 未找到公开代码（论文无 github 链接）</td></tr>
 <tr><td>证据级别</td><td>L2：正文 §3 公式 (1)–(10)、§4 协议、§5 表、Appendix A/B；重建代码</td></tr>
@@ -67,12 +67,28 @@
 </section>
 
 <section id="s2">
-  <h2>2. 流程图<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
-<div class="svgbox"><img src="dapc-flow.svg" alt="DAPC 去噪步信用分配流程图" style="max-width:100%"></div>
+  <h2>2. 模型架构与角色<a class="hlink" href="#s2" aria-label="本节链接">#</a></h2>
+
+<h3>模型架构与角色（§4、Appendix B）</h3>
+<table>
+<tr><th>组件</th><th>输入 → 输出</th><th>训练/冻结</th><th>角色与边界</th></tr>
+<tr><td>π0 flow VLA 与 action expert</td><td>观测/语言/状态 token 条件；带噪动作潜 x_t^τ → 动作速度；去噪 K=4 步得到 action chunk</td><td>π0 的视觉语言骨干冻结；action expert（含动作头）训练；actor lr=5×10⁻⁶</td><td>只更新 action expert。它以带噪动作和时间步为输入，产生动作速度；同时给 critic 提供 mean-pooled 后缀特征。π0 使用经过监督微调（Supervised Fine-Tuning，SFT）的 LIBERO checkpoint。</td></tr>
+<tr><td>时间值头（temporal value head）</td><td>时间观测/去噪链上的特征 → 标量 B_t；在每条 rollout 上提供基线</td><td>作为 value head 训练；lr=1×10⁻⁴</td><td>它不是去噪 critic V_τ，也不看单步 x_τ；为广义优势估计（Generalized Advantage Estimation，GAE）提供基线，并给出 Ĝ_t=A_t+B_t。</td></tr>
+<tr><td>去噪 critic V_τ</td><td>sg(h_{t,τ})∈R^{1024} 与 32 维 step embedding e_τ 拼接；多层感知机（Multi-Layer Perceptron，MLP）1056→512→256→128→1，修正线性单元（Rectified Linear Unit，ReLU）→ 标量 V_τ</td><td>训练；critic MLP lr=1×10⁻⁴；step embedding 用 actor lr=5×10⁻⁶</td><td>评估部分去噪动作的价值；输入动作专家特征 detach，因此 critic loss 不更新 action expert。DAPC-Learned 的 actor 信用用它，DAPC-Static 不用。</td></tr>
+<tr><td>π_b / π_p / π_θ</td><td>行为策略 π_b、近端参考 π_p、当前策略 π_θ → 每去噪步的动作 log-prob</td><td>π_b、π_p 是冻结快照；π_θ 的 action expert 更新</td><td>ρ_τ=π_θ/π_p；β_τ=π_p/π_b。π_p 在异步数据中可按版本插值；π_b 和 π_p 都不反传。</td></tr>
+<tr><td>信用归一化与过滤</td><td>K 步原始信用 → 跨样本×K 步×进程的联合均值/方差 → c̃_τ；行为权重均值过滤</td><td>无参数</td><td>统计量 detach；联合标准化会让全正固定权重在早期步出现负信用。actor loss 对 c̃_τ 本身 stop-gradient。</td></tr>
+</table>
+<p class="foot">论文只使用 π0（单臂 LIBERO）这一种架构；K=4、执行 chunk 长 5，评测用确定性常微分方程（Ordinary Differential Equation，ODE）去噪。未报告视觉语言骨干层数/参数；不把它写成新的 VLA 架构。</p>
+
 </section>
 
 <section id="s3">
-  <h2>3. 关键公式与物理意义<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+  <h2>3. 流程图<a class="hlink" href="#s3" aria-label="本节链接">#</a></h2>
+<div class="svgbox"><img src="dapc-flow.svg" alt="DAPC 去噪步信用分配流程图" style="max-width:100%"></div>
+</section>
+
+<section id="s4">
+  <h2>4. 关键公式与物理意义<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
 <div class="eq">Eq.(1)  x_t^{τ+1} = μ_{θ,τ}(s_t, x_t^τ) + ς_τ ε_τ,  ε_τ∼N(0,I), τ=0..K−1</div><p class="foot">物理：每个去噪步是一个随机转移；K 个转移共同决定最终 action chunk。评估时步间确定性，但初始潜仍采样。</p>
 <div class="eq">Eq.(2)  ρ_τ = exp(ℓ_{θ,τ} − ℓ_{p,τ}),  β_τ = exp(ℓ_{p,τ} − ℓ_{b,τ})</div><p class="foot">物理：ρ_τ=当前/近端策略的比率；β_τ=近端/行为策略的行为修正权重（保存坐标上的 log-density）。</p>
 <div class="eq">Eq.(3)  L = −E_t[ (1/|S|) Σ_{τ∈S} β_τ · q(ρ_τ, c̃_τ) ],  q(r,c) = min(rc, clip(r,1±ε)c)</div><p class="foot">物理：对「被评分的去噪步」取平均；c̃_τ 是标准化信用。方法差别在于把哪一步放进 S、怎么把多步比率合并、以及 c̃_τ 怎么算。</p>
@@ -83,8 +99,8 @@
 <div class="eq">Eq.(7)–(9)  c_τ = a_τ·A + z^g_τ + z^e_τ （a_τ=α+(1−α)(1−γ_d) 等）</div><p class="foot">物理：Learned 信用可精确分解为：解析 schedule + 基线差项 z^g + 链内 critic 变化项 z^e；说明它不是无偏优势，只是启发式代理。</p>
 </section>
 
-<section id="s4">
-  <h2>4. 核心代码（带物理意义注释）<a class="hlink" href="#s4" aria-label="本节链接">#</a></h2>
+<section id="s5">
+  <h2>5. 核心代码（带物理意义注释）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
 
 <p class="foot"><b>代码解读</b>：物理意义=把 chunk 的结局好坏按「哪一步去噪更关键」分配；为什么=只用随机一步（single-step）方差大，pooled 把整条链压成一个比率又失去细粒度信用；出处=§3.1 Eq.1–4、§3.2 Eq.5–9、Appendix B；<b>依论文重建，非官方源码</b>；优势=改动局限在信用/损失，接口与 PPO 相同；代价=Learned 多一个 critic 与 3 个超参，收益依赖任务。</p>
 <h3>4.1 变量表</h3>
@@ -104,46 +120,107 @@
 <tr><td>c̃_τ</td><td>标量</td><td>联合标准化后的信用（Eq.4：跨样本×K×4 进程）</td></tr>
 </table>
 <h3>4.2 信用计算与损失（重建）</h3>
-<pre><code># 输入：已保存的 K 步去噪链、A_t/B_t/G_hat、当前策略、critic、rollout 数据
-# 输出：actor 损失 L_pi（critic 损失 L_d 另行反传）
-def dapc_credit(s, x_steps, A_t, G_hat, B_t, V, alpha=0.5, gamma_d=0.95, mode=&quot;learned&quot;):
-    # ① 去噪 critic 的 τ-Bellman 目标（Eq.5）——物理：越接近干净动作，越接近真实回报
-    y = [gamma_d * V(s, x_steps[tau+1], tau+1) + (1-gamma_d) * G_hat
-         for tau in range(K-1)] + [G_hat]   # 全部 detach
-    # ② 信用：Static=固定 ramp；Learned=A 方向 + critic 的 τ-残差
-    if mode == &quot;static&quot;:
-        raw = [(tau + 1) / K * A_t for tau in range(K)]      # Eq. §3.2
-    else:
-        raw = [alpha * A_t + (1 - alpha) * (y[tau] - V(s, x_steps[tau], tau))
-               for tau in range(K)]                            # Eq. §3.2
-    # ③ 联合标准化（Eq.4）：统计量用 loss mask 内的全部样本×K 步（行为过滤前）
-    c_tilde = (raw - mean(raw)) / (std(raw) + 1e-5)
-    return y, c_tilde
+<pre><code># 单样本 x_chain [K+1,50,32]；B 为批；K=4；h_suffix 为 action expert 的 1024 维后缀特征。
+def rollout_chain(policy, obs, K=4):
+    # 输入：policy 为 π0 flow VLA 的行为策略；obs [B,To,Do] 为已编码的观测/语言/状态 token；K=4
+    # 输出：x_chain [B,K+1,50,32]、logp [B,K]、h_suffix [B,K,1024]；x_chain[0] 是初始噪声
+    # 为什么：环境只给 chunk 末端的优势，但 actor 需要知道每一步的去噪状态、概率与可读特征
+    # 用途：rollout/行为策略采样；当前策略重算时由 policy 重新生成同一 x 的条件 log-prob
+    return policy.sample_flow_chain(obs=obs, K=K)
 
-def dapc_actor_loss(batch, pi, pi_old, critic, eps=0.2):
-    loss = 0.0
-    for tr in batch:
-        y, ctil = dapc_credit(tr.s, tr.x_steps, tr.A, tr.G_hat, tr.B, critic)
-        for tau in range(K):                              # ④ 每个去噪步都单独算比率
-            rho = exp(logp(pi, tr.x_steps[tau], tau, tr.s)
-                      - logp(pi_old, tr.x_steps[tau], tau, tr.s))   # Eq.2
-            beta = exp(logp(pi_old, tr.x_steps[tau], tau, tr.s)
-                       - tr.logp_behavior[tau])                       # 行为修正
-            loss += -beta * min(rho * ctil[tau], clip(rho, 1-eps, 1+eps) * ctil[tau])
-    return loss / (len(batch) * K)
-# critic 另算 L_d = Huber(V_τ, y_τ) 的均值 + λ_a·Huber(V_0, B_t) + 单调 hinge（Eq.6）
+def denoising_targets(critic, h_suffix, A_t, G_hat, alpha=0.5, gamma_d=0.95, mode=&quot;learned&quot;):
+    # 输入：critic V_τ 读取 sg(h_suffix)；h_suffix [B,K,1024]；A_t/G_hat [B]；mode 为 static/learned
+    # 输出：y [B,K]（detach 的 τ-Bellman 目标）、raw credit [B,K]、V_pred [B,K]
+    # 为什么：越接近干净动作越接近实际回报；Learned 用 critic 的 τ 残差修正，但 actor 只能看到 stop-gradient 的信用
+    # 用途：给 dapc_actor_loss 和 critic loss 共用；critic 的目标不反传 V 的下一步预测
+    B = h_suffix.shape[0]
+    V = critic(h_suffix.detach()).reshape(B, -1)        # [B,K]，输入已 detach
+    y = torch.empty_like(V).detach()
+    y[:, -1] = G_hat.detach()
+    for tau in range(V.shape[1] - 1):
+        y[:, tau] = gamma_d * V[:, tau + 1].detach() + (1.0 - gamma_d) * G_hat.detach()
+    if mode == &quot;static&quot;:
+        raw = torch.stack([((tau + 1.0) / V.shape[1]) * A_t for tau in range(V.shape[1])], dim=1)
+    else:
+        raw = alpha * A_t[:, None] + (1.0 - alpha) * (y - V.detach())
+    return y, raw, V
+
+def normalize_credit(raw, mask, eps=1e-5):
+    # 输入：raw [B,K]；mask [B,K] 为有效步掩码；输出：同形 c_tilde
+    # 为什么：Eq.(4) 的联合标准化跨样本×K 步；即使 Static 权重全为正，前几步也可能变负
+    # 用途：actor loss 的系数；统计量 detach，不反传归一化
+    valid = mask.sum().clamp_min(1.0)
+    mean = (raw * mask).sum() / valid
+    var = (((raw - mean) ** 2) * mask).sum() / valid
+    return (raw - mean) / (var.sqrt() + eps)
+
+def dapc_actor_loss(batch, pi, critic, mode=&quot;learned&quot;, eps=0.2, dual_coef=3.0, max_behavior_mean=5.0):
+    # 输入：batch 含 obs、x_chain [B,K+1,50,32]、logp_old/logp_behavior [B,K]、A_t、G_hat、mask [B,K]；
+    #       pi/pi_old 为当前/近端策略；critic 为去噪 critic
+    # 输出：标量 actor loss；critic 不进入 actor 梯度，c_tilde 也 detach
+    # 为什么：only action expert learns the injected credit；每个去噪步保留自己的 clipped PPO 项
+    # 用途：DAPC actor 更新；行为权重过滤只在归一化后作用，不改变 critic 的训练 mask
+    y, raw, V = denoising_targets(critic, batch.h_suffix, batch.A_t, batch.G_hat, mode=mode)
+    c_tilde = normalize_credit(raw, batch.mask).detach()
+    B, K = c_tilde.shape
+    ratio, behavior = torch.empty_like(c_tilde), torch.empty_like(c_tilde)
+    for tau in range(K):
+        logp_new = pi.step_log_prob(batch.obs, batch.x_chain[:, tau], tau)       # [B]
+        ratio[:, tau] = torch.exp(logp_new - batch.logp_old[:, tau])
+        behavior[:, tau] = torch.exp(batch.logp_old[:, tau] - batch.logp_behavior[:, tau])
+    clipped = torch.minimum(ratio * c_tilde, ratio.clamp(1.0 - eps, 1.0 + eps) * c_tilde)
+    # negative-credit dual clip：负信用的目标项下限为 3c，防止大负比率主导
+    clipped = torch.where(c_tilde &lt; 0, torch.maximum(clipped, dual_coef * c_tilde), clipped)
+    actor_mask = batch.mask * (behavior.mean(dim=1, keepdim=True) &lt;= max_behavior_mean)
+    loss = -(behavior * clipped * actor_mask).sum() / actor_mask.sum().clamp_min(1.0)
+    return loss
+
+def denoising_critic_loss(V, h_suffix, y, B_cur, valid_mask):
+    # 输入：V_pred [B,K]、h_suffix [B,K,1024]、目标 y [B,K]、时间基线 B_cur [B]、valid_mask [B,K]
+    # 输出：标量 critic loss；输入特征 detach，critic 目标也 detach
+    # 为什么：Eq.(6) 用 Huber 回归 + τ=0 锚时间基线 + 沿 τ 单调 hinge 训练去噪 critic
+    # 用途：DAPC-Learned 的 critic 更新；critic 特征输入已 stop-gradient，不把 critic loss 传给 action expert
+    pred = V(h_suffix).reshape_as(y)
+    reg = (torch.nn.functional.huber_loss(pred, y.detach(), reduction=&quot;none&quot;, delta=10.0) * valid_mask).mean()
+    anchor = 0.1 * torch.nn.functional.huber_loss(pred[:, 0], B_cur.detach(), reduction=&quot;mean&quot;, delta=10.0)
+    mono = torch.relu(pred[:, :-1] - pred[:, 1:] + 0.01).mean()
+    return 0.5 * reg + anchor + mono
+
+def main():
+    policy = load_pi0_checkpoint(&quot;pi0_sft&quot;)
+    for param in policy.visual_language_backbone.parameters():
+        param.requires_grad = False                    # π0 VLM backbone 冻结
+    critic = DenoisingCritic(hidden_dim=1024, step_dim=32)
+    actor_opt = torch.optim.AdamW(policy.action_expert.parameters(), lr=5e-6,
+                                  betas=(0.9, 0.95), eps=1e-8, weight_decay=0.01)
+    # 32 维 step embedding 用 actor lr；critic 其余 MLP 用 1e-4
+    slow = [p for n, p in critic.named_parameters() if &quot;step_embedding&quot; not in n]
+    fast = [p for n, p in critic.named_parameters() if &quot;step_embedding&quot; in n]
+    critic_opt = torch.optim.AdamW([{&quot;params&quot;: slow, &quot;lr&quot;: 1e-4}, {&quot;params&quot;: fast, &quot;lr&quot;: 5e-6}],
+                                   betas=(0.9, 0.95), eps=1e-8, weight_decay=0.01)
+    for batch in rollout_loader():
+        A_t = batch.A
+        B_t = batch.temporal_value
+        G_hat = A_t + B_t
+        for _ in range(4):
+            y, raw, V = denoising_targets(critic, batch.h_suffix, A_t, G_hat, mode=&quot;learned&quot;)
+            actor_loss = dapc_actor_loss(batch, policy, critic)
+            critic_loss = denoising_critic_loss(V, batch.h_suffix, y, B_t, batch.mask)
+            actor_opt.zero_grad(); actor_loss.backward(); actor_opt.step()
+            critic_opt.zero_grad(); critic_loss.backward(); critic_opt.step()
+    return policy
 </code></pre>
 <p class="foot">论文 Table 1 的对比：Single-step（随机抽一步，只用 A）、Gated（single-step+数据供给门控）、Chain PPO（K+1 项 pooled 比率）、Uniform（每步 A）、Pooled（pooled K 项）、Analytic（w_τ 用解析系数 a_τ）、DAPC-Static、DAPC-Learned。<b>负信用-dual clipping</b> 与 <b>行为权重过滤</b> 见 Appendix B；论文 §4 说明部分对照（如 Static vs Single-step 的数据到达量）并未完全对齐，他们用 Gated 对照并在 Object 上承认 count gate 失败。</p>
 
 </section>
 
-<section id="s5">
-  <h2>5. 实现规格（复现清单）<a class="hlink" href="#s5" aria-label="本节链接">#</a></h2>
+<section id="s6">
+  <h2>6. 实现规格（复现清单）<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
 <h3>5.1 协议与超参（§4、Appendix B）</h3><table><tr><th>项</th><th>值</th></tr><tr><td>基座 / 评测</td><td>π0 SFT（Goal / Spatial / Object 共用一个 SFT；Long 用单独 SFT，SFT 本身 39.8%）</td></tr><tr><td>去噪链</td><td>K=4 步；模型演化 50×32 的 latent 序列；策略打分对「前 5 个动作位置 × 7 个环境坐标」的高斯对数密度求和（条件于完整保存的 latent）</td></tr><tr><td>执行 chunk</td><td>5 步；奖励=chunk 末端成功（稀疏）</td></tr><tr><td>环境 / 优化</td><td>32 个训练环境、4 个加速器；global batch 2048；micro-batch 64；2 个 rollout epoch；4 个 PPO epoch（每次外层更新）；共 400 次外层更新</td></tr><tr><td>优化器</td><td>AdamW (β=.9,.95)，ε=1e-8，weight decay 0.01；actor 与 value-head lr = 5e-6 / 1e-4；step embedding 用 actor lr；模型整体 norm clip=1</td></tr><tr><td>PPO/GAE</td><td>PPO clip 宽 0.2；value clip 0.2；γ=0.99；GAE λ=0.95；fixed ahead，不按评测调</td></tr><tr><td>评估</td><td>每 25 次更新存 checkpoint；主检查点=50,100,…,400（8 个）；每点 10 任务 × 50 固定 reset ID = 500 episode；确定性 ODE 去噪；不选最佳 checkpoint</td></tr><tr><td>异步数据</td><td>learner 收定长容器、丢过期；每进程 store 容量 Goal 14 / Spatial 16 / Object 16；被淘汰前复用；到 update 400 时 Static 接收容器数是 Single-step 的 1.61×/1.48×</td></tr><tr><td>预算对照</td><td>Gated：single-step PPO 但要等至少 k_w 个从未用过的容器/batch；k_w 每 50 更新按 Static 校准，首次使用均值与接收数 ±5%；主对照 Goal/Spatial 通过、Object 的 count gate 失败</td></tr></table><h3>5.2 计算图里必须注意的细节（Appendix B）</h3><table><tr><th>细节</th><th>实现</th></tr><tr><td>环境优势</td><td>δ_t=R_t+γ q_t B_{t+1}−B_t；A_t=δ_t+γλ m_t A_{t+1}；Ĝ_t=A_t+B_t。m_t 在回合边界截断迹；q_t 排除真实终止但允许截断 bootstrap；B_t 是 temporal value head 在 K 个噪声动作状态上的平均</td></tr><tr><td>chunk 奖励</td><td>R_t=Σ_{j=1..5}(z_{t,j}−z_{t,j−1})=z_{t,5}−z_{t,0}（5 个相对成功增量之和，不按物理 loss mask 裁剪）；<b>不是 once-success 的 Monte-Carlo 标签</b></td></tr><tr><td>stop-gradient</td><td>GAE 标签与存下的值不反传；Learned 的 y_τ 用 stop-grad 的下一步值；actor credit=αA+(1−α)(y_τ−sg V_τ)；当前 V_τ 每次 loss 重算、不跨 PPO epoch 冻结；anchor 参考的是 detached 的当前 temporal 预测（不是存下的 B_t）；两个 critic 的输入特征都 detach</td></tr><tr><td>同步修正</td><td>近端参考 detach；无法精确重算时 ℓ_p=(1−η)ℓ_b+ηℓ_θ，η=clip((v_θ−1−v_b)/(v_θ−v_b),0,1)（旧一版的样本 η=0，gap d 用 1−1/d）；策略/行为 log 比差夹到 [−20,20] 再 exp</td></tr><tr><td>负信用 / 过滤</td><td>负信用 dual clipping 系数=3（D(r,c)=max(q(r,c),3c) 当 c&lt;0）；actor 样本若平均行为权重 K^{-1}Σβ_i,τ &gt; 5 则在标准化后被 mask；分母=被接受的样本数（不是重要性权重和）；统计量用原 mask M 在过滤前算，过滤掉的样本仍进标准化与价值损失</td></tr><tr><td>B† 与 B 的差别</td><td>B†：对 K 项几何平均只做一次 ratio+dual clip，其行为权重按同样方式池化（权重=每步 β 的算术平均）；B 还多一个共享初始先验项、分母 K+1</td></tr><tr><td>学习式混合的 schedule</td><td>α(n)=1−½·clip((n−15)/35,0,1)；γ_d(n)=0.95·clip(n/50,0,1)；n 是 learner 的 policy version（proximal 参数是 n+1）；Analytic 消融用相同 schedule，链内 a_τ(n)=α(n)+(1−α(n))(1−γ_d(n))、a_{K−1}=1</td></tr><tr><td>外层更新序列</td><td>一次外层更新固定一个 store batch、用存下的奖励/值算 GAE；4 个 PPO epoch 内每次 loss 重算当前 log-prob 与两个 value head、造 scheduled target 与 detached credit、跨 4 rank 联合标准化、加 proximal ratio/behavior weighting/filtering/PPO+dual clip；value 用原 mask、只有 actor 用过滤后 mask；全局 batch 梯度累积后联合 norm clip、AdamW</td></tr><tr><td>代码路径</td><td>主跑中 Goal/Spatial 的 A′/W/C′ 共享 baseline；A′-dm 加 count gate；U 用加速实现；B† 为加速+pooling；Goal C_a 加速+analytic credit；Object C_a 复用 Object C′ 的路径；Object U/W 用加速路径；B 用 shared-KV attention 的 PPO 路径；固定输入 4-rank 检查两次 AdamW 后数值一致（异步数据到达仍不同）</td></tr><tr><td>FlowNoise 基线</td><td>按 π_RL 适配：辅助网络学每步标准差、pooled likelihood（先验+K 步平均后再 clip）、保留 temporal critic 但没有去噪 value head、熵系数 0.005；同基座/batch/几何；<b>不是原 π_RL 完整复现</b>（原 64 env、8 rollout epochs、500 epochs；本文 32 env、2 rollout epochs、400 updates）</td></tr></table><p class="foot"><b>缺失项</b>：K=4 以外的去噪步数未验证；batch/lr 已给但其它 λ 未列；跨任务统一的 ε 已给（0.2）。</p>
 </section>
 
-<section id="s6">
-  <h2>6. 结果数字<a class="hlink" href="#s6" aria-label="本节链接">#</a></h2>
+<section id="s7">
+  <h2>7. 结果数字<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
 
 <table>
 <tr><th>方法（均值 / 第 400 次更新）</th><th>Goal</th><th>Spatial</th><th>Object</th><th>Long</th></tr>
@@ -162,8 +239,8 @@ def dapc_actor_loss(batch, pi, pi_old, critic, eps=0.2):
 
 </section>
 
-<section id="s7">
-  <h2>7. 坑与边界<a class="hlink" href="#s7" aria-label="本节链接">#</a></h2>
+<section id="s8">
+  <h2>8. 坑与边界<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
 
 <ul>
 <li><b>标准化会改变固定权重的含义</b>：Eq.(10) 显示即使 w_τ 全正，标准化后也会出现「步相关的偏移」甚至让某些步的信用变号（K=4 且 A 恒为 1 时 Static 归一化 ≈ [−1.342, −0.447, 0.447, 1.342]，Uniform 全 0）。所以「正权重」≠「正信用」。</li>
@@ -176,11 +253,47 @@ def dapc_actor_loss(batch, pi, pi_old, critic, eps=0.2):
 
 </section>
 
-<section id="s8">
-  <h2>8. 证据级别与入口<a class="hlink" href="#s8" aria-label="本节链接">#</a></h2>
+<section id="s9">
+  <h2>9. 更新与梯度边界<a class="hlink" href="#s9" aria-label="本节链接">#</a></h2>
+
+<h3>更新与梯度边界（Appendix B）</h3>
+<table>
+<tr><th>对象</th><th>损失/信号</th><th>更新/冻结</th><th>梯度边界</th></tr>
+<tr><td>π0 视觉语言骨干</td><td>无</td><td>冻结</td><td>只更新 action expert；VLM backbone 的参数不接收 actor/critic 梯度。</td></tr>
+<tr><td>action expert 与动作头</td><td>DAPC actor 目标（Static 或 Learned 的逐去噪步 PPO 项）</td><td>训练；actor lr=5×10⁻⁶</td><td>actor loss 的信用 c̃_τ 和 V_τ 为 stop-gradient；只有概率比路径反传。每去噪步单独算 clip；DAPC-Static 使用固定 ramp，DAPC-Learned 使用 V_τ。</td></tr>
+<tr><td>去噪 critic V_τ</td><td>Q 式 τ-Bellman Huber、τ=0 锚与单调 hinge（Appendix B S10–S11）；Δ=10、外层 0.5</td><td>训练；critic MLP lr=1×10⁻⁴；32 维 step embedding 用 5×10⁻⁶</td><td>输入 h_{t,τ} 与下一步价值目标 stop-gradient；每个 PPO epoch 重新计算 V_τ，不在 epoch 间冻结。critic loss 不更新 action expert 特征。actor 使用 detach 后的 V_τ。</td></tr>
+<tr><td>时间值头</td><td>时间价值回归；为 rollout GAE 提供 B_t，并构造 Ĝ_t=A_t+B_t</td><td>训练；value lr=1×10⁻⁴</td><td>rollout A_t、B_t、Ĝ_t 和 GAE 标签不反传；π_b 与 π_p 为快照，无梯度。</td></tr>
+<tr><td>异步行为/近端修正</td><td>ρτ=exp(ℓθ,τ−ℓp,τ)；βτ=exp(ℓp,τ−ℓb,τ)；ρ 与 β 的 log 比先限制在 [−20,20]；负信用 dual clip=3；行为均值权重 >5 的样本过滤</td><td>无参数</td><td>近端/行为 log-density 均 stop-gradient。联合标准化跨样本×K×进程；critic 训练保留原 mask，actor 才使用行为过滤 mask；全模型梯度范数裁剪会让 actor/critic 更新仍耦合。</td></tr>
+</table>
+<p class="foot">论文设置：K=4、执行 chunk=5；actor 5×10⁻⁶、value 10⁻⁴；AdamW（β=.9,.95、eps=10⁻⁸、wd=.01）；模型级梯度裁剪上限 1；learned α 在 15 个更新内 warmup、再用 35 步退火到 0.5，γ_d 在 50 步内到 0.95。论文自己指出模型级 norm clipping 会让 actor 与 critic 的梯度不独立。</p>
+
+</section>
+
+<section id="s10">
+  <h2>10. 证据级别与入口<a class="hlink" href="#s10" aria-label="本节链接">#</a></h2>
 
 <div class="warn">L2：arXiv:2612.30083v1（§3 Eq.1–10、§4 协议、§5 表 2–3、Appendix B 实现细节）。未找到公开代码，代码为依论文重建。</div>
 <p class="foot">相关：<a href="pivot.html">PIVOT / TRFO（另一种 flow 策略改进目标）</a> ｜ <a href="vampo.html">VAMPO（视频去噪器的 GRPO）</a> ｜ <a href="eva.html">EVA</a> ｜ <a href="index.html">Wiki 索引</a> ｜ <a href="../wam-rl-posttraining.html">博客：RL 后训练</a></p>
+
+</section>
+
+<section id="s11">
+  <h2>11. 缩写表<a class="hlink" href="#s11" aria-label="本节链接">#</a></h2>
+
+<table>
+<tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+<tr><td>DAPC</td><td>Denoising-Aware Policy Credit</td><td>去噪感知策略信用</td></tr>
+<tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作</td></tr>
+<tr><td>WAM</td><td>World-Action Model</td><td>世界-动作模型</td></tr>
+<tr><td>RL</td><td>Reinforcement Learning</td><td>强化学习</td></tr>
+<tr><td>PPO</td><td>Proximal Policy Optimization</td><td>近端策略优化</td></tr>
+<tr><td>GAE</td><td>Generalized Advantage Estimation</td><td>广义优势估计</td></tr>
+<tr><td>SFT</td><td>Supervised Fine-Tuning</td><td>监督微调</td></tr>
+<tr><td>MLP</td><td>Multi-Layer Perceptron</td><td>多层感知机</td></tr>
+<tr><td>ReLU</td><td>Rectified Linear Unit</td><td>修正线性单元</td></tr>
+<tr><td>ODE</td><td>Ordinary Differential Equation</td><td>常微分方程</td></tr>
+</table>
+<p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型后训练实现版</a></p>
 
 </section>
 
