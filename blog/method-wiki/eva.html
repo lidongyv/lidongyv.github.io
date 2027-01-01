@@ -238,10 +238,10 @@ def deploy_step(gen, idm, obs, prompt, cfg):
   <h2>7. 训练与更新边界</h2>
   <table>
     <tr><th>阶段</th><th>更新对象</th><th>损失 / 优化</th><th>冻结或约束</th></tr>
-    <tr><td>IDM 监督训练</td><td>f_φ（ResNet-50 + spatial softmax + MLP）</td><td>Eq.2 关节命令 MSE（Mean Squared Error，均方误差）</td><td>用真机轨迹训练；训练完冻结，RL 阶段不更新</td></tr>
-    <tr><td>视频生成器 SFT</td><td>Wan2.1-14B / LVP 起点的视频生成器</td><td>SFT + diffusion forcing</td><td>之后作为 EVA 的 Base；RL 中仅 LoRA 可训练</td></tr>
-    <tr><td>EVA RL 后训练</td><td>生成器 LoRA（rank 32）</td><td>Flow-GRPO clipped surrogate − β·KL</td><td>视频 backbone、参考 π_ref、IDM 全部冻结；奖励从冻结 IDM 来</td></tr>
-    <tr><td>下游 VLA 数据实验</td><td>π0.5 策略</td><td>用 EVA 生成视频 + IDM 动作微调</td><td>与 EVA 的 RL 参数、优化器分离</td></tr>
+    <tr><td>Stage 1：IDM 监督训练</td><td>f_φ（ResNet-50 + spatial softmax + MLP）</td><td>Eq.2 关节命令 MSE（Mean Squared Error，均方误差）</td><td>用真机轨迹训练；训练完冻结，RL 阶段不更新</td></tr>
+    <tr><td>Stage 2：视频生成器 SFT</td><td>Wan2.1-14B / LVP 起点的视频生成器</td><td>SFT + diffusion forcing</td><td>之后作为 EVA 的 Base；RL 中仅 LoRA 可训练</td></tr>
+    <tr><td>Stage 3：EVA RL 后训练</td><td>生成器 LoRA（rank 32）</td><td>Flow-GRPO clipped surrogate − β·KL</td><td>视频 backbone、参考 π_ref、IDM 全部冻结；奖励从冻结 IDM 来</td></tr>
+    <tr><td>Stage 4（外部）：下游 VLA 数据实验</td><td>π0.5 策略</td><td>用 EVA 生成视频 + IDM 动作微调</td><td>与 EVA 的 RL 参数、优化器分离</td></tr>
   </table>
   <p>官方默认超参：Flow-GRPO 用 AdamW，lr 2×10<sup>−4</sup>、batch 32、每组 G=8、clip 0.001、advantage clip 5.0、grad clip 1.0、KL 系数 0.004；仿真 136 步（4 个内层 epoch）、真机 46 步（2 个内层 epoch）。RoboTwin/真机奖励权重 (λ_j, λ_α, λ_v−lim, λ_a−lim)=(0.5,0.25,2.0,1.0)，Δt=1/16 s；LIBERO 用 Δt=1/20 s。完整配置在官方 <code>configurations/experiment/exp_flow_grpo.yaml</code> 与论文 Appendix C。</p>
 </section>

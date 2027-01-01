@@ -40,7 +40,7 @@
       <a href="https://nvlabs.github.io/GR00T-WholeBodyControl/">代码文档</a> ·
       <a href="https://github.com/NVlabs/GR00T-WholeBodyControl">GitHub</a></td></tr>
     <tr><td>数据/代码可用性</td><td>训练+部署代码开源；动捕数据部分开源为 BONES-SEED（142,220 条序列 / 288 小时 / 522 位演员，HuggingFace <code>bones-studio/seed</code>）；代码快照与全部图表的表格数据存 Zenodo（DOI 10.5281/zenodo.21273312）</td></tr>
-    <tr><td>证据级别</td><td><b>L3</b>：论文全文（含 Supplementary Tables S1–S4）+ 官方 Hydra 配置（<code>sonic_release.yaml</code>、<code>all_mlp_v1.yaml</code>、<code>ppo_im_phc.yaml</code>）+ 官方 loss 实现（<code>token_losses.py</code>）+ 部署侧 observation 配置。<b>本页所有数字均标注来源（Fig./Table/§/文件路径）</b></td></tr>
+    <tr><td>证据级别</td><td><b>L3</b>：论文全文（含 Supplementary Tables S1–S4）+ 官方 Hydra 配置（<code>sonic_release.yaml</code>、<code>all_mlp_v1.yaml</code>、<code>ppo_im_phc.yaml</code>）+ 官方 loss 实现（<code>token_losses.py</code>）+ 部署侧 observation 配置。<b>本页所有数字均标注来源（Fig./Table/§/文件路径）</b>。代码核对快照：<code>NVlabs/GR00T-WholeBodyControl</code> commit <code>1e1ec4f</code>（2026-11-03），核对日期 2027-01-01；本页修订了旧版对 <code>detach_teleop_target</code> 的误读。</td></tr>
   </table>
   <div class="ok"><b>一句话结论</b>：把「物理仿真里的运动跟踪」当成可规模化的预训练任务，用 1 亿+ 帧（611 小时可用动捕）密集逐帧监督训练 42M 参数 PPO 策略，得到单一通用策略；再用「共享量化 token 空间」把机器人运动/人体 SMPL/遥操作三种输入接到同一个解码器，从而一个策略同时支撑导航、VR 遥操作、视频/文本/音乐驱动和 VLA 全身 loco-manipulation。</div>
 </section>
@@ -269,6 +269,25 @@
 </section>
 
 <section>
+  <h2>模型架构与角色（三编码器、共享 token、双解码器）</h2>
+  <p><b>SONIC 的“一个策略”不是三套独立控制器。</b>它由三只并行的模式专用编码器 <code>E_r / E_h / E_m</code>、一个无码本（不使用离散码本）的 FSQ（Finite Scalar Quantization，有限标量量化）量化器、共享的控制解码器 <code>D_c</code> 和辅助机器人运动解码器 <code>D_r</code>、以及仅在训练期使用的 critic（价值网络）组成；运动规划器和 VLA（Vision-Language-Action，视觉–语言–动作模型）都在主策略之外。部署时只选一路 encoder，离线/在线多模态输入不改变控制解码器结构。</p>
+  <table>
+    <tr><th>组件</th><th>输入 → 输出（形状）</th><th>训练 / 冻结状态</th><th>角色与边界</th></tr>
+    <tr><td><code>E_r</code> 机器人运动编码器<br>MLP（多层感知机）hidden [2048,1024,512,512] + SiLU</td><td>机器人运动参考：未来 10 帧 × 0.1s（1.0s）的关节/锚点朝向等，按 release 的 <code>encoders.g1.inputs</code> 选键 → 连续 latent <code>[B,2,32]</code></td><td>release 默认不冻结；采到 g1 模式时由 PPO 更新，且参与 Eq.2–4</td><td>把机器人动作命令编成共享 token；部署时 <code>encoder_index=0</code> 选用。不是动作解码器。</td></tr>
+    <tr><td><code>E_h</code> SMPL（Skinned Multi-Person Linear）人体编码器<br>同结构 MLP</td><td>SMPL 未来 10 帧 × 0.02s（200ms）的关节与根朝向，release 还含 SMPL 的腕部位置键 → 连续 latent <code>[B,2,32]</code></td><td>release 默认不冻结；PPO + Eq.2–4 更新</td><td>把人体动捕变成机器人可共用的 token；<code>encoder_index=2</code>。它不直接输出机器人关节，靠共享解码器/辅助重定向约束。</td></tr>
+    <tr><td><code>E_m</code> 遥操作编码器<br>同结构 MLP</td><td>下体机器人 10 帧 × 0.1s + VR（Virtual Reality，虚拟现实）三点上体当前帧位置/朝向 + 锚点朝向 → 连续 latent <code>[B,2,32]</code></td><td>release 默认不冻结；PPO + Eq.2–4 更新；SMPL 样本以概率 0.5 增广出 teleop 视图</td><td>把 VR/遥操作命令接到同一 token 空间；<code>encoder_index=1</code>。VLA 的 3-point 接口也把控制量送进规划器和它。</td></tr>
+    <tr><td>FSQ 量化器</td><td><code>[B,2,32]</code>：2 个 token、每 token 32 维、每维 32 级 → 展平 token <code>z [B,64]</code></td><td>无离散码本、无 commitment/EMA 码本更新；固定格点；梯度经 straight-through estimator（STE，直通估计）回到编码器</td><td>把连续 latent 变成可预测的离散“运动方言”。不是 VQ-VAE 式学习码本；梯度仍会塑形 encoder，不能把它当不可微特征。</td></tr>
+    <tr><td><code>D_c</code> 控制解码器<br>MLP hidden [2048,2048,1024,1024,512,512] + 对角高斯头</td><td><code>z [B,64]</code> + 部署可得的 actor 本体特征 <code>s_p [B,10,~275]</code> → 动作均值/标准差 <code>[B,29]</code>（目标关节位置）</td><td>由 PPO 更新；辅助损失不训练它；部署取确定性均值，不在线更新</td><td>真正产生 29 维关节目标的 actor 分支；不是状态价值网络，也不输出力矩。</td></tr>
+    <tr><td><code>D_r</code> 辅助机器人运动解码器<br>MLP hidden [2048,1024,512,512]</td><td><code>z [B,64]</code> → 未来 10 帧机器人参考 <code>g_hat [B,10,D]</code>，<code>D</code> 随 <code>g1_kin.outputs</code> 的键与 release 覆盖而变</td><td>仅由 Eq.2 重建与 Eq.4 循环一致更新；不由 PPO 控制损失直接训练；部署控制链不调用它</td><td>训练期的辅助监督/隐式重定向模块；它让 token 保留可解码为机器人运动的特征，不是运行时控制器。</td></tr>
+    <tr><td>Critic（价值网络）<br>MLP hidden [2048,2048,1024,1024,512,512]</td><td>特权观测（基座线速度、完整 link 位姿、无噪声状态等）→ 价值 <code>[B,1]</code></td><td>只用 PPO 的 value loss 训练；部署不存在；不接收 actor 的部署观测分布</td><td>训练期的非对称 baseline；不等于 50Hz 控制器，也不能在部署时拿它当成功判据。</td></tr>
+    <tr><td>运动规划器（独立生成模块）</td><td>当前/历史姿态 + 用户速度/朝向指令 → 潜空间自回归补间，输出 0.8–2.4s 的运动段；规划线程 10Hz（另见部署多率）</td><td>页面证据中作为独立 ONNX（Open Neural Network Exchange）模块部署；本页核对的 SONIC PPO + Eq.2–4 辅助损失图不包含它的参数</td><td>把导航/VR/语言高层目标变为短时机器人可跟踪的运动段；其独立训练损失与优化器未在本页的 SONIC 训练图中展开，不能和主策略混算。</td></tr>
+    <tr><td>部署运行时（无参数）</td><td>编码器输入 1751 = 1 维 <code>encoder_index</code> + 1750 维观测；输出 64 维 token → <code>D_c</code> 的 29 维均值；10 帧 ring buffer</td><td>固定权重 + TensorRT/CUDA Graph，1–2ms/次；不更新参数或归一化统计</td><td>50Hz 策略环路、500Hz 命令流、100Hz 操作输入、10Hz 规划；history 不足时零填充。部署侧必须与训练侧观测键/历史严格一致。</td></tr>
+    <tr><td>VLA 高层接口（外部）</td><td>GR00T N1.5：whole-body 输出 78 维 = 64 维 token + 14 维手；3-point 输出三上体位姿、基座高度与导航命令 → 规划器 + <code>E_m</code></td><td>VLA 在遥操作数据上单独微调（论文给 300 条等示例）；SONIC 的 PPO/辅助更新不包含 VLA 参数，是否在该阶段同时更新 SONIC 未见明确声明</td><td>高层语义到运动接口的适配层；不是 SONIC 控制解码器的一部分，也不能把 VLA 的 78 维动作直接当作 29 维关节目标。</td></tr>
+  </table>
+  <p class="foot"><b>为什么必须拆开：</b>论文把 42M 主体、1.2M/16M 缩放、三只不同输入编码器、共享 FSQ/D_c、只做辅助的 D_r、只做价值的 critic 放在同一训练图中，但部署只保留 encoder→FSQ→D_c 的确定性均值路径；把 D_r/critic/规划器算进部署延迟或参数量，都会读错系统。</p>
+</section>
+
+<section>
   <h2>6. 关键公式（公式 + 物理意义 + 代码映射）</h2>
 
   <h3>6.1 总损失（Eq.1）</h3>
@@ -286,7 +305,7 @@
   <div class="eq">L_cycle = ‖E_r(D_r(z_h)) − z_r‖²</div>
   <p><b>物理意义</b>：Eq.3 是「三种方言说同一句话」；Eq.4 是「说完再翻回去不许变味」。Eq.4 比 Eq.3 更强——它要求经过一次解码+再编码仍能回到原 token，等价于在潜空间里加了往返约束。</p>
   <p><b>代码映射</b>：<code>G1SmplLatentLoss</code>、<code>G1TeleopLatentLoss</code>、<code>TeleopSmplLatentLoss</code>、<code>ReencodedSmplG1LatentLoss</code>（均在 <code>token_losses.py</code>）。</p>
-  <div class="warn"><b>源码比论文多一层细节</b>：<code>teleop_smpl_latent.yaml</code> 里写着 <code>detach_teleop_target: True</code>，注释是「teleop is BRIDGE, train smpl to match teleop」。也就是说 teleop↔SMPL 这一对不是对称拉齐，而是把 teleop 当锚、只训练 SMPL 侧去靠。论文 Eq.3 写成对称形式，读代码才知道实际是非对称的。</div>
+  <div class="warn"><b>源码核对更正（commit 1e1ec4f，2027-01-01）</b>：<code>teleop_smpl_latent.yaml</code> 虽然写着 <code>detach_teleop_target: True</code>，但 release 路径实例化的 <code>TeleopSmplLatentLoss.forward</code> 直接读取 <code>encoded_latents["teleop"]</code> 与 <code>["smpl"]</code>，其 <code>__init__</code> 不保存也不使用该 flag。<code>UniversalTokenModule</code> 只对 <code>paired_compliance_latents</code>（SOMA/compliance 路径）预先 <code>.detach()</code>。所以默认 <code>sonic_release</code> 的 teleop↔SMPL 对齐是<b>双向梯度</b>；旧版页面“teleop 当锚、只训 SMPL”的说法撤回。</div>
 
   <h3>6.4 FSQ 量化</h3>
   <div class="eq">q_i = round( (z_i + 1)/2 · (L−1) ) / (L−1) · 2 − 1 ，  梯度用 straight-through：∂q/∂z := 1</div>
@@ -374,6 +393,20 @@
 </section>
 
 <section>
+  <h2>更新与梯度边界（Stage 1 联合 PPO + 辅助表示 → 冻结部署）</h2>
+  <p>论文原文把边界写得很清楚：<b>“All four losses are optimized jointly in a single end-to-end training loop.”</b> 这里的“联合”是总损失联合反传，不是把 PPO、重建、对齐、循环四项轮流训练；四项的梯度对象不同。下表按官方论文的说法与 release 源码拆开。</p>
+  <table>
+    <tr><th>阶段 / 对象</th><th>损失或信号</th><th>更新 / 冻结与优化器归属</th><th>梯度边界 / 未知项</th></tr>
+    <tr><td>Stage 0：数据构造（无梯度）</td><td>700h 动捕经 GMR + PyRoki 物理可行性过滤后保留 611h；机器人与 SMPL 同一动作的配对；100M+ 帧 @50Hz；bin 自适应采样（1s bin、失败率相对均值上限 β=200、混合 α=0.1）</td><td>没有可训练参数；<code>teleop_sample_prob_when_smpl=0.5</code> 只生成同一动作的第三种输入视图</td><td>过滤掉不可行动作后的数据分布决定上限；这不是 RL 奖励，也没有任何 optimizer 更新。</td></tr>
+    <tr><td>Stage 1a：PPO 跟踪目标</td><td>clipped PPO actor 目标 + value loss；奖励来自 Table S3 的根/体段/末端跟踪项与平滑、限位、接触惩罚；γ=0.99、λ=0.95、clip=0.2；actor 用部署可得噪声本体 + 运动命令，critic 用特权无噪状态</td><td><b>PPO 更新编码器、FSQ 量化器、<code>D_c</code> 与 critic</b>；FSQ 无码本但用 STE 让梯度进 encoder；actor LR 2e-5、critic LR 1e-3；release 梯度范数 0.1、entropy 0.01（论文 Table S2 写 0.013）；4096 并行环境/GPU、每环境 24 步、5 epochs、minibatch 4；128 GPU × 7 天约 21k GPU 小时、50k 迭代</td><td>PPO 不直接给 <code>D_r</code> 任务梯度，也不更新运行时外部规划器；critic 只训练期存在。论文与 release 的 entropy/步数差异另见 §11；不把论文的 50k 当作源码默认上限。</td></tr>
+    <tr><td>Stage 1b：辅助表示目标（同一次总损失）</td><td>Eq.2 重建/重定向：所有 token 经 <code>D_r</code> 重建机器人未来 <code>g_r</code>；Eq.3 三路连续 latent 两两对齐；Eq.4 人体 token → <code>D_r</code> → <code>E_r</code> 再编码回 <code>z_r</code>。release 系数：g1_recon 0.01，其余对齐/循环项 1.0；frame mask 与配对 mask 生效</td><td><b>重建、对齐、循环损失更新编码器与 <code>D_r</code></b>（论文原句）；trainer 将加权辅助项加到 PPO 总损失后一次反向传播/优化器步。论文说 PPO 不更新 <code>D_r</code>，所以 <code>D_r</code> 只从辅助项得到梯度；<code>D_c</code> 不走辅助项。</td><td>循环目标 <code>original_g1_latents_for_reencode</code> 预先 detach（停梯度）；默认 <code>TeleopSmplLatentLoss</code> <b>实际是双向</b>，YAML 的 <code>detach_teleop_target</code> 未被该 release 类使用；只有 compliance/SOMA 路径的 <code>paired_compliance_latents</code> 预先 detach teleop。不能把旧页/配置注释的一向 detach 当事实。精确逐模块学习率、有效 batch 的内存切分未在论文表列出。</td></tr>
+    <tr><td>Stage 2a：部署（无梯度）</td><td>没有训练损失；50Hz 策略只执行确定性动作均值；encoder输入 1751 维，输出 token 64 维；与 500Hz 命令流、100Hz 操作输入、10Hz 规划协同</td><td>主策略权重冻结；只前向；不调用 critic/D_r/辅助损失；TensorRT + CUDA Graph 1–2ms；history 与 token 槽固定</td><td>默认 reference lookahead 是 10×20ms=200ms（low_latency 4×20ms≈80ms），<b>不是端到端延迟</b>；部署时没有优化器或梯度，VLA 接口也不更新 SONIC。</td></tr>
+    <tr><td>Stage 2b：独立运动规划/VLA 接入</td><td>规划器把用户指令变成短时运动段；VLA GR00T N1.5 在遥操作数据上微调，whole-body 输出 78 维 = 64 token + 14 手，3-point 输出遥操作格式控制量</td><td>本页核对的 SONIC PPO/辅助优化器不包含规划器或 VLA 参数；规划器作为独立 ONNX 运行。VLA 的微调损失、优化器与 SONIC 是否在其训练时冻结未在本页证据中给出</td><td>78 维 VLA 动作不是 29 维关节命令的直接监督；<code>token_state</code> 仅传 token，14 维手由 VLA 单独输出。不能声称 SONIC 与 VLA 端到端联合更新。</td></tr>
+  </table>
+  <p class="foot"><b>一句话梯度图：</b>Stage 1 的 PPO 把跟踪/价值梯度送到 encoders + FSQ(STE) + <code>D_c</code> + critic；辅助项把表示梯度送到 encoders + <code>D_r</code>（循环目标已 detach）；部署只保留 encoder→FSQ→<code>D_c</code> 的均值路径，规划器和 VLA 是不同阶段的接口，不在这一个优化器步里。</p>
+</section>
+
+<section>
   <h2>9. 实验：原始数字与来源</h2>
 
   <h3>9.1 规模化三轴（Fig. 2A–C，§2.1）</h3>
@@ -454,110 +487,132 @@
 </section>
 
 <section>
-  <h2>10. 代码精读（变量表 + 物理意义 + 出处）</h2>
+  <h2>10. 代码精读（变量表 + 单块函数链 + 部署与数据）</h2>
+  <p><b>证据说明（2027-01-01）：</b>本节按 <code>NVlabs/GR00T-WholeBodyControl</code> commit <code>1e1ec4f</code> 的论文与源码核对。官方论文明确写：<b>PPO 更新 encoders、quantizer、<code>D_c</code> 与 critic；Eq.2–4 的辅助损失更新 encoders 与 <code>D_r</code></b>；FSQ 用 straight-through 让 PPO 塑形 encoder。下面把原先四个片段合成一个函数链：<code>ppo_aux_update</code>（训练总损失与反传）→ <code>deploy_action</code>（冻结的 29 维均值）→ <code>main</code>（单入口示形）。rollout/GAE、数据分布式采样、自适应 KL/LR 不在本块重写。</p>
 
-  <h3>10.1 训练一步：四损失的组装</h3>
+  <h3>10.1 变量表（与函数链一一对应）</h3>
   <table>
-    <tr><th>变量</th><th>形状</th><th>物理意义</th></tr>
-    <tr><td><code>z</code></td><td>[B,64]（2×32 展平）</td><td>通用运动 token：机器人/人体/遥操作三路共享的离散「运动意图」编码</td></tr>
-    <tr><td><code>s_p</code></td><td>[B,10,~275]</td><td>本体感知 10 帧历史（q, q̇, ω, 重力, 上一步动作），给解码器速度/加速度线索</td></tr>
-    <tr><td><code>a</code></td><td>[B,29]</td><td>目标关节角，交给 PD 闭环执行</td></tr>
-    <tr><td><code>g_r</code></td><td>[B,10,D]</td><td>未来 10 帧机器人参考（D 依 <code>g1_kin.outputs</code> 的键而定）</td></tr>
-    <tr><td><code>z_r / z_h / z_m</code></td><td>各 [B,64]</td><td>同一时刻同一运动的三路 token（r=机器人，h=SMPL，m=遥操作）</td></tr>
+    <tr><th>变量</th><th>形状 / 值</th><th>物理意义</th><th>在链中的来去</th></tr>
+    <tr><td><code>obs</code></td><td>dict：<code>actor_obs</code> 约 [B,10,~275]（带噪本体历史），critic 用特权 <code>critic_obs</code></td><td>训练时的可部署观测与训练专属价值观测；二者不可混用</td><td>actor.forward / critic.evaluate 的输入</td></tr>
+    <tr><td><code>z</code></td><td>[B,64]（2×32 展平）</td><td>通用离散运动 token：编码器连续 latent 经 FSQ 后，共享给 D_c/D_r</td><td>actor.forward 内部生成；本页函数不手工伪造</td></tr>
+    <tr><td><code>s_p</code></td><td>[B,10,~275]</td><td>部署可得的 10 帧本体史（q、q̇、ω、重力、上一步动作）</td><td>D_c 的额外条件；部署侧由 ring buffer 组装</td></tr>
+    <tr><td><code>a</code> / <code>actions</code></td><td>[B,29]</td><td>目标关节角均值/采样动作；对角高斯的均值就是部署控制量</td><td>actor 训练采样，PPO 用旧 log_prob 计算 ratio</td></tr>
+    <tr><td><code>g_r</code> / <code>g_hat</code></td><td>各 [B,10,D]；D 随 <code>g1_kin.outputs</code> 的键变化</td><td>未来机器人参考与 D_r 的辅助重建；不是运行时动作</td><td>Eq.2 的 masked MSE 目标/预测</td></tr>
+    <tr><td><code>z_r / z_h / z_m</code></td><td>各 [B,64]，<b>量化前的连续 latent</b>（页面旧称“token”不精确）</td><td>机器人、SMPL、teleop 同一动作的三种表示；Eq.3 对齐的是 continuous latents</td><td>编码器输出；配合 <code>g1_has_smpl</code> 等 mask 使用</td></tr>
+    <tr><td><code>encoder_masks</code> / <code>frame_mask</code></td><td>bool [B] / [B,10,1]</td><td>只有成对样本参与对齐；padding 帧不污染重建</td><td>位于 actor 的辅助损失内部，不在本块手动清掩码</td></tr>
+    <tr><td><code>mean / std</code></td><td>[B,29] / [29] 或可广播到 [B,29]</td><td>actor 的对角高斯参数；std 受 release 的 [0.001,0.5] 夹取</td><td>actor.forward 返回 mean；actor.get_std 提供 std</td></tr>
+    <tr><td><code>ratio</code></td><td>[B]</td><td>新/旧策略动作概率比；PPO clip 抑制更新步长</td><td>log_prob 与 old_log_prob 的差取 exp</td></tr>
+    <tr><td><code>value</code></td><td>[B,1]</td><td>critic 对特权观测的标量价值基线</td><td>只进入 value MSE；部署不调用</td></tr>
+    <tr><td><code>actor.aux_losses</code></td><td>dict：g1_recon、g1_smpl_latent、g1_teleop_latent、teleop_smpl_latent、reencoded_smpl_g1_latent 的标量</td><td>Eq.2–4 的实现项；g1_recon 系数 0.01，其余 1.0</td><td>actor.forward(is_training=True) 填充；本块求和</td></tr>
+    <tr><td><code>loss</code> / <code>aux_total</code></td><td>标量</td><td>PPO actor/value/entropy 与加权辅助项的总和；一次 backward</td><td>optimizer.step 的目标</td></tr>
+    <tr><td><code>q_des</code></td><td>[B,29]</td><td>部署时的关节位置目标，交给 50Hz 下方的 PD 闭环</td><td>actor.act_inference 输出；不含 critic/D_r</td></tr>
+    <tr><td><code>token_state</code></td><td>[B,64]</td><td>部署时注入的 token 槽：可由本地 encoder 或外部 VLA/ZMQ/ROS2 提供</td><td>部署观测配置；VLA 接口见 10.3</td></tr>
   </table>
-<pre><code><span class="c"># 出处：gear_sonic/config/exp/manager/universal_token/all_modes/sonic_release.yaml</span>
-<span class="c">#       gear_sonic/config/aux_losses/universal_token/g1_recon_and_all_latent.yaml</span>
-<span class="c">#       gear_sonic/config/algo/ppo_im_phc.yaml</span>
 
-<span class="c"># 1) 采样哪一路输入：三路等概率（encoder_sample_probs 三个 1.0，未归一化）</span>
-mode = sample_p(["g1", "teleop", "smpl"], probs=[1.0, 1.0, 1.0])
-<span class="c">#    → 逼同一个 64 维 token 空间对三种「方言」都成立</span>
+  <h3>10.2 单块调用链：PPO + 辅助损失 → 确定性部署</h3>
+  <p><b>代码解读</b>：<b>物理意义</b>=同一 token 空间同时学机器人跟踪（PPO）、机器人/人体/遥操作表示对齐（Eq.2–4），部署只保留 encoder→FSQ→D_c 的 29 维关节均值；<b>为什么</b>=单阶段联合训练但梯度对象不同，否则会误以为 D_r/critic 进入部署更新；<b>出处</b>=论文 §3.2、official <code>actor_critic_modules.py</code>、<code>token_losses.py</code>、<code>ppo_trainer_aux_loss.py</code> 与 release 配置（commit 1e1ec4f）；<b>优势与代价</b>=共享 token 让多模态监督互补、PPO 梯度经 STE 塑形 encoder；代价是四类损失相互耦合，且部署观测维度/历史一旦不一致就会分布漂移。代码为接口级重建，省略的 PPO 数据管线见脚注。</p>
+  <pre><code># 出处：NVlabs/GR00T-WholeBodyControl，commit 1e1ec4f（2026-11-03）
+#   act/critic: gear_sonic/trl/modules/actor_critic_modules.py
+#   aux + PPO: gear_sonic/trl/trainer/ppo_trainer_aux_loss.py::TRLAuxLossPPOTrainer
+#   loss terms: gear_sonic/trl/losses/token_losses.py
+#   release config: sonic_release.yaml + all_mlp_v1.yaml + g1_recon_and_all_latent.yaml
+import torch
+import torch.nn.functional as F
+from torch.distributions import Normal
 
-<span class="c"># 2) 编码 + 量化：注意三路共用同一 FSQ，码本是隐式的（无参数）</span>
-lat  = Enc[mode](tokenizer_obs[mode])          <span class="c"># MLP[2048,1024,512,512] → [B,2,32]</span>
-z    = FSQ(lat).flatten(1)                     <span class="c"># round 到 32 级格点；直通估计回传梯度</span>
+def ppo_aux_update(actor, critic, optimizer, batch, aux_scale=1.0,
+                   clip=0.2, ent_coef=0.01, vf_coef=1.0, max_grad_norm=0.1):
+    &quot;&quot;&quot;输入: actor（Actor，内含 UniversalTokenModule）、critic（Critic）、optimizer；
+        batch dict：obs（actor_obs/critic_obs）、actions [B,29]、
+        old_log_prob [B]、advantage [B]、returns [B]。
+        输出: stats dict（total、ppo、value、aux、ratio 均值）。
+        为什么: PPO 更新 encoders、FSQ、D_c 与 critic；Eq.2–4 同时更新 encoders 与 D_r；
+        用途: 重建 TRLAuxLossPPOTrainer 的总损失路径（省略 rollout/GAE/分 minibatch/自适应 LR）。
+    &quot;&quot;&quot;
+    obs = batch[&quot;obs&quot;]
+    actions = batch[&quot;actions&quot;]                       # [B,29] 关节目标
+    old_log_prob = batch[&quot;old_log_prob&quot;]             # [B]
+    advantage = batch[&quot;advantage&quot;]                   # [B]
+    returns = batch[&quot;returns&quot;]                       # [B]
 
-<span class="c"># 3) 两个解码器分工：D_c 出动作，D_r 只吃 token 出参考（辅助监督）</span>
-a    = D_c(z, sp)                              <span class="c"># [B,29] 关节角目标（对角高斯）</span>
-g_hat= D_r(z)                                  <span class="c"># [B,10,D] 未来参考重建</span>
+    mean = actor.forward(obs, is_training=True)      # [B,29]；同时填 actor.aux_losses
+    std = actor.get_std.clamp(min=1e-6)              # [29] 或 [B,29]
+    dist = Normal(mean, std)
+    log_prob = dist.log_prob(actions).sum(dim=-1)    # [B]
+    ratio = torch.exp(log_prob - old_log_prob)       # [B]
+    surr1 = ratio * advantage
+    surr2 = torch.clamp(ratio, 1.0 - clip, 1.0 + clip) * advantage
+    ppo_loss = -torch.minimum(surr1, surr2).mean()
 
-<span class="c"># 4) 四损失：PPO 更新 enc/quant/D_c/critic；其余三项更新 enc/D_r</span>
-L = ppo_clip(a, adv, clip=0.2, ent=0.013, vf=1.0)
-  + 0.01 * mse(g_hat, g_r)                                     <span class="c"># Eq.2：人体 token 走这里 = 重定向损失</span>
-  + 1.00 * (mse(z_r, z_h) + mse(z_r, z_m) + mse(z_m, z_h))      <span class="c"># Eq.3：三路 token 两两对齐</span>
-  + 1.00 * mse(Enc_r(D_r(z_h)), z_r)                            <span class="c"># Eq.4：人→机→人 往返一致</span>
-<span class="c"># 注：0.01 / 1.00 的系数来自 aux_loss_coef；论文 Eq.1 写作无权重求和</span>
+    value = critic.evaluate(obs).reshape(-1)         # [B,1] -&gt; [B]
+    value_loss = F.mse_loss(value, returns)
+    entropy = dist.entropy().sum(dim=-1).mean()      # []
+
+    terms = []
+    for name in actor.aux_losses:
+        terms.append(actor.aux_loss_coef[name] * actor.aux_losses[name])
+    aux_total = torch.stack(terms).sum() if terms else log_prob.sum() * 0.0
+    loss = ppo_loss - ent_coef * entropy + vf_coef * value_loss + aux_scale * aux_total
+
+    optimizer.zero_grad()
+    loss.backward()
+    torch.nn.utils.clip_grad_norm_(
+        list(actor.parameters()) + list(critic.parameters()), max_grad_norm)
+    optimizer.step()
+    return dict(
+        total=float(loss.detach().item()),
+        ppo=float(ppo_loss.detach().item()),
+        value=float(value_loss.detach().item()),
+        aux=float(aux_total.detach().item()),
+        ratio=float(ratio.detach().mean().item()),
+    )
+
+def deploy_action(actor, obs):
+    &quot;&quot;&quot;输入: 已训练 actor 与单步/10 帧历史观测 obs dict（含 actor_obs、token 状态）。
+    输出: q_des [B,29] 的确定性关节目标。
+    为什么: 部署只走 encoder→FSQ→D_c 的均值路径，不调用 critic、D_r 或辅助损失。
+    用途: 50Hz 策略前向；真实运行时用 ONNX/TensorRT/CUDA Graph（1–2ms），本函数是接口示形。
+    &quot;&quot;&quot;
+    actor.eval()
+    with torch.no_grad():
+        q_des = actor.act_inference(obs)             # [B,29]
+    return q_des
+
+def main(actor, critic, optimizer, batch, deploy_obs):
+    &quot;&quot;&quot;输入: 已构造的 actor/critic/optimizer、PPO minibatch 与部署观测。
+    输出: (stats dict, q_des [B,29])；同时打印总损失与目标形状。
+    为什么: 一个入口同时暴露训练时的 PPO+aux 反向路径和部署时的无梯度均值路径。
+    用途: 论文四损失/梯度边界的可读骨架；不是官方训练脚本或完整 rollout 循环。
+    &quot;&quot;&quot;
+    stats = ppo_aux_update(actor, critic, optimizer, batch)
+    q_des = deploy_action(actor, deploy_obs)
+    print(&quot;loss&quot;, stats[&quot;total&quot;], &quot;q_des_shape&quot;, tuple(q_des.shape))
+    return stats, q_des
 </code></pre>
-  <p class="foot">物理意义串起来：PPO 把「跟踪」这个任务的梯度打到编码器上，四项辅助损失则保证「编码器的输出不被某一种输入格式独占」。没有 Eq.2，z_h 可以退化成任意可解码的东西；没有 Eq.3，三路会各自漂移；没有 Eq.4，人→机的映射只在单向成立，VLA 拿到的 token 分布就不一致。β=200 的失败率封顶让难动作被过采样但不过度（<code>adp_samp_failure_rate_max_over_mean: 200</code>）。</p>
+  <p class="foot"><b>边界与更正</b>：① 论文原句“PPO loss updates the encoders, quantizer, and control decoder D_c (as well as the critic network); the reconstruction, token alignment, and cycle consistency losses update the encoders and motion decoder D_r”是本表依据；release 的 <code>entropy_coef=0.01</code> 与 Table S2 的 0.013 不一致，本块用 release 值。② 本块把官方 Actor.forward/Critic.evaluate 的接口压成一次总损失；官方还带 rollout 存储、GAE、优势归一化、value clipping、KL 自适应 LR、按 5 epochs/4 minibatches 分块，未逐行复制。③ Eq.3/4 的梯度对象是量化前连续 latent；循环目标 G1 原 latent 已 detach，但默认 <code>TeleopSmplLatentLoss</code> 不执行 YAML 的 <code>detach_teleop_target</code>，不能读成只训 SMPL；只有 <code>paired_compliance_latents</code> 预 detach teleop。④ 本页的 detach 位置以 commit 1e1ec4f 为准；换版本须重核，不能把旧配置注释当实现。</p>
 
-  <h3>10.2 损失实现：三处非对称细节</h3>
+  <h3>10.3 部署：观测维度、历史、频率与 VLA 接口</h3>
   <table>
-    <tr><th>变量</th><th>形状</th><th>物理意义</th></tr>
-    <tr><td><code>encoded_latents["g1" / "smpl" / "teleop"]</code></td><td>[B,64]</td><td>三路编码后的连续 latent（量化前）</td></tr>
-    <tr><td><code>encoder_masks["g1_has_smpl"]</code></td><td>[B] bool</td><td>只有「同一运动同时有机器人+人体标注」的样本才参与对齐</td></tr>
-    <tr><td><code>frame_mask</code></td><td>[B,10,1]</td><td>变长片段/补齐的帧级掩码，避免 padding 帧污染损失</td></tr>
+    <tr><th>项</th><th>形状 / 频率</th><th>作用与边界</th></tr>
+    <tr><td>encoder 输入</td><td>1751 = 1 维 <code>encoder_index</code> + 1750 维 tokenizer 观测；输出 64 维 token</td><td>C++/ONNX 维度是硬约束；换 checkpoint 必须同步换 observation config。</td></tr>
+    <tr><td>部署历史</td><td><code>his_*_10frame_step1</code>：基座角速度、关节位置、关节速度、上一步动作、重力方向各 10 帧；<code>token_state [64]</code>；不足 10 帧时零填充</td><td>训练用带噪观测 + 10 帧历史；部署 ring buffer 必须同分布，否则策略输入漂移。</td></tr>
+    <tr><td>多率运行时</td><td>策略 50Hz；命令流 500Hz；操作输入 100Hz；运动规划 10Hz；TensorRT + CUDA Graph 1–2ms/次</td><td>策略只输出 29 维关节目标；更高频的 PD/运动流吸收抖动，规划线程与策略异步。</td></tr>
+    <tr><td>参考前视</td><td>默认 10×20ms=200ms；low_latency 4×20ms≈80ms</td><td>这是参考前视，不是端到端遥操作延迟；model card 特别声明，不能把两者混为一谈。</td></tr>
+    <tr><td>VLA 接口</td><td>GR00T N1.5 whole-body：78 维 = 64 维 token + 14 维手；3-point：三上体位姿 + 基座高度 + 导航命令</td><td>78 维 token 注入 <code>token_state</code>；3-point 走规划器与 <code>E_m</code>。VLA 在遥操作数据上单独微调；不是 SONIC 29 维关节命令。</td></tr>
   </table>
-<pre><code><span class="c"># 出处：gear_sonic/trl/losses/token_losses.py</span>
-<span class="c"># G1ReconLoss.forward（L528–557）：Eq.2 的实现</span>
-g1_target = cat([tokenizer_obs[k] for k in decoders_cfg["g1_kin"]["outputs"]], dim=-1)
-g1_pred   = cat([decoded_outputs["g1_kin"][k] for k in decoded_outputs["g1_kin"]], dim=-1)
-<span class="c"># 时间维对齐：把长的一侧截到短的一侧，避免 10 帧 vs 输出帧数不一致直接报错</span>
-mask = _build_frame_mask_for_loss(frame_mask, num_frames)   <span class="c"># [B,10,1]</span>
-loss = _compute_masked_loss(g1_pred, g1_target, mask, "mse")
 
-<span class="c"># G1SmplLatentLoss.forward（L599–626）：Eq.3 的 r–h 项</span>
-g1_matched = encoded_latents["g1"][encoder_masks["g1_has_smpl"]]  <span class="c"># 只取有配对的样本</span>
-<span class="k">if</span> g1_matched.shape[0] == 0: <span class="k">return</span> tensor(0.0)          <span class="c"># 空批次返回 0，不能让 0/0 变 nan</span>
-loss = F.mse_loss(g1_matched, encoded_latents["smpl"])
-
-<span class="c"># TeleopSmplLatentLoss：注意 detach_teleop_target: True（teleop_smpl_latent.yaml）</span>
-<span class="c"># → teleop 是「桥」，只训练 smpl 侧去靠近它，反向不回流</span>
-</code></pre>
-  <p class="foot">三处非对称：① 只有 <code>g1_has_smpl</code> 配对的样本参与 r–h 对齐（人体数据一定是重定向过的，配对率不是 100%）；② 空批次直接返回 0（真实训练里某些 batch 可能一条配对都没有）；③ teleop→smpl 单向 detach。这三点论文正文都没写，读源码才知道。</p>
-
-  <h3>10.3 部署：观测装配与 50Hz 主循环</h3>
+  <h3>10.4 数据配对与采样：辅助损失为何能成立</h3>
   <table>
-    <tr><th>变量</th><th>形状 / 值</th><th>物理意义</th></tr>
-    <tr><td><code>encoder.dimension</code></td><td>64</td><td>token 输出维；必须与 ONNX encoder 输出严格一致</td></tr>
-    <tr><td><code>encoder_index</code></td><td>1 维</td><td>告诉 encoder 走哪一路（g1=0 / teleop=1 / smpl=2），即「换输入不换网络」的开关</td></tr>
-    <tr><td>encoder 总输入</td><td>1751 = 1 + 1750</td><td>1750 是 tokenizer 观测展平后的维度；维度不匹配 C++ 侧会直接拒绝启动</td></tr>
-    <tr><td><code>his_*_10frame_step1</code></td><td>10 帧历史</td><td>本体历史（角速度/关节位置/关节速度/上一步动作/重力方向）</td></tr>
-    <tr><td><code>token_state</code></td><td>64</td><td>token 观测槽位：本地编码器算或外部 ZMQ/ROS2 注入</td></tr>
+    <tr><th>数据 / 设置</th><th>形状 / 数值</th><th>作用与边界</th></tr>
+    <tr><td>训练数据</td><td>700h 原始动捕经 GMR + PyRoki 过滤到 611h；100M+ 帧 @50Hz；33 主类 / 8,447 子类；BONES-SEED 142,220 条序列、288h、522 位演员</td><td>逐帧监督的规模来源；论文的缩放轴 4M/10M/22M/100M 帧。</td></tr>
+    <tr><td>机器人/人体配对</td><td>同一动作的 robot 形态与 SMPL 形态：E_r/E_m 未来 10×0.1s=1.0s；E_h 未来 10×0.02s=200ms</td><td>Eq.2 能重定向、Eq.3 能对齐的数据前提；没有配对就退化为各自的自编码。</td></tr>
+    <tr><td>遥操作增广</td><td><code>teleop_sample_prob_when_smpl=0.5</code>；上体帧拼接概率 0.5；<code>freeze_frame_aug=true</code></td><td>让 SMPL 样本有一半生成 E_m 视图，三路 token 共享监督更密。</td></tr>
+    <tr><td>自适应采样</td><td>固定时长 bin=1s；失败率相对均值上限 β=200；混合 α=0.1</td><td>难动作过采样，但用失败率封顶防止少数片段挤占全部 batch。</td></tr>
+    <tr><td>环境侧 motion 配置</td><td>robot 10 帧 ×0.1s、SMPL 10 帧 ×0.02s；<code>robot_filtered</code> 与 <code>bones_seed_smpl</code> 是同一批动作的两个形态</td><td>数据前提和不匹配风险；配置分层覆盖（release 与 base）见 §11。</td></tr>
   </table>
-<pre><code><span class="c"># 出处：gear_sonic_deploy/policy/release/observation_config_sonic_release.yaml</span>
-<span class="c">#       和 docs/source/model_card.md（三种 checkpoint 的前视差异）</span>
-obs = []
-obs += his("base_angular_velocity", frames=10, step=1)   <span class="c"># ω 历史：给解码器角速度线索</span>
-obs += his("body_joint_positions", frames=10, step=1)    <span class="c"># q 历史</span>
-obs += his("body_joint_velocities", frames=10, step=1)   <span class="c"># q̇ 历史</span>
-obs += his("last_actions", frames=10, step=1)            <span class="c"># a_(t-1) 历史：策略自反馈</span>
-obs += his("gravity_dir", frames=10, step=1)             <span class="c"># 重力在根系的投影：等价于姿态</span>
-obs += token_state                                        <span class="c"># 64 维 token，本地 encoder 输出</span>
+  <p class="foot"><b>数据边界：</b>BONES-SEED 是部分开源数据；训练/部署代码开源不等于全部训练数据、模型权重或实验日志都可复现。论文数字是作者报告，页面未独立复跑 128 GPU 训练。</p>
+</section>
 
-<span class="k">while</span> running:                        <span class="c"># 50Hz 控制环</span>
-    q_des = policy(obs)               <span class="c"># TensorRT + CUDA Graph，1–2 ms</span>
-    cmd_writer.publish(q_des)         <span class="c"># 500Hz 独立线程持续发最新目标</span>
-<span class="c"># 注意：前视 10×20ms=200ms 是「参考前视」，不是端到端延迟（model_card 明确说明）</span>
-</code></pre>
-  <p class="foot">为什么要把 <code>token_state</code> 做成可注入槽位：这正好是 VLA 的接缝——VLA 在 2.5Hz 预测 40×64 的 token 序列，塞进 <code>token_state</code>，SONIC 在 50Hz 消费；换控制器（默认 / 低延迟 4 帧 / v1.1）只换 ONNX + obs 配置，VLA 侧不用改动作空间定义。</p>
-
-  <h3>10.4 环境侧：参考与采样配置</h3>
-<pre><code><span class="c"># 出处：sonic_release.yaml 的 manager_env.commands.motion</span>
-motion:
-  reward_point_body: ["torso_link", "left_wrist_yaw_link", "right_wrist_yaw_link"]
-  reward_point_body_offset: [[0,0,0.5], [0,0,0], [0,0,0]]   <span class="c"># 躯干点抬高 0.5m</span>
-  num_future_frames: 10          <span class="c"># 机器人参考前视帧数</span>
-  dt_future_ref_frames: 0.1      <span class="c"># 帧间隔 0.1s ⇒ 前视 1.0s</span>
-  smpl_num_future_frames: 10
-  smpl_dt_future_ref_frames: 0.02 <span class="c"># SMPL 帧间隔 0.02s ⇒ 前视 200ms</span>
-  cat_upper_body_poses: true      <span class="c"># 上体帧拼接增强</span>
-  cat_upper_body_poses_prob: 0.5
-  freeze_frame_aug: true
-  teleop_sample_prob_when_smpl: 0.5
-  motion_file: data/motion_lib_bones_seed/robot_filtered   <span class="c"># BONES-SEED 机器人侧</span>
-  smpl_motion_file: data/bones_seed_smpl                   <span class="c"># 同批数据的人体侧</span>
-</code></pre>
-  <p class="foot">读法：<code>robot_filtered</code> 与 <code>bones_seed_smpl</code> 是<b>同一批动作的两个形态</b>，这是 Eq.2/Eq.3 能成立的数据前提——没有配对数据，人体编码器就学不到「机器人该怎么动」。<code>teleop_sample_prob_when_smpl: 0.5</code> 表示 SMPL 样本有一半会同时造出遥操作视图，从而让 E_m 也有配对监督。</p>
 </section>
 
 <section>
@@ -575,7 +630,7 @@ motion:
     <li><b>论文与源码超参不一致</b>：Table S2 熵系数 0.013，<code>ppo_im_phc.yaml</code> 是 0.01；<code>max_grad_norm</code> 基础配置 1.0、release 覆盖成 0.1；<code>num_steps_per_env</code> 基础 32、release 覆盖成 24。<b>不要只读基础 yaml</b>，要读 Hydra 组合后的最终结果（训练目录里会 dump <code>config.yaml</code>）。</li>
     <li><b>论文 Eq.1 无权重，代码有权重</b>：<code>aux_loss_coef</code> 里 <code>g1_recon: 0.01</code>、其余 1.0。照论文实现会得到完全不同的损失平衡。</li>
     <li><b>list 被整体替换</b>：<code>sonic_release.yaml</code> 覆盖 <code>encoders.g1.inputs</code>、<code>encoders.teleop.inputs</code>、<code>decoders.g1_kin.outputs</code> 三个 list，项数与 <code>all_mlp_v1.yaml</code> 不同（是否含 <code>command_z*</code>）。按错版本数输入维度就会算错：两版的输入键项数不同，而部署侧 1751 维是 release 版本的实际值（配置头注释 “Encoder input dimension: 1751 (1 encoder_index + 1750 tokenizer obs)”）。</li>
-    <li><b>teleop↔SMPL 对齐是非对称的</b>：<code>detach_teleop_target: True</code>，teleop 是锚。想复现「对称 Eq.3」得自己关掉这个 flag，但会改变收敛行为。</li>
+    <li><b>detach flag 不等于实际 detach</b>：release 默认的 <code>TeleopSmplLatentLoss</code> 忽略 <code>detach_teleop_target</code>，默认路径 teleop↔SMPL 是双向梯度；模块只对 <code>paired_compliance_latents</code> 预 detach（SOMA/compliance 损失）。复现时应查 loss 的 <code>forward</code>，不要只看 YAML 注释。</li>
     <li><b>观测维度是硬约束</b>：部署配置头注释写明 encoder 输入 1751 维；C++ 侧要求「所有启用观测的维度之和等于 ONNX 输入尺寸」，维度是注册时固定的，运行时不可变。换 checkpoint 必须同时换 <code>observation_config</code>。</li>
     <li><b>「低延迟」是参考前视短，不是延迟低</b>：low_latency 版是 4 帧×20ms≈80ms 前视（默认 10×20ms≈200ms）；model card 特别声明这不等于端到端遥操作延迟。把前视当延迟指标会得出错误结论。</li>
     <li><b>v1.1 需要手动改增益</b>：官方示例给 <code>--motor-kp-scale 4,10=1.5 --motor-kd-scale 4,10=1.5</code>（电机 4/10 是左右踝 pitch），说明踝刚度不足会绊倒。文档新闻里 2026-08-31 的「部署更新」正是加入 per-motor Kp/Kd 缩放以减少 stumbling——两处描述的是同一现象。</li>
@@ -630,6 +685,33 @@ motion:
     <figcaption style="font-size:13px;color:#5b6a79;margin-top:6px"><b>原文 caption：</b>Figure 3: Top three rows: interactive navigation switching between different velocities, directions, and styles. Bottom two rows: SONIC produces high-quality and responsive boxing motions while preserving the robot&#x27;s complete freedom of movement throughout the task.<br><b>中文一句话：</b>交互式导航与拳击：同一策略切换速度/方向/风格</figcaption>
   </figure>
 </section>
+<section>
+  <h2>缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文全称</th><th>中文</th></tr>
+    <tr><td>MLP</td><td>Multi-Layer Perceptron</td><td>多层感知机</td></tr>
+    <tr><td>FSQ</td><td>Finite Scalar Quantization</td><td>有限标量量化</td></tr>
+    <tr><td>VQ-VAE</td><td>Vector Quantized Variational Autoencoder</td><td>向量量化变分自编码器</td></tr>
+    <tr><td>PPO</td><td>Proximal Policy Optimization</td><td>近端策略优化</td></tr>
+    <tr><td>GAE</td><td>Generalized Advantage Estimation</td><td>广义优势估计</td></tr>
+    <tr><td>KL</td><td>Kullback–Leibler</td><td>KL 散度（相对熵）</td></tr>
+    <tr><td>LR</td><td>Learning Rate</td><td>学习率</td></tr>
+    <tr><td>SMPL</td><td>Skinned Multi-Person Linear Model</td><td>参数化人体模型</td></tr>
+    <tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉–语言–动作（模型）</td></tr>
+    <tr><td>VR</td><td>Virtual Reality</td><td>虚拟现实</td></tr>
+    <tr><td>PD</td><td>Proportional–Derivative</td><td>比例–微分控制</td></tr>
+    <tr><td>DoF</td><td>Degree of Freedom</td><td>自由度</td></tr>
+    <tr><td>OOD</td><td>Out-of-Distribution</td><td>分布外</td></tr>
+    <tr><td>MPJPE</td><td>Mean Per Joint Position Error</td><td>平均每关节位置误差</td></tr>
+    <tr><td>WBC</td><td>Whole-Body Controller</td><td>全身控制器</td></tr>
+    <tr><td>RL</td><td>Reinforcement Learning</td><td>强化学习</td></tr>
+    <tr><td>MDP</td><td>Markov Decision Process</td><td>马尔可夫决策过程</td></tr>
+    <tr><td>ONNX</td><td>Open Neural Network Exchange</td><td>开放神经网络交换格式</td></tr>
+    <tr><td>GPU</td><td>Graphics Processing Unit</td><td>图形处理器</td></tr>
+    <tr><td>STE</td><td>Straight-Through Estimator</td><td>直通估计器</td></tr>
+  </table>
+</section>
+
 <p class="foot">参考：<a href="https://arxiv.org/abs/2511.07820">arXiv:2511.07820</a> ｜ <a href="https://nvlabs.github.io/GEAR-SONIC/">GEAR-SONIC</a> ｜ <a href="https://nvlabs.github.io/GR00T-WholeBodyControl/">文档</a> ｜ <a href="https://github.com/NVlabs/GR00T-WholeBodyControl">GitHub</a> ｜ 返回 <a href="index.html">wiki 索引</a></p>
 </section>
 
