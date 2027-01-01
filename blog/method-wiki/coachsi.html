@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CoachSI 精读：语言教练重标注</title>
+<title>CoachSI 精读：语言教练与事后重标注</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -36,75 +36,289 @@
 <div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
 <div class="wrap">
 <header class="hero">
-  <h1>CoachSI 精读：语言教练重标注</h1>
-  <p class="sub">冻结 VLM 把成功轨迹切段命名「下一步」· hindsight relabel · 只训指令跟随</p>
-  <p class="meta">L2（论文摘要，无公开代码） · 语义监督补强 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <h1>CoachSI 精读：冻结视觉语言模型当教练，事后重标注训练策略</h1>
+  <p class="sub">冻结的视觉语言模型只在采集时说出「下一步该调用哪个已有技能」 · 动作仍全部由策略自己生成 · 只保留成功轨迹，把所有教练指令替换为原任务指令 · 只更新视频骨干的自注意力层，动作骨干冻结</p>
+  <p class="meta">L2（论文全文 + 静态项目页；项目页标明代码 coming soon，无可读训练代码） · arXiv:2611.25529 · <a href="https://tlxhlll.github.io/CoachSI/" style="color:#bcd6ef">项目页</a> · 核查日期 2027-01-01</p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
   <a href="helix.html">Helix</a><a href="pi0.html">π0 / π0.5</a><a href="astra.html">ASTRA</a><a href="fast-wam.html">Fast-WAM</a>
-  <a href="giga-brain.html">GigaBrain</a><a href="vampo.html">VAMPO</a><a href="eva.html">EVA</a>
-  <a href="creflow.html">CreFlow</a><a href="worldvln.html">WorldVLN</a><a href="fact.html">FACT</a>
-  <a href="dreamavoid.html">DreamAvoid</a><a href="tau0-wm.html">τ0-WM</a>
-  <a href="hilr.html">HILR</a><a href="dagger.html">DAgger</a><a href="xpace.html">XPACE</a><a href="coachsi.html">CoachSI</a>
-</nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>机器人失败常因为不知道该执行哪个子任务；长程任务缺「下一步」语义监督。</td></tr><tr><td class="q">② 问题的价值</td><td>若能从成功轨迹自动生成子任务文字标签，就能补上语义监督、改善指令跟随。</td></tr><tr><td class="q">③ 为什么能解决</td><td>冻结 VLM 具备子任务命名能力；成功轨迹的片段可作为 hindsight 标注；只训语言/指令侧、不动动作骨干可保留动作能力。</td></tr><tr><td class="q">④ 怎么解决</td><td>切分成功轨迹为段 → 冻结 VLM 读段 + 任务 → 描述「下一步/步骤」→ 写回为新监督 (obs,a,step) → 微调；动作骨干冻结。</td></tr></table></div>
+  <a href="giga-brain.html">GigaBrain</a>
+  <a href="vampo.html">VAMPO</a>
+  <a href="eva.html">EVA</a>
+  <a href="creflow.html">CreFlow</a>
+  <a href="worldvln.html">WorldVLN</a>
+  <a href="fact.html">FACT</a>
+  <a href="dreamavoid.html">DreamAvoid</a>
+  <a href="tau0-wm.html">τ0-WM</a>
+  <a href="data-loops.html">闭环数据</a>
 
+</nav>
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>通用机器人策略能可靠执行单个原子技能（如抓杯子、开柜门），但把多个技能串成长任务时会在中途停住：它不是不会下一步，而是在任务指令 g 下没有调用下一步。仅靠策略自己继续采样，成功数据仍落在自己的分布里，难以出现它本来做不到的组合。</td></tr><tr><td class="q">② 问题的价值</td><td>如果只改「当前该请求哪个已有技能」这一句语言，而不输入任何新动作，就可能把策略推到原本不会到达但已经具备能力的状态。成功轨迹因此提供新的「任务指令 → 完整未来」样本。把这种未来蒸馏回策略后，部署时不再需要视觉语言模型、候选指令集或分步切换，长程行为成为策略自身能力。</td></tr><tr><td class="q">③ 为什么能解决</td><td>语言教练 c_φ 是冻结的现成视觉语言模型（Vision-Language Model，VLM），只从当前相机画面、任务 g 与固定候选原子指令集合 V(g) 中选第一个未完成的步骤或 KEEP；动作仍由 π_θ 产生。成功轨迹保留观测和动作，把每段教练指令替换成 g，成为「在 g 下完成」的训练数据。由于动作来自策略、没有新动作标签，新增信息是 g 下会发生的未来；更新视频骨干自注意力层来预测这个未来，冻结的动作骨干继续把新的视频特征转成已会执行的动作。</td></tr><tr><td class="q">④ 怎么解决</td><td>采集：在每个动作 chunk 边界查询冻结教练，按它选的原子指令运行固定权重策略；只保留任务成功轨迹。训练：把每条轨迹的所有教练指令 hindsight relabel 为 g，与原有 80% 人类示范、20% 教练成功数据混合，用视频预测损失只更新视频骨干的自注意力层，不更新动作骨干，也不加动作损失。部署：只把 g 给策略，不调用教练。</td></tr></table></div>
 
 <section>
-  <h2>1. 定位</h2>
-  <p>机器人失败常因「不知道该干哪一步」而非「不会动」。CoachSI 用冻结 VLM 给成功轨迹的每一段命名下一步，作为新的指令监督；动作骨干不动，只补语义接地。</p>
-  <table><tr><th>项</th><th>值</th></tr><tr><td>输入</td><td>冻结 VLM、成功轨迹、原任务指令</td></tr><tr><td>输出</td><td>带「下一步」标签的轨迹</td></tr><tr><td>训练</td><td>指令跟随；动作骨干冻结</td></tr><tr><td>结果</td><td>长程未见场景 47.4→59.3（论文自评）</td></tr></table>
-<h3>Marr 三层</h3>
+  <h2>1. 定位与证据口径</h2>
+  <p>CoachSI 的核心主张是「缺的不是技能，而是下一步该调用哪个已会技能的语言」。它用<strong>语言</strong>作为采集时的临时控制器，用<strong>事后指令重标注</strong>消除部署时的语言分步，再用<strong>视频预测</strong>把新未来蒸馏回策略。它不是分层控制器的推理时加速，也不是强化学习或动作级专家蒸馏。</p>
+  <table>
+    <tr><th>项</th><th>内容</th></tr>
+    <tr><td>论文</td><td>CoachSI: Self-Improvement of Robot Policies with a Language Coach；arXiv:2611.25529（2026-11-19）。</td></tr>
+    <tr><td>基础策略</td><td>世界-动作模型（World-Action Model，WAM）的公开 OpenWAM 检查点；对照的视觉-语言-动作模型（Vision-Language-Action，VLA）是 Xiaomi-Robotics-1。两者在 RoboCasa365 的原子任务上分别达 79.2% 与 86.2%，但长任务中会停滞。</td></tr>
+    <tr><td>教练</td><td>冻结的 Qwen3.8-27B。每个动作 chunk 接收 g、原子候选集 V(g) 与三路相机画面，返回下一个未完成的原子指令或 KEEP；也有用对象/机器人状态文本替代画面的 state-based 变体。教练从不输出动作。</td></tr>
+    <tr><td>采集</td><td>教练在环时策略权重固定；只保留在任务时限内成功的轨迹。每个成功轨迹的观测与动作照留，所有教练指令在事后替换为 g。</td></tr>
+    <tr><td>微调</td><td>仅 OpenWAM 上微调；3,000 步、batch 16（训练样本预算 48,000）、仅视频骨干 self-attention 层可训练，动作骨干冻结。80% 为 RoboCasa365 人类示范，20% 为不同来源的任务数据（每个任务 530 条）；CoachSI 用 α=0.2 的教练成功数据，训练损失只有视频损失。</td></tr>
+    <tr><td>部署</td><td>只给策略任务指令 g；不调用教练，不给候选原子指令集，不切换指令。这是把教练行为蒸馏为「无辅助能力」的测试。</td></tr>
+    <tr><td>结果</td><td>18 个长任务、20 个未见场景 × 3 次 = 1,080 回合：预训练 47.4% → CoachSI（state-based coach）59.3%，比人类示范 49.4% 高 9.8 点，比自采成功 51.9% 高 7.3 点。图像-only 教练得到 56.8%。</td></tr>
+    <tr><td>代码与证据</td><td>论文 PDF/HTML 完整；项目页仓库 <a href="https://github.com/tlxhlll/CoachSI">tlxhlll/CoachSI</a> 只含 <code>index.html</code>、CSS/JS 和演示媒体，README 明说是静态项目页，页面仍标注 <strong>Code (coming soon)</strong>。没有训练/推理源码，故为 L2，页面代码为重建。</td></tr>
+  </table>
+  <h3>Marr 三层</h3>
   <table>
     <tr><th>层级</th><th>内容</th></tr>
-    <tr><td>L1 计算理论</td><td>补语义接地（「该做哪一步」），而不是改动作技能；约束：动作骨干可冻结。</td></tr>
-    <tr><td>L2 表征与算法</td><td>表征：VLM 给出的步骤命名；算法：切段命名 + hindsight relabel + 指令跟随微调。</td></tr>
-    <tr><td>L3 实现</td><td>冻结 VLM；只训语义层。</td></tr>
+    <tr><td>L1 计算理论</td><td>长任务失败可能不是缺少动作基元，而是策略不能在合适的时刻调用正确基元。采集时若只给原任务 g，策略停在自身可达分布内；用语言指出「现在该做哪个已有技能」可进入新的状态，但部署不能永远依赖外部教练。因此要从辅助经验中提炼出在 g 下可独立复现的未来。</td></tr>
+    <tr><td>L2 表征与算法</td><td>语言教练只在每 chunk 选择原子指令；策略动作不变。成功轨迹保留视觉未来，替换语言指令后成为「g 条件下完成」的数据。只训练视频自注意力层拟合该未来，动作映射保持原预训练权重，靠新的视频表征改变动作。</td></tr>
+    <tr><td>L3 实现</td><td>公开 OpenWAM 检查点、冻结 Qwen3.8-27B 教练、3,000 步 × batch 16、视频损失、只开视频 self-attention、动作骨干冻结、α=0.2；评测在 RoboCasa365，未见场景。</td></tr>
   </table>
-  </section>
+</section>
 
 <section>
   <h2>2. 流程图</h2>
-  <div class="svgbox"><img src="coachsi-flow.svg" alt="CoachSI 精读：语言教练重标注 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：把「动作」与「意图」对齐；模型学会「当前该做哪一步」，而不只是模仿轨迹。</p>
+  <div class="svgbox"><img src="coachsi-flow.svg" alt="CoachSI 精读：冻结语言教练、闭环采集与事后重标注训练流程图" style="max-width:100%"></div>
+  <p class="foot">物理：采集时教练只决定「这一步让策略做哪个已有技能」，所有运动仍由策略生成；只保留下游真正完成任务的轨迹。训练时把它当作任务 g 自己完成过，再用视频预测让策略学会这条未来；部署时教练退场。</p>
 </section>
 
 <section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">step_j = VLM(seg_j.frames, task)</div><p class="foot">物理：VLM 给第 j 段命名「下一步」。</p>
-<div class="eq">L = −E[log π(a|o, step_j)]</div><p class="foot">物理：用命名后的指令作为条件重训；物理：补语义接地。</p>
+  <h2>3. 架构与角色：教练只动语言，动作仍由策略产生</h2>
+  <pre>采集闭环（策略与教练都冻结）
+  g、V(g)、相机画面 x_t ──▶ 语言教练 c_φ ──▶ 原子指令 v_z 或 KEEP
+  观测 o_t、当前指令 l_t ──▶ π_θ（OpenWAM / VLA）──▶ 动作 chunk a_{t:t+h−1}
+  动作执行 → 下一观测；教练在下一 chunk 边界再次查询
+  任务成功：保留轨迹并把所有 l_t 换成 g；失败：丢弃
+
+训练（只更新视频骨干 self-attention）
+  D_human（g 或原指令）+ D_coach（g） ──▶ 视频预测损失
+
+部署
+  o_t、g ──▶ 微调后的 OpenWAM ──▶ 动作；无教练、无候选集、无指令切换</pre>
+  <table>
+    <tr><th>模块</th><th>输入 → 输出</th><th>训练/冻结状态</th><th>角色与边界</th></tr>
+    <tr><td>OpenWAM 视频骨干</td><td>当前观测、指令 → 未来视频预测表征</td><td>只更新其 self-attention 层（θv）</td><td>为动作骨干提供未来相关特征；是本次唯一被更新的参数集合。</td></tr>
+    <tr><td>OpenWAM 动作骨干</td><td>观测/状态与视频骨干特征 → 动作 chunk</td><td>完全冻结</td><td>动作输出仍由预训练权重产生；权重不变但输入的视频特征会变，所以部署动作仍可通过表征改变。</td></tr>
+    <tr><td>冻结 VLM 教练</td><td>g、候选指令 V(g)、三路相机画面 x_t（或状态文本）→ 指令索引/ KEEP</td><td>冻结，不训练</td><td>只选择已有原子技能，不输出动作、不用机器人动作数据训练。候选集合由任务预先给定。</td></tr>
+    <tr><td>策略副本 π_θ</td><td>o_t、l_t → 动作 chunk a_{t:t+h−1}</td><td>采集中冻结；训练阶段动作骨干仍冻结</td><td>所有采集动作均由它生成；无动作级专家或人工接管。</td></tr>
+    <tr><td>VLA（Xiaomi-Robotics-1）</td><td>观测、语言 → 动作</td><td>论文用于 stalled-state 与指令内容对照；未做 CoachSI 微调</td><td>证明「一步语言提示能解除停滞」跨架构成立，不能据此声称 VLA 也完成了视频自注意力蒸馏。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">依 CoachSI 摘要重建；无公开代码。</p>
-  <pre><code>def coach_relabel(traj, vlm, task):
-    # 物理：VLM 把成功轨迹命名成「下一步」
-    steps = [vlm.describe(seg.frames, task, &quot;next step?&quot;) for seg in segment(traj)]
-    return [(seg.obs, seg.action, s) for seg, s in zip(segment(traj), steps)]
-
-def coach_finetune(policy, relabeled):
-    # 物理：只训指令跟随，动作骨干冻结
-    for obs, a, step in relabeled:
-        loss = -logp(policy, a, cond=(obs, step))
-        policy.semantic_head.update(loss)</code></pre>
+  <h2>4. 数据流与张量形状</h2>
+  <pre>① 任务 g 分解为有序原子技能集合 V(g) = {v_1,…,v_m}；每个 v_i 都是策略已会的原子指令
+② 每个动作 chunk 边界：x_t = 三路相机视角 → 冻结教练 c_φ(g,V(g),x_t) → z_t 或 KEEP
+③ l_t = g（KEEP）或 v_{z_t}；π_θ(o_t,l_t) → 动作 chunk；执行后再查询教练
+④ 成功回合 → D_coach = {(τ,g)}；保留观测与动作，把每个 l_t 替换为 g
+⑤ 微调：D_coach 与 D_human 按 α 混合；只对视频 self-attention 计算视频预测损失
+⑥ 部署：输入 (o_t,g)，不查询教练；不再做指令选择</pre>
+  <table>
+    <tr><th>符号</th><th>形状与含义</th></tr>
+    <tr><td><code>g</code> / <code>V(g)</code></td><td>任务指令字符串与长度 m 的候选原子指令集合；m 是任务的步骤数，不是模型输出维度。每个候选都使用策略训练时的原子指令格式。</td></tr>
+    <tr><td><code>x_t</code></td><td>当前三路相机画面；图像尺寸、视角拼接方式论文未在正文给出。state-based coach 变体以对象和机器人状态的文本描述替代图像输入。</td></tr>
+    <tr><td><code>z_t, l_t</code></td><td>教练输出的候选索引或 KEEP；l_t 是策略本次动作 chunk 接受的指令。KEEP 时 l_t=g。</td></tr>
+    <tr><td><code>o_t, a_{t:t+h−1}</code></td><td>当前观测与动作 chunk。动作形状 <code>[h,d_a]</code>；CoachSI 论文没有给出 OpenWAM 的 h、d_a 或分辨率，不能从 OpenWAM 其他论文版本臆造。</td></tr>
+    <tr><td><code>Y_v</code></td><td>视频预测目标张量；通用写为 <code>[B,F_v,C_v,H_v,W_v]</code>（帧/通道/高宽）。CoachSI 只说明用视频损失，未公开其具体 latent、帧数或噪声调度。</td></tr>
+    <tr><td><code>D_human, D_coach</code></td><td>RoboCasa365 人类示范与成功教练轨迹；D_coach 中的动作由 π_θ 生成，任务标签改为 g。</td></tr>
+    <tr><td><code>θv, α</code></td><td>θv 为视频骨干 self-attention 参数；α 为训练样本中 D_coach 的比例，实验取 0.2；80% 样本来自 D_human。</td></tr>
+    <tr><td><code>h, s</code></td><td>动作视界 h 与任务成功判据 s；论文定义 stalled 为 320 步内没有任何子目标状态改变，任务成功在 640 步内判定，但未公开精确动作维数。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>5. 结果与边界</h2>
-  <ul><li>长程未见场景 47.4→59.3（L2，论文自评）</li></ul>
+  <h2>5. 关键公式与物理意义</h2>
+  <div class="eq">Eq.(1)  a_{t:t+h−1} ~ π_θ(· | o_t, l_t)</div><p class="foot">物理：策略只根据当前观测和当前指令生成一段动作；CoachSI 不改动作接口，也不改变动作由谁产生。</p>
+  <div class="eq">Eq.(2)–(3)  z_t = c_φ(g, V(g), x_t)；l_t = g（z_t=KEEP）或 v_{z_t}</div><p class="foot">物理：教练只做离散选择：下一步该调用哪个已有原子技能。KEEP 表示保持任务级指令；候选数量 m 与语言模型输出被约束在任务步骤集合上。</p>
+  <div class="eq">Eq.(4)  D_coach = {(τ,g) : succ(τ,g)=1}</div><p class="foot">物理：只把任务成功且在时限内完成的轨迹作为新数据；失败轨迹不能直接当作任务 g 的完成证据。保留的是策略自己的观测—动作，不是教练动作。</p>
+  <div class="eq">Eq.(5)  min_θv  (1−α)·E_Dhuman[L_video] + α·E_Dcoach[L_video]</div><p class="foot">物理：只通过视频预测拟合「在 g 下会展开的未来」。θv 只含视频骨干 self-attention；动作骨干、其余视频层和其他模块保持在预训练状态。没有动作损失，因为动作没有新监督。</p>
+  <div class="eq">WAM 原始训练：L = λ_v L_video + λ_a L_action</div><p class="foot">物理：基础 OpenWAM 是视频预测与动作生成两条分支联合训练；CoachSI 只在微调阶段保留 L_video，所以它是在改「未来表征条件」，不是在补动作标签。</p>
 </section>
 
 <section>
-  <h2>6. 坑</h2>
-  <ul><li>只解决指令接地，不解决技能本身</li><li>VLM 命名质量决定上限</li><li>需要成功轨迹做种子</li></ul>
+  <h2>6. 核心代码（依论文重建，非官方源码）</h2>
+  <table>
+    <tr><th>代码解读项</th><th>内容</th></tr>
+    <tr><td>物理意义</td><td>教练只在采集时把策略推到「任务 g 下原本到不了的未来」；事后把指令改成 g，策略便能把这个未来当作 g 自己完成的经验。</td></tr>
+    <tr><td>为什么这么做</td><td>动作由策略生成，没有新动作信息；新信息在指令/未来。冻结动作骨干并只更新视频自注意力，用最小参数改变动作所依赖的视频表征，同时不破坏已有技能。</td></tr>
+    <tr><td>方法出处</td><td>论文 §3.1–3.3、§4.1–4.4、Eq.(1)–(5)；基础模型 OpenWAM 与 Qwen3.8-27B 由论文引用，CoachSI 没有可用源码。</td></tr>
+    <tr><td>优势与代价</td><td>无奖励模型、无动作专家、无需人工接管；采集时只要 VLM 查询，部署时不花 VLM 计算。代价是依赖任务分解和候选集合、需要冻结 VLM、需要成功样本；视频层微调可能不覆盖全新技能。把教练留到测试时反而从 47.4% 降到 41.9%。</td></tr>
+  </table>
+  <pre><code># 重建接口，不是 CoachSI 官方源码。单环境一条轨迹；B=批维；h=动作视界；d_a=动作维。
+def coach_select(coach, goal, candidates, views):
+    # 输入：coach 为冻结 VLM；goal 为任务指令；candidates 为原子指令列表，长度 m；views 为三路相机当前画面
+    # 输出：当前策略指令字符串与候选索引（KEEP 用 -1 表示）
+    # 为什么：只让教练选已有技能，不生成动作；KEEP 时保留任务级指令 g
+    # 用途：采集时每个动作 chunk 边界调用；冻结 coach，不更新其参数
+    z = coach.choose(goal=goal, choices=candidates, views=views)
+    if z < 0:
+        return goal, -1
+    return candidates[z], z
+
+def collect_coached_successes(policy, coach, env, goal, candidates, n_scenes):
+    # 输入：policy 为权重固定的语言条件策略；coach 冻结；env 可重置和判成功；n_scenes 为采集场景数
+    # 输出：成功轨迹列表；每条轨迹保存 (观测, 动作 chunk, 当时策略接收的指令序列)
+    # 为什么：策略保留一切动作主权，教练只改指令；失败轨迹不能当作 g 下的完成样本
+    # 用途：生成 D_coach 的原始轨迹；策略和教练都不接收梯度
+    successes = []
+    for scene in range(n_scenes):
+        obs, done = env.reset(scene)
+        trajectory = []
+        while not done:
+            instruction, z = coach_select(coach, goal, candidates, env.camera_views(obs))
+            actions = policy.act(obs, instruction)       # [h,d_a]，由策略网络产生
+            trajectory.append((obs, actions, instruction))
+            obs, done, info = env.step(actions)
+        if info["success"]:
+            successes.append(trajectory)
+    return successes
+
+def relabel_successes(successes, goal):
+    # 输入：成功轨迹列表；每条保存 (o, a, l_t)
+    # 输出：新列表，每条为 (o, a, g)；保留原观测和动作，只替换条件指令
+    # 为什么：部署时没有教练，任务 g 必须单独成为整条完成轨迹的条件
+    # 用途：构造 Eq.(4) 的 D_coach；不改动作标签
+    return [[(obs, action, goal) for obs, action, instruction in traj] for traj in successes]
+
+def video_self_attention_parameters(policy):
+    # 输入：policy 为视频-动作模型
+    # 输出：仅视频骨干 self-attention 层的参数列表；名字接口为重建
+    # 为什么：论文只更新视频骨干 self-attention；动作骨干和其他视频层保持冻结
+    # 用途：提供优化器参数组，避免更新动作权重建新技能
+    selected = []
+    for name, param in policy.named_parameters():
+        if "video" in name and "self_attn" in name:
+            selected.append(param)
+    return selected
+
+def video_prediction_loss(policy, obs, future_video, instruction):
+    # 输入：obs [B,V,3,H,W] 当前多视角；future_video [B,T_v,3,H_v,W_v] 目标未来；
+    #       instruction 为每条样本的条件（D_human 用原指令，D_coach 用 g）
+    # 输出：标量视频预测损失，沿用 WAM 的视频目标；动作分支不参与前向损失
+    # 为什么：新增信息是 g 下的未来，不是新动作；只训练视频条件能避免注入错误动作监督
+    # 用途：更新 θv；具体 flow matching 噪声/时间采样论文未给，页面用接口抽象
+    return policy.video_branch_loss(obs=obs, target=future_video, instruction=instruction)
+
+def finetune_video_self_attention(policy, human_loader, coach_loader, alpha, lr, steps):
+    # 输入：policy 为 OpenWAM；human_loader 给 (obs, future, instruction)；coach_loader 给 (obs, future, g)；
+    #       alpha 为 coach 样本比例（实验 0.2）；lr 为学习率；steps=3000
+    # 输出：微调后的 policy；只改变视频 self-attention 参数
+    # 为什么：目标 Eq.(5) 只在视频损失上混合人类示范与教练成功数据
+    # 用途：一个 CoachSI 训练循环；动作骨干和教练都不反传
+    for param in policy.parameters():
+        param.requires_grad = False
+    theta_v = video_self_attention_parameters(policy)
+    for param in theta_v:
+        param.requires_grad = True
+    optimizer = torch.optim.AdamW(theta_v, lr=lr)
+    for step in range(steps):
+        obs_h, future_h, instr_h = next(iter(human_loader))
+        obs_c, future_c, goal_c = next(iter(coach_loader))
+        loss_human = video_prediction_loss(policy, obs_h, future_h, instr_h)
+        loss_coach = video_prediction_loss(policy, obs_c, future_c, goal_c)
+        loss = (1.0 - alpha) * loss_human + alpha * loss_coach
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+    return policy
+
+def deploy(policy, obs, goal):
+    # 输入：微调后的策略、当前观测与任务指令 g；不再传候选集和教练
+    # 输出：动作 chunk [h,d_a]；推理图不包含 VLM、不需要分步切换指令
+    # 为什么：训练时已把教练成功轨迹的条件改回 g，部署应匹配这个条件
+    # 用途：无辅助评测与真实部署
+    return policy.act(obs, goal)
+
+def main():
+    # 论文用 WAM 与 VLA 证明提示现象；CoachSI 的视频自注意力微调只在 OpenWAM 上进行
+    wam = load_openwam_checkpoint("OpenWAM")      # VLA 只用于论文的停滞/指令对照，不进入本训练
+    coach = load_frozen_coach("Qwen3.8-27B")
+    env = RoboCasa365Env()
+    goal = env.task_instruction
+    candidates = env.atomic_instructions
+    # 采集：教练只修改传给策略的指令；策略和教练都不训练
+    successes_wam = collect_coached_successes(wam, coach, env, goal, candidates, n_scenes=100)
+    coachsi_lr = load_coachsi_lr()                 # 论文未给学习率，必须从真实训练配置取得
+    # CoachSI 训练：仅 OpenWAM 微调；VLA 不在本页训练
+    coach_data = relabel_successes(successes_wam, goal)
+    human_data = make_robocasa365_human_loader()
+    coach_loader = make_loader(coach_data)
+    wam = finetune_video_self_attention(wam, human_data, coach_loader, alpha=0.2, lr=coachsi_lr, steps=3000)
+    # 部署：只给 g；不加教练
+    action = deploy(wam, env.current_obs(), goal)
+    return action
+</code></pre>
+  <p class="foot">页面代码中的 <code>coach.choose</code> 是一个接口抽象：论文没有公开教练的提示模板、图像编码细节或候选索引格式。训练循环只是 Eq.(5) 的重建；由于论文未给学习率、视频损失的具体 flow/diffusion 实现和批采样方式，页面不宣称这些默认值来自官方源码。</p>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="warn">L2：CoachSI 摘要；代码为依论文重建。</div>
-  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+  <h2>7. 损失与更新边界：只改视频自注意力</h2>
+  <table>
+    <tr><th>对象</th><th>训练信号</th><th>是否更新</th><th>边界说明</th></tr>
+    <tr><td>教练 c_φ</td><td>无梯度；冻结 VLM 做离散选择</td><td>不更新</td><td>采集和训练都不训练教练；部署时不查询。</td></tr>
+    <tr><td>OpenWAM 动作骨干</td><td>无（CoachSI 阶段只用视频损失）</td><td>冻结</td><td>动作输出仍由同一批预训练动作权重产生；新视频特征进入动作骨干会改变动作，但不能说「更新了动作网络」。</td></tr>
+    <tr><td>OpenWAM 视频骨干</td><td>Eq.(5) 视频损失，人类数据 D_human 与成功教练数据 D_coach 加权混合</td><td>仅 self-attention 层 θv 更新</td><td>视频骨干其他层也不更新；没有动作损失、奖励损失或 value loss。</td></tr>
+    <tr><td>VLA 对照</td><td>用于 stalled-state/指令内容实验</td><td>不参与 CoachSI 微调</td><td>不能把 VLA 的提示收益写成 VLA 已完成 self-attention 蒸馏。</td></tr>
+    <tr><td>部署策略</td><td>无在线学习</td><td>不更新</td><td>不再调用教练；不根据测试环境在线改参数或用语言分步切换。</td></tr>
+    <tr><td>数据来源</td><td>D_human 与 D_coach 80%/20%（α=0.2）</td><td>离线数据</td><td>其他比较项（如用 policy 自己成功替代教练成功）保持相同样本预算和训练配方；Coached 数据来自成功轨迹。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>8. 结果数字</h2>
+  <table>
+    <tr><th>设置</th><th>结果</th><th>对照</th><th>来源</th></tr>
+    <tr><td>18 个长任务，20 个未见场景 × 3 次，1,080 回合</td><td>CoachSI（state-based coach）<b>59.3%</b>；图像-only coach <b>56.8%</b></td><td>预训练 OpenWAM 47.4%；人类示范微调 49.4%；自采成功微调 51.9%</td><td>论文 Table 1</td></tr>
+    <tr><td>在测试时继续保留 VLM 教练</td><td>41.9%</td><td>比预训练 47.4% 低 5.5 点</td><td>论文 Table 1</td></tr>
+    <tr><td>消融：移除 hindsight relabeling</td><td>51.7%</td><td>比 CoachSI 低 7.6 点</td><td>论文 Table 2</td></tr>
+    <tr><td>消融：移除教练，改用自采成功</td><td>51.9%</td><td>比 CoachSI 低 7.3 点</td><td>论文 Table 2</td></tr>
+    <tr><td>一步指令能解除停滞：stalled states</td><td>子目标完成率提升 4.6×、绝对提高 10.5 点；任务成功提升 2.3×</td><td>WAM 4.2×、VLA 6.4×；无辅助继续在 97% 情况下 320 步无进展</td><td>论文 §4.2；500 状态/15 任务，6 次续跑</td></tr>
+    <tr><td>冻结 VLM 教练的能力</td><td>图像-only 恢复 oracle 子目标增益的 91%；state-based 恢复到 100%</td><td>oracle 读模拟器 subgoal 状态；261 个 stalled 状态</td><td>论文 §4.3、Fig. 3</td></tr>
+    <tr><td>数据效率</td><td>CoachSI 比自采成功微调高 7.3 点；教练成功轨迹 694 条，少于自采 794 条</td><td>1,080 回合评测；训练样本预算相同</td><td>论文 §4.4</td></tr>
+  </table>
+  <p class="foot">评测只给 g；所有值来自论文的 RoboCasa365 模拟实验，未见场景。图像-only 与 state-based 都在 Table 1 中；§4.4 的细分析使用 state-based coach。不能把 59.3% 写成图像-only 的结果。</p>
+</section>
+
+<section>
+  <h2>9. 坑与边界</h2>
+  <ul>
+    <li><b>不是强化学习，也不是动作专家蒸馏：</b>CoachSI 没有奖励模型、策略梯度方法、动作级专家动作或人工接管。教练只输出语言，全部运动由策略自己生成。</li>
+    <li><b>只训视频 self-attention，不是语义头/全视频骨干：</b>论文明确写只在视频骨干的 self-attention 层（θv）上计算视频损失，动作骨干冻结；其余视频层也不在更新集合里。旧版页面把这一步写成「语义头」是不正确的。</li>
+    <li><b>动作骨干冻结不等于动作输出不变：</b>动作分支仍读取已更新的视频特征；因此动作函数会随输入表征变化，但动作权重没有被训练，也没有新动作标签。</li>
+    <li><b>必须做成功过滤和 hindsight relabel：</b>教练在环时失败轨迹不能当作 g 的完成样本；成功轨迹也必须把每个临时原子指令替换成 g。消融表明去掉重标注会从 59.3% 降到 51.7%。</li>
+    <li><b>教练在测试时保留反而更差：</b>Table 1 中测试时保留 VLM 为 41.9%，低于不使用教练的预训练 47.4%。收益来自把教练经验蒸馏进策略，不是把教练当推理时控制器。</li>
+    <li><b>候选集是任务给定的：</b>V(g) 是策略已会的原子指令集合，教练只能从 V(g) 里选或 KEEP；教练不能自由发明新技能。候选集或任务分解错误，效果会被直接限制。</li>
+    <li><b>图像-only 与 state-based 不同：</b>图像-only 教练达到 56.8%；使用对象/机器人状态文本的版本达到 59.3%。部署不使用教练，但采集用哪种教练会影响训练数据分布。</li>
+    <li><b>VLA 只用于现象对照：</b>细粒度微调实验全部从 OpenWAM 检查点开始；VLA 的 4.2×/6.4× 是「一步提示解除停滞」的对照，不是 CoachSI 视频自注意力微调在 VLA 上的结果。</li>
+    <li><b>证据缺口：</b>项目页无代码、无 checkpoint、无训练日志；页面中的视频损失、优化器、学习率、图像/动作形状与超参不能冒充已发布实现。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>10. 证据级别与未知项</h2>
+  <table>
+    <tr><th>项目</th><th>核查结果</th></tr>
+    <tr><td>论文</td><td><a href="https://arxiv.org/abs/2611.25529">arXiv:2611.25529</a>；本页读取 HTML 全文，方法 §3.1–3.3、§4.1–4.4、Eq.(1)–(5)、Table 1–2。</td></tr>
+    <tr><td>项目页/代码</td><td><a href="https://tlxhlll.github.io/CoachSI/">tlxhlll.github.io/CoachSI</a> 的链接处显示 <strong>Code (coming soon)</strong>；<a href="https://github.com/tlxhlll/CoachSI">GitHub 仓库</a> 在 2027-01-01 只有静态项目页文件（README、index.html、CSS/JS、演示视频/图片），没有模型、训练、推理或权重。</td></tr>
+    <tr><td>已核实</td><td>指令选择/KEEP、冻结教练、成功轨迹筛选、事后重标注、只更新视频 self-attention、动作骨干冻结、OpenWAM 上 3,000 步/batch 16、80/20 数据配方、Table 1–2 结果。</td></tr>
+    <tr><td>未知/未公开</td><td>OpenWAM 版本与详细分辨率、动作维数/视界；视频损失是像素还是 latent flow、具体噪声调度；微调学习率、优化器细节、batch 采样顺序与随机种子；VLM 提示格式、三视角拼接；状态版教练的对象/机器人状态文本格式；失败轨迹、计算成本与完整超参。</td></tr>
+    <tr><td>证据级别</td><td><b>L2</b>：全文论文可读，但无可用官方源码；项目页仅静态展示。旧页标注「L2（论文摘要，无公开代码）」的范围正确，但本页已升级为全文方法/结果/更新边界的核查。</td></tr>
+    <tr><td>页面代码</td><td>重建级：按 Eq.(1)–(5) 与算法叙述成文；不可当作可直接运行的官方实现。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>11. 缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+    <tr><td>VLM</td><td>Vision-Language Model</td><td>视觉语言模型</td></tr>
+    <tr><td>WAM</td><td>World-Action Model</td><td>世界-动作模型</td></tr>
+    <tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作</td></tr>
+  </table>
+  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型后训练实现版</a></p>
 </section>
 </div>
 </body>

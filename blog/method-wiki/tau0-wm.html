@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>τ0-WM 精读：propose → RCS 排序 → 模拟器精炼</title>
+<title>τ0-WM 精读：统一的视频–动作世界模型</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -36,9 +36,9 @@
 <div class="ldy-topbar" role="navigation" aria-label="站点导航"><a class="ldy-topbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a><span class="ldy-topbar__hint">于立冬的个人网站</span></div><div class="ldy-backbar" role="navigation" aria-label="站点导航"><a class="ldy-backbar__home" href="/">← 返回主页</a><a href="/about.html">个人资料</a><a href="/blog/">博客</a></div>
 <div class="wrap">
 <header class="hero">
-  <h1>τ0-WM 精读：propose → RCS 排序 → 模拟器精炼</h1>
-  <p class="sub">一次生成 N 个候选动作块 · RCS 重去噪一致性 · 动作条件模拟器回报 · 回报峰值截短执行</p>
-  <p class="meta">L3（论文 + 官方代码） · arXiv:2606.01027 · <a href="../wam-rl-posttraining.html" style="color:#bcd6ef">对应博客：RL 后训练实现版</a></p>
+  <h1>τ0-WM 精读：统一的视频–动作世界模型</h1>
+  <p class="sub">5B Wan 视频骨干 + 0.5B 动作扩散 Transformer 组成视频动作模型 · 同源视频骨干另训动作条件模拟器 · 测试时先用重去噪一致性筛候选，再在必要时用稠密回报重生成动作</p>
+  <p class="meta">L3（论文 + 官方仓库核查；页面代码为重建） · arXiv:2606.01027 · <a href="https://github.com/sii-research/tau-0-wm" style="color:#bcd6ef">官方代码：sii-research/tau-0-wm</a> · 核查日期 2027-01-01</p>
 </header>
 <nav class="top">
   <a href="index.html">索引</a><a href="sonic.html">SONIC</a><a href="groot.html">GR00T</a>
@@ -54,69 +54,332 @@
   <a href="data-loops.html">闭环数据</a>
 
 </nav>
-<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>有了 WM 之后，推理时怎么选动作、怎么知道候选可信？</td></tr><tr><td class="q">② 问题的价值</td><td>若能在推理期用模拟器/一致性打分挑动作并截短执行，就能用同一 WM 提升成功且可提前纠错。</td></tr><tr><td class="q">③ 为什么能解决</td><td>生成候选的重去噪一致性（RCS）能剔除「偶然采样」的不可信候选；模拟器 reward 能排序候选；回报峰值前截断可避免坏尾段。</td></tr><tr><td class="q">④ 怎么解决</td><td>propose N 个候选 → RCS 选可信 → 模拟器评估 reward → 若全负用 sim latent 重生成；否则执行到 reward 峰值；可截短执行步数。</td></tr></table></div>
-
+<div class="siwen"><div class="siwen-h">四问（先看这个）</div><table class="siwen-t"><tr><td class="q">① 解决什么问题</td><td>长程、精细操作要求策略预见动作的物理后果，但机器人数据有限；大量第一视角人类视频提供丰富的视觉动力学，却没有可模仿的动作标签；失败和恢复轨迹对想象后果有价值，却不适合直接当动作监督。另一个问题是动作分布多峰：同一观测下多条动作都合理，执行哪条会显著影响成功率。</td></tr><tr><td class="q">② 问题的价值</td><td>把「提出动作」与「评估后果」拆开：视频动作模型（Video Action Model，VAM）利用共享的视频预测表征提出动作，动作条件视频模拟器（Action-Conditioned Video Simulator，ACVS）对不同候选想象未来并给出稠密进展回报。这样无动作标签的视频可以只训练视觉分支，失败/恢复数据可以强化评价器；部署时先用便宜的自洽性筛选，只在必要时调用昂贵模拟，兼顾成功率与延迟。</td></tr><tr><td class="q">③ 为什么能解决</td><td>VAM 的动作分支在匹配层交叉注意视频特征，因此视觉未来监督能进入动作表征，动作损失也能经交叉注意反传到视频特征；缺失动作标签时只需掩掉动作项。ACVS 把候选动作作为干净条件注入视频模型的扩散时间与自适应层归一化调制，使同一观测下的不同候选产生不同未来，再由视频特征上的回报头读稠密任务进展。候选在自身条件流形上的重去噪误差可低成本度量自洽性；若仍不可靠，模拟器可显式比较后果。</td></tr><tr><td class="q">④ 怎么解决</td><td>以 Wan2.2-TI2V-5B 为视频骨干、另接约 0.5B 的动作扩散 Transformer 分支，对多视角视频 latent 与动作 chunk 做 flow matching；异构数据中无动作标签的样本只算视频项。ACVS 复用 Wan 视频结构、去掉动作策略分支，训练动作条件未来 latent 与逐动作步回报。测试时采样 N 个动作，计算重去噪一致性分数（Re-denoising Consistency Score，RCS）；按论文若 RCS 低于阈值 γ，则用 ACVS 评估全部候选的峰值回报 J，再做低质量动作重生成（Low-quality Action Rectification，LAR）。</td></tr></table></div>
 
 <section>
-  <h2>1. 定位</h2>
-  <p>τ0-WM 在推理期做闭环：一次生成 N 个候选，用 RCS 判断哪个不是偶然采样；再用动作条件模拟器推演回报，按回报峰值决定执行几步。</p>
+  <h2>1. 定位与证据口径</h2>
+  <p>τ0-WM 把策略和评估器做成两个有明确接口的世界模型组件：<strong>VAM 提出可执行动作</strong>，<strong>ACVS 只评估候选动作会带来什么未来</strong>。它们共享同源 Wan 视频先验，但不是同一个网络的两个头：官方分别加载独立 checkpoint，ACVS 还移除了动作策略分支。</p>
   <table>
-    <tr><th>项</th><th>值</th></tr>
-    <tr><td>候选</td><td>N 个动作块；RCS 用若干随机时间步重去噪误差</td></tr><tr><td>精炼</td><td>模拟器推演 → 逐步回报</td></tr><tr><td>执行</td><td>回报峰值前 k 步；全差则用模拟器潜重生成</td></tr><tr><td>结果</td><td>长程任务成功率提升（论文表格，L3）</td></tr>
+    <tr><th>项</th><th>内容</th></tr>
+    <tr><td>论文</td><td>τ0-WM: A Unified Video-Action World Model for Robotic Manipulation；arXiv:2606.01027。</td></tr>
+    <tr><td>VAM（策略接口）</td><td>5B Wan2.2-TI2V-5B 视频扩散 Transformer（Diffusion Transformer，DiT）+ 约 0.5B 的动作 DiT，总参数 5.5B。输入当前多视角观测、语言和机器人状态；输出未来视频 latent 轨迹与动作 chunk。</td></tr>
+    <tr><td>ACVS（评估接口）</td><td>复用 Wan 变分自编码器（Variational Autoencoder，VAE）与 Wan 视频 Transformer 结构，移除动作策略分支；通过动作条件多层感知机（Multi-Layer Perceptron，MLP）把候选动作注入时间嵌入和自适应层归一化（Adaptive LayerNorm，AdaLN），另接逐动作时间步的回报分支。它不生成动作。</td></tr>
+    <tr><td>异构训练数据</td><td>约 27.3K 小时：真实机器人遥操作、通用操作接口（Universal Manipulation Interface，UMI）风格数据、第一视角人类视频，以及 rollout/失败/恢复轨迹。无动作标签数据只监督视频；失败数据用于模拟器回报。</td></tr>
+    <tr><td>推理模式</td><td>VAM 可只生成动作并滚动执行；也可在需要时输出未来视觉 latent。论文真机部署默认执行一个 chunk 的前 30 步；官方测试时代码示例的 <code>action_chunk</code> 为 33，不能把网络长度与执行长度混为一谈。</td></tr>
+    <tr><td>测试时计算（Test-Time Computation，TTC）</td><td>论文消融默认 N=4 个候选：RCS 轻量筛选；若低可信，则 ACVS 预测每条候选的未来与回报，J 取回报峰值；论文 Algorithm 1 按 J 最高者选择并做 LAR。官方发布代码则用 J 最佳判断是否重生成/截短，正回报时仍执行 RCS 最佳候选，见 §10。</td></tr>
+    <tr><td>官方实现</td><td><a href="https://github.com/sii-research/tau-0-wm">sii-research/tau-0-wm</a>，README 标明 VAM/模拟器权重、后训练、推理和 TTC 代码；2027-01-01 核查 main 为 commit <code>e03902a</code>，Apache-2.0。</td></tr>
+    <tr><td>证据级别</td><td>L3：论文、官方代码、配置和权重入口均可核查。下页伪代码按论文 Eq.(1)–(11) 与官方接口重建；论文的 RCS 阈值分支和官方已发布 TTC 控制流存在差异，见 §10。</td></tr>
   </table>
-<h3>Marr 三层</h3>
+  <h3>Marr 三层</h3>
   <table>
     <tr><th>层级</th><th>内容</th></tr>
-    <tr><td>L1 计算理论</td><td>推理期做闭环选动作，降低开环执行失败；约束：单次采样不可靠、模拟器有误差。</td></tr>
-    <tr><td>L2 表征与算法</td><td>表征：候选动作块 + RCS 可信度；算法：propose → RCS 排序 → 模拟器精炼 → 回报峰值截短。</td></tr>
-    <tr><td>L3 实现</td><td>pipeline.infer；N=8；模拟器动作条件推演。</td></tr>
+    <tr><td>L1 计算理论</td><td>机器人需要在执行前预判动作后果；视频数据提供动力学的广覆盖先验，但要转化为动作必须解决「无动作标签怎样用」以及「测试时怎样在预算内比较候选」。天然约束是接触物理不可完全从像素直接反推，真机执行昂贵，且失败数据不能都当行为示范。</td></tr>
+    <tr><td>L2 表征与算法</td><td>VAM：共享多视角视频 latent 表征，动作分支读取视频特征并提出动作；按模态掩码联合 flow matching。ACVS：把候选动作当条件，联合去噪未来 latent 与稠密回报。推理：RCS 度量候选在条件动作流形上的自洽性；模拟回报做候选选择和 rectified action generation。</td></tr>
+    <tr><td>L3 实现</td><td>Wan2.2-TI2V-5B 视频、0.5B 动作 DiT、Wan VAE/T5；预训练全局 batch 12,288、后训练 384、AdamW lr=5e-5；真机 RTX 5090 约 220 ms/动作查询（文本缓存 180 ms、torch.compile 140 ms）。</td></tr>
   </table>
-  </section>
+</section>
 
 <section>
   <h2>2. 流程图</h2>
-  <div class="svgbox"><img src="tau0-wm-flow.svg" alt="τ0-WM 精读：propose → RCS 排序 → 模拟器精炼 流程图" style="max-width:100%"></div>
-  <p class="foot">物理：RCS 高=不是偶然采样；模拟回报决定「执行几步」，避免开环执行整段。</p>
+  <div class="svgbox"><img src="tau0-wm-flow.svg" alt="τ0-WM 精读：统一视频动作世界模型与测试时计算流程图" style="max-width:100%"></div>
+  <p class="foot">物理：先由同一策略采样几条合理动作；不必每条都在真机上试。便宜的 RCS 看动作是否与自身流的条件一致；只有筛不出可信动作时，才让动作条件世界模型预测后果和回报，并允许用选中未来反过来细化动作。</p>
 </section>
 
 <section>
-  <h2>3. 关键公式与物理意义</h2>
-  <div class="eq">RCS = −E_{K 个随机时间步}[‖ε−ε̂(z_t,t)‖²]</div><p class="foot">物理：重去噪误差的负值：候选越可复现，越可信。</p>
-<div class="eq">a* = argmax_{k} RCS(cand_k)</div><p class="foot">物理：先按可信度选候选。</p>
-<div class="eq">step = argmax_t sim_reward_t + 1</div><p class="foot">物理：按模拟回报峰值决定执行几步。</p>
+  <h2>3. 架构与角色：提出者 VAM、评估者 ACVS</h2>
+  <pre>VAM（提出动作）
+  当前多视角观测 o_t、语言 p、机器人状态 s_t
+    ├─ T5 文本编码、冻结 Wan VAE 编码多视角图像
+    ├─ 5B 视频 DiT：当前观测 latent 保持干净，未来 latent 槽位加噪 → 去噪
+    └─ 0.5B 动作 DiT：动作 token 自注意力 → 交叉注意视频特征 → 动作速度 → 动作 chunk
+
+ACVS（评估候选）
+  o_{t−M:t}、语言 p、候选动作 a_candidate（干净条件）
+    ├─ 候选动作按未来槽位成块 → 时间嵌入 / AdaLN 条件
+    ├─ Wan 视频 backbone：未来 latent 自噪点去噪 → 想象未来
+    └─ 回报分支：在动作条件视频特征上预测逐动作步回报 → r_hat</pre>
+  <table>
+    <tr><th>模块</th><th>输入 → 输出</th><th>训练 / 冻结</th><th>角色与边界</th></tr>
+    <tr><td>VAM 视频分支</td><td>多视角当前观测 latent、未来 latent 槽位、文本条件（由 T5（Text-to-Text Transfer Transformer）文本编码器提供）→ 未来视觉 latent / 特征</td><td>与动作分支联合训练；是 Wan 视频骨干加共享动作专家接口</td><td>在动作 loss 中通过动作分支的交叉注意接收梯度；在仅动作部署时仍提供视觉条件特征，但不解码视频。</td></tr>
+    <tr><td>VAM 动作分支</td><td>带噪动作 chunk、当前状态 token、视频中间特征 → 动作速度</td><td>训练；约 0.5B DiT。当前状态 token 以时间 0 拼在动作前，输出时剥掉</td><td>动作先在自身时间维自注意力，再在匹配层交叉注意视频特征；动作权重与视频权重不共享。动作 loss 可反传到视频骨干，视频 loss 不直接训练动作分支。</td></tr>
+    <tr><td>VAE / T5 文本编码器</td><td>视频 ↔ latent；语言 → T5 条件</td><td>冻结；VAE encode 不反传</td><td>定义视觉 latent 坐标与文本条件；多视角 latent 沿空间宽度拼接成一个时间对齐画布。</td></tr>
+    <tr><td>ACVS 视频骨干</td><td>干净观测/记忆 latent、候选动作条件、未来 latent 噪声 → 未来视觉速度</td><td>独立于 VAM 的 simulator checkpoint，目标域后训练</td><td>只做后果评估，不是策略；移除动作策略分支。与 VAM 共享的是同源视频结构/VAE，不是部署时权重。</td></tr>
+    <tr><td>动作条件投影</td><td>候选动作 [B,H_a,d_a] 按未来槽位分块 → 时间嵌入和 AdaLN 调制</td><td>随 ACVS 训练</td><td>当前/记忆观测槽位不加动作条件；未来槽位按对齐动作块注入，从而不同候选产生不同想象。</td></tr>
+    <tr><td>ACVS 回报分支</td><td>动作条件视频特征、回报 token 与回报时间步 → 逐动作步标量回报</td><td>奖励分支训练；默认对视频特征 detach</td><td>只用于评估回报，不进入动作策略；稠密标签来自任务子阶段与 Monte Carlo，失败段为负。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>4. 核心代码（带物理意义注释）</h2>
-  <p class="foot">仓库 sii-research/tau-0-wm：web_infer_utils/posttrain_taco_play_withTTC/TauPolicyTTC.py（源码级）。</p>
-  <pre><code>def play(obs, state, N_proposals=8):
-    # 物理：候选 → 可信度 → 模拟回报 → 截短执行
-    pred = pipeline.infer(obs, state, N_proposals=N_proposals, get_RCS=True)
-    cands, rcs = pred[&#x27;action&#x27;], pred[&#x27;rcs&#x27;]       # [N,T,C], [N]
-    best = cands[rcs.max(dim=0).indices]           # RCS 最高者
-    if sim_refine:
-        sim_rewards = sim_pipeline.infer(actions=cands, return_reward=True)
-        if sim_rewards.max() &lt; 0:
-            best = re_predict_with_sim_latent(...) # 全差 → 用模拟器潜重生成
-        else:
-            best = cands[best_idx, :argmax(sim_rewards)+1]
-    return best</code></pre>
+  <h2>4. 数据流与张量形状</h2>
+  <pre>训练 VAM：多视角当前帧 → 冻结 VAE → c_t；未来帧 → latent z_future → 加噪 → 5B 视频 DiT
+          动作 chunk → 加噪；当前状态拼到动作 token 前 → 0.5B 动作 DiT 读视频特征 → 预测两种速度
+          无动作标签样本：动作项 mask=0；视频项仍训练
+训练 ACVS：记忆帧 + 当前帧 → 干净视觉条件；候选动作当条件 → 预测未来 latent 与逐动作步回报
+推理 TTC：VAM 采 N 个动作 → RCS → 必要时 ACVS 预测未来/回报 → 选择或 LAR 重查询</pre>
+  <table>
+    <tr><th>符号</th><th>形状与含义</th></tr>
+    <tr><td><code>V, H, W</code></td><td>视角数、输入图像高宽；官方 Taco Play 示例配置用 192×256，示例客户端为两路视角。论文主体用多视角，不强绑定固定视角数。</td></tr>
+    <tr><td><code>o_t / z_ctx</code></td><td>当前多视角观测与编码后的干净视觉上下文；单帧观测可写作 <code>[V,3,H,W]</code>，批维为 B。</td></tr>
+    <tr><td><code>z_future</code></td><td>未来视觉 latent，<code>[B,Cz,Fz,hz,wz_v]</code>；v 表示多视角沿宽度拼接后的总宽。官方 Wan VAE 空间下采样 16、时间下采样 4。</td></tr>
+    <tr><td><code>H_a, d_a</code></td><td>动作 token 视界与动作维。示例配置 <code>H_a=33</code>、单臂绝对关节 <code>d_a=7</code>；预训练另一示例为相对末端位姿 20 维。论文真机部署执行 chunk 前 30 步，服务端转换双末端执行器绝对位姿为 16 维。</td></tr>
+    <tr><td><code>s_t, a_t</code></td><td>状态和动作；示例中状态 <code>[1,7]</code>，动作 <code>[33,7]</code>。状态作为动作分支的第一个历史 token，模型输出剥离这个 token。</td></tr>
+    <tr><td><code>u_z, u_a</code></td><td>视频与动作两套 flow 时间/噪声水平；训练分别采样，σ=0 为干净、σ=1 为纯噪声；目标速度是 <code>noise−clean</code>。</td></tr>
+    <tr><td><code>obs_hist</code></td><td>ACVS 的记忆与当前观测 <code>o_{t−M:t}</code>；官方 TACO 示例取 <code>n_mem=3</code>。它提供候选动作之前的状态与视觉历史。</td></tr>
+    <tr><td><code>N, r_hat</code></td><td>候选动作数 N；ACVS 回报轨迹 <code>[N,H_a,1]</code>，逐动作步一个标量。论文 TTC 消融和官方示例客户端用 N=4；模拟器类默认 N_proposals=1。</td></tr>
+    <tr><td><code>S_RCS, J</code></td><td>每条候选的重去噪一致性分数 <code>[N]</code>，越大越好；<code>J=max_q r_hat_q</code>，形状 <code>[N]</code>，用于候选择优。</td></tr>
+    <tr><td><code>σ_re-noise</code></td><td>RCS 重加噪使用的 flow 时间；官方代码默认 <code>RCS_timestep_ratios=[0.5]</code>，即取一个时间比例。</td></tr>
+  </table>
 </section>
 
 <section>
-  <h2>5. 结果数字</h2>
-  <ul><li>长程任务成功率提升（论文表格）</li><li>N=8 候选为脚本默认之一</li></ul>
+  <h2>5. 关键公式与物理意义</h2>
+  <div class="eq">Eq.(1)  F_θ(o_t, p, s_t) → (ẑ_{t+1:t+Hv}, â_{t:t+Ha−1})</div><p class="foot">物理：策略接口同时预测未来视觉轨迹与可执行动作；未来预测不是必需解码的渲染结果，而是动作生成的表征与监督。</p>
+  <div class="eq">Eq.(2)  L_VAM = E[ λ_z‖f_θ^z(z̃,u_z,c_t,p)−v_z‖² + λ_a‖f_θ^a(ã,u_a,s_t,h)−v_a‖² ]，λ_z=λ_a=1</div><p class="foot">物理：视觉和动作各自预测噪声指向干净数据的 flow 速度；动作条件是用视频中间特征 h，不是直接用未来 latent 当动作。异构数据通过动作监督掩码关闭 L_a。</p>
+  <div class="eq">Eq.(3)  G_φ(o_{t−M:t}, p, a_bar) → (ẑ_{t+1:t+Hv}, r̂_{t:t+Ha−1})</div><p class="foot">物理：模拟器把候选动作当干净条件，返回想象未来与逐动作步回报；它不反向生成动作，只回答「执行这条会怎样」。</p>
+  <div class="eq">Eq.(4)  c_ℓ^a = ψ_D(b_ℓ)，m_ℓ^a = ψ_6D(b_ℓ)</div><p class="foot">物理：候选动作按未来 latent 槽位分块，分别投到扩散时间嵌入和 AdaLN 调制；同一动作块对同一未来时间槽位、跨空间与视角广播。</p>
+  <div class="eq">Eq.(5)  L_ACVS = E[ λ_z‖g_φ^z(z̃,u_z,c_{t−M:t},p,a_bar)−v_z‖² + λ_r‖g_φ^r(r̃,u_r,h)−v_r‖² ]，λ_z=λ_r=1</div><p class="foot">物理：模拟器同时学未来视觉和稠密回报；回报由动作条件视频特征读出。官方 reward 分支默认 detach 视频特征，所以回报损失不反传视频骨干。</p>
+  <div class="eq">Eq.(6)  E_RCS^(i) = 平均重去噪误差；S_RCS^(i) = −E_RCS^(i)</div><p class="foot">物理：对候选最终动作重新加噪，要求 VAM 的动作速度场仍能还原「新噪声 − 干净动作」；更自洽的候选更像来自同一条件动作分布。分数是负均方误差（Mean Squared Error，MSE），不是成功率。</p>
+  <div class="eq">Eq.(9)–(11)  J^(i) = max_q r̂_q^(i)，j* = argmax_i J^(i)，LAR 以 ẑ^(j*) 为未来条件重查询 VAM</div><p class="foot">物理：模拟器用想象轨迹的回报峰值衡量这条候选在短视界内达到的最佳进展；峰值越高越值得执行。选中未来 latent 作为额外条件，使重生成动作朝向该未来。这是论文 Algorithm 1 的语义；官方实现在 J 最佳者为正时，执行的是 RCS 最佳候选，而非 J 最佳候选。</p>
+  <p class="foot">论文 Algorithm 1 写的是：若最优 RCS 达到阈值 γ，直接返回候选；否则用 ACVS 评估并做 LAR。官方已发布代码用 <code>sim_refine</code> 开关控制是否调用模拟器，并未比较 γ，见 §10。回报标签由 <code>reward_utils.py</code> 的稀疏终值 Monte Carlo 折扣与 <code>align_rewards_to_indices</code> 的失败填 −1 组成；utility 虽有可选重缩放，官方 <code>example_dataset_sim.py</code> 的示例调用使用 <code>rescale=False</code>，因此不能假定训练回报总在 [−1,1]。</p>
 </section>
 
 <section>
-  <h2>6. 坑与边界</h2>
-  <ul><li>N 倍推理算力</li><li>模拟器误差会传导</li><li>RCS 的时间步选择影响排序</li></ul>
+  <h2>6. 核心代码（按论文与官方接口重建）</h2>
+  <table>
+    <tr><th>代码解读项</th><th>内容</th></tr>
+    <tr><td>物理意义</td><td>VAM 用视频先验提出动作；ACVS 只评估动作导致的未来与进展；TTC 在「便宜但只看自洽性」与「昂贵但看后果」的评估之间切换，避免每个决策步都做完整世界模型推演。</td></tr>
+    <tr><td>为什么这么做</td><td>无动作标签的人视频可提供视觉动力学，但不应进入动作模仿损失；多峰动作靠 RCS 和回报选择；低质量候选需要未来条件来重生成动作，而不是直接拿模拟器的想象动作执行。</td></tr>
+    <tr><td>方法出处</td><td>论文 §IV–VI、Eq.(1)–(11)、Algorithm 1–2、附录 A–B；官方 <code>model.py</code>、<code>model_sim.py</code>、<code>textimage2video_ttc.py</code>、<code>TauPolicyTTC.py</code>、<code>reward_utils.py</code>。</td></tr>
+    <tr><td>优势与代价</td><td>VAM 能在没有动作标签的视频上继续训练视频分支；ACVS 给出比二值成功更密的回报，并可解释候选。代价是 5.5B VAM 加独立模拟器的显存/延迟，以及阈值、候选数、重加噪时间等推理超参需要任务验证。</td></tr>
+  </table>
+  <pre><code># 重建接口函数名，非官方逐行源码。B=批；V=视角数；H_a=动作视界；d_a=动作维；N=候选数。
+def flow_pair(x0, u, gen):
+    # 输入：x0 为干净目标（视频 latent 或动作），任意形状 [B,...]；u 为 flow 时间 [B,1,...]；gen 为随机源
+    # 输出：加噪 x_u、速度目标 noise−x0、noise；三者与 x0 同形
+    # 为什么：VAM/ACVS 都用 flow matching，网络预测的是从干净指向噪声的速度，采样器据此积分
+    # 用途：VAM 的视频/动作项与 ACVS 的视频/回报项共享这一目标形式
+    noise = torch.randn(x0.shape, generator=gen, device=x0.device, dtype=x0.dtype)
+    x_u = (1.0 - u) * x0 + u * noise
+    return x_u, noise - x0, noise
+
+def masked_action_loss(pred, target, action_mask, eps=1e-8):
+    # 输入：pred/target [B,H_a,d_a]；action_mask [B] 为 1=有动作标签、0=仅有视频
+    # 输出：标量动作均方误差（Mean Squared Error，MSE），只在有标签样本上平均
+    # 为什么：第一视角人类视频、仅视频片段不能提供动作模仿监督；若不掩会教错动作
+    # 用途：只用于 VAM 动作项；视频项仍对所有样本更新
+    per_sample = ((pred - target) ** 2).mean(dim=(1, 2))
+    return (per_sample * action_mask).sum() / action_mask.sum().clamp_min(eps)
+
+def vam_train_step(vam, batch, lam_video, lam_action, gen):
+    # 输入：vam 为 5.5B VAM；batch 含 z_ctx [B,Cz,Fctx,hz,wz_v]、z_future [B,Cz,Ffut,hz,wz_v]、
+    #       action [B,H_a,d_a]、state [B,1,d_a]、prompt [B,L,D]、action_mask [B]
+    # 输出：total（标量）、video/action 分项；视频帧当前上下文不在视频损失内
+    # 为什么：两分支共享同一 loss 和 backward，但动作监督只对机器人轨迹开启
+    # 用途：一个 VAM 训练 step；视频与动作噪声时间分别采样
+    u_z = batch["sigma_video"].view(-1, 1, 1, 1, 1)
+    u_a = batch["sigma_action"].view(-1, 1, 1)
+    z_noisy, v_z, _ = flow_pair(batch["z_future"], u_z, gen)
+    a_noisy, v_a, _ = flow_pair(batch["action"], u_a, gen)
+    # 官方模型把当前干净 context 与带噪未来拼成视频序列；动作分支交叉注意匹配层视频特征。
+    out = vam.video_action_velocity(
+        z_ctx=batch["z_ctx"], z_noisy=z_noisy, prompt=batch["prompt"],
+        state=batch["state"], a_noisy=a_noisy, u_video=u_z, u_action=u_a,
+        return_video=True, return_action=True)
+    video_mask = batch["video_mask"]                 # [B,1,Ffut,1,1]，当前帧/无效槽位为 0
+    video_loss = (((out["video"] - v_z) ** 2) * video_mask).mean()
+    action_loss = masked_action_loss(out["action"], v_a, batch["action_mask"])
+    total = lam_video * video_loss + lam_action * action_loss
+    return total, {"video": video_loss, "action": action_loss}
+
+def acvs_train_step(sim, batch, lam_video, lam_reward, gen):
+    # 输入：sim 为 ACVS（无动作策略分支）；batch 含 obs_hist [B,V,3,T_hist,H,W]、actions [B,H_a,d_a]、
+    #       z_future [B,Cz,Ffut,hz,wz_v]、reward [B,H_a,1]、prompt
+    # 输出：total（标量）及 video/reward 分项；动作候选是干净条件
+    # 为什么：候选动作与环境观测一起决定可见未来和任务进展；回报是监督标签不是 RL critic
+    # 用途：一个 ACVS 训练 step；reward 分支默认 detach 视频特征
+    u_z = batch["sigma_video"].view(-1, 1, 1, 1, 1)
+    u_r = batch["sigma_reward"].view(-1, 1, 1)
+    z_noisy, v_z, _ = flow_pair(batch["z_future"], u_z, gen)
+    r_noisy, v_r, _ = flow_pair(batch["reward"], u_r, gen)
+    out = sim.conditioned_video_reward(
+        obs_hist=batch["obs_hist"], prompt=batch["prompt"], actions=batch["actions"],
+        z_noisy=z_noisy, r_noisy=r_noisy, u_video=u_z, u_reward=u_r)
+    video_loss = (((out["video"] - v_z) ** 2) * batch["video_mask"]).mean()
+    reward_loss = ((out["reward"] - v_r) ** 2).mean()
+    return lam_video * video_loss + lam_reward * reward_loss, {"video": video_loss, "reward": reward_loss}
+
+def rcs_score(vam, candidates, action_sigmas, state, cache, gen):
+    # 输入：candidates [N,H_a,d_a] 为 VAM 最终动作；action_sigmas [K] 为选定的重加噪时间；
+    #       state 为当前状态；cache 为候选生成时缓存的文本/视频条件特征
+    # 输出：S_RCS [N]；对每个 K 的重加噪时间取误差平均后取负
+    # 为什么：不执行环境就能测候选是否服从条件动作流形；是轻量筛选，不是回报预测
+    # 用途：RCS 排序；N>1 时由 TauPolicyTTC 调用；不反传，不更新 VAM
+    noise = torch.randn_like(candidates)             # [N,H_a,d_a]
+    err = torch.zeros(candidates.shape[0], device=candidates.device)
+    for sigma in action_sigmas:
+        noisy = (1.0 - sigma) * candidates + sigma * noise
+        target = noise - candidates                  # 新噪声 − 最终干净动作
+        pred = vam.action_velocity_from_cache(cache, noisy, sigma, state)  # [N,H_a,d_a]
+        err = err + ((pred - target) ** 2).mean(dim=(1, 2))
+    return -err / action_sigmas.numel()
+
+def lar_refine(vam, future_latent, z_ctx, prompt, state, n_candidates, sigmas, gen):
+    # 输入：future_latent 为 ACVS 选中的想象未来（官方取中间 latent，不只最终 decoded 画面）；
+    #       z_ctx/prompt/state 为当前条件；n_candidates=N；sigmas 为动作去噪时间表
+    # 输出：refined_action [H_a,d_a]；由 VAM 重采样并再次按 RCS 选出的候选
+    # 为什么：直接执行想象动作不如把高价值未来当条件，让策略自己在动作流形上重生成
+    # 用途：LAR；只在官方条件（最佳模拟回报 <0）时调用；不是新训练目标
+    actions, cache = vam.sample_actions(
+        z_ctx=z_ctx, prompt=prompt, state=state, n_candidates=n_candidates,
+        sigmas=sigmas, future_condition=future_latent, return_cache=True)
+    rcs = rcs_score(vam, actions, sigmas[-2:-1], state, cache, gen)
+    return actions[int(rcs.argmax().item())]
+
+def run_ttc(vam, sim, obs_hist, z_ctx, prompt, state, n_candidates, sigmas, rcs_sigmas,
+            sim_refine, execution_steps, gen):
+    # 输入：VAM 与 ACVS；当前多视角记忆/观测、当前视觉 context、文本、状态；
+    #       n_candidates=4；sigmas 为动作去噪时间表；rcs_sigmas 为重加噪时间；sim_refine 为官方开关
+    # 输出：selected_action [execution_steps,d_a]；不返回伪造的中间值
+    # 为什么：先便宜筛选；只有启用模拟器才支付未来 rollout 的成本；官方实现无 γ 数值分支
+    # 用途：部署；N_proposals=1 时官方直接跳过 RCS 与模拟器
+    if n_candidates == 1:
+        actions, _ = vam.sample_actions(z_ctx=z_ctx, prompt=prompt, state=state,
+                                        n_candidates=1, sigmas=sigmas, return_cache=True)
+        return actions[0, :execution_steps]
+    actions, cache = vam.sample_actions(z_ctx=z_ctx, prompt=prompt, state=state,
+                                        n_candidates=n_candidates, sigmas=sigmas, return_cache=True)
+    scores = rcs_score(vam, actions, rcs_sigmas, state, cache, gen)
+    best = int(scores.argmax().item())
+    if not sim_refine:
+        return actions[best, :execution_steps]
+    # 官方 TauPolicyTTC：sim_refine=True 时直接让 ACVS 评估每个候选；没有 S_RCS>=γ 的提前返回。
+    outcomes = sim.rollout(obs_hist=obs_hist, prompt=prompt, actions=actions, n_candidates=n_candidates)
+    futures, rewards, intermediate = outcomes          # rewards [N,H_a,1]
+    peak = rewards.max(dim=1).values                   # J，[N]
+    best_sim = int(peak.argmax().item())
+    reward_peak_step = int(rewards[best_sim, :, 0].argmax().item()) + 1
+    if peak[best_sim] < 0:
+        # 官方 LAR 分支：用 J 最佳者的未来 latent 作额外条件重新查询 VAM，再按 RCS 选新动作。
+        refined = lar_refine(vam, intermediate[best_sim], z_ctx, prompt, state,
+                             n_candidates, sigmas, gen)
+        return refined[:reward_peak_step]
+    # 官方 TauPolicyTTC：J 最佳者为正时，执行 RCS 最佳候选，只借用 J 最佳者的回报峰值时刻来截短。
+    return actions[best, :reward_peak_step]
+
+def main():
+    # 两套独立权重；不要把它们当作共享参数的同一网络
+    vam = load_tau0_vam("sii-research/tau-0-wm")
+    sim = load_tau0_simulator("sii-research/tau-0-wm/simulator")
+    vam_lr = 5e-5
+    vam_opt = torch.optim.AdamW(vam.trainable_parameters(), lr=vam_lr, weight_decay=1e-5)
+    sim_opt = torch.optim.AdamW(sim.trainable_parameters(), lr=vam_lr, weight_decay=1e-5)
+    for batch in vam_loader:                            # 视频+动作；无动作标签样本 action_mask=0
+        vam_opt.zero_grad()
+        total, parts = vam_train_step(vam, batch, 1.0, 1.0, gen)
+        total.backward(); vam_opt.step()
+    for batch in sim_loader:                            # 模拟器单独适配：视频+回报
+        sim_opt.zero_grad()
+        total, parts = acvs_train_step(sim, batch, 1.0, 1.0, gen)
+        total.backward(); sim_opt.step()
+    obs_hist, z_ctx, prompt, state = current_observation_and_memory()
+    action = run_ttc(vam, sim, obs_hist, z_ctx, prompt, state,
+                     n_candidates=4, sigmas=action_sigmas_5, rcs_sigmas=torch.tensor([0.5]),
+                     sim_refine=True, execution_steps=30, gen=gen)
+    return action
+</code></pre>
+  <p class="foot">官方 TTC 的 <code>sim_refine_ths</code> 参数在 <code>TauPolicyTTC.py</code> 中声明但未被使用；RCS 阈值 γ 没有出现在已发布服务的推理分支。页面代码取官方发布路径而不是把论文 Algorithm 1 的 γ 写成已实现事实，差异汇总见 §10。</p>
 </section>
 
 <section>
-  <h2>7. 证据级别</h2>
-  <div class="ok">L3：官方仓库代码。</div>
-  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">VLA/WAM 的 RL 后训练实现版</a></p>
+  <h2>7. 损失与更新边界：一条前向、两套权重</h2>
+  <table>
+    <tr><th>对象</th><th>被哪些损失更新</th><th>是否进入梯度图</th><th>关键边界</th></tr>
+    <tr><td>VAM 视频分支</td><td>视频 loss + 动作 loss（经动作分支交叉注意）</td><td>是</td><td>无动作标签样本仍有视频 loss；当前帧是干净上下文，不对其计视频目标。</td></tr>
+    <tr><td>VAM 动作分支</td><td>动作 loss</td><td>是；动作与视频权重分开</td><td>视频 loss 不直接进入动作分支；动作分支读取视频特征，动作 loss 可更新被读取的视频特征。缺失动作标签时 mask 关闭。</td></tr>
+    <tr><td>ACVS 视频骨干</td><td>视频 loss；动作条件投影也随视频 loss 更新</td><td>是；独立 simulator 权重</td><td>回报分支默认 detach 视频特征，所以回报 loss 不反传视频骨干。</td></tr>
+    <tr><td>ACVS 回报分支</td><td>回报流匹配 loss</td><td>是；不进入 VAM</td><td>回报标签来自任务进展/折扣回报，非 RL 在线奖励；预测未来和回报是监督学习。</td></tr>
+    <tr><td>VAE / T5 编码器</td><td>无</td><td>否</td><td>视觉 latent 与文本条件固定；re-encode 只作条件。</td></tr>
+    <tr><td>VAM 与 ACVS 之间</td><td>无联合损失、无共享优化器</td><td>各自 backward</td><td>ACVS 移除动作策略分支，使用独立 checkpoint；TTC/LAR 只做前向推理。</td></tr>
+    <tr><td>优化器</td><td>VAM、ACVS 各自一个 AdamW</td><td>是</td><td>论文预训练/后训练全局 batch 12,288/384，lr=5e-5；官方 posttrain 配置亦为 AdamW、lr=5e-5、weight decay 1e-5。</td></tr>
+  </table>
+  <p class="foot">VAM 的「联合」是共享前向、共享损失和而非共享所有参数：动作与视频分支之间有单向可见性。ACVS 的「复用视频骨干」是复用架构/初始化并另训，部署时不共享 VAM 权重。RCS 与 LAR 都不更新任何参数。</p>
+</section>
+
+<section>
+  <h2>8. 结果数字</h2>
+  <table>
+    <tr><th>设置</th><th>结果</th><th>对照</th><th>来源</th></tr>
+    <tr><td>异构预训练 vs 仅机器人数据，零样本 Pen-to-holder</td><td>Clean 0.22→0.56；Cluttered 0.06→0.53；平均 0.14→<b>0.55</b></td><td>完整预训练用 Robot+UMI+Ego</td><td>论文 Table I</td></tr>
+    <tr><td>同一数据对照，监督微调（Supervised Fine-Tuning，SFT）Object-wipe-place</td><td>Clean 0.85→0.90；Cluttered 0.55→0.75；平均 0.70→<b>0.83</b></td><td>预训练后 SFT</td><td>论文 Table I</td></tr>
+    <tr><td>TTC 消融，两任务 single attempt，每项 20 次</td><td>w/o TTC 0.43；无分类器引导（Classifier-Free Guidance，CFG）0.20；动作一致性引导（Action Coherence Guidance，ACG）0.38；RCS 0.50；RCS+LAR <b>0.60</b></td><td>论文候选数 N=4；Tissue→Box 0.55→0.70，Pen→Box 0.30→0.50</td><td>论文 Table II</td></tr>
+    <tr><td>真机平均表现与任务数</td><td>论文报告在 Toolbox、School Bag、Faucet、Badminton 四类长程任务上平均成功率最高</td><td>对比 π0.5、Fast-WAM 等；任务均排除在预训练语料外</td><td>论文 §VII-A / Fig. 4</td></tr>
+    <tr><td>训练数据</td><td>约 <b>27.3K</b> 小时异构交互数据</td><td>真实遥操作 + UMI + 第一视角视频 + rollout/失败</td><td>论文 §I、Table I、附录 A.1</td></tr>
+    <tr><td>部署延迟</td><td>约 220 ms/查询（RTX 5090）；缓存文本约 180 ms；torch.compile 最低约 140 ms</td><td>标准 action-only 推理；主结果不用 torch.compile</td><td>论文附录 A.2、B</td></tr>
+  </table>
+  <p class="foot">论文 Figure 4 的逐任务柱状数值未在 HTML 正文中以表格给出，本页不臆造具体均值；可核实的是 Table I/II、数据规模和延迟。VAM 在全链路中的动作输出需反归一化并映射回具体动作空间，不能把不同 embodiment 的动作维混用。</p>
+</section>
+
+<section>
+  <h2>9. 坑与边界</h2>
+  <ul>
+    <li><b>VAM 与 ACVS 不是同一个网络：</b>VAM 有动作 DiT，ACVS 没有；官方分别加载权重并分别训练。ACVS 评估候选动作，不产生动作；VAM 不读取 ACVS 的回报来训练动作，除非通过测试时选择/重生成。</li>
+    <li><b>共享视频表征不等于权重双向共享：</b>VAM 中动作分支交叉注意视频特征，动作 loss 可更新视频分支；但视频 loss 不直接进入动作分支。别把「联合训练」写成两个分支完全对称。</li>
+    <li><b>无动作标签样本必须掩掉动作项：</b>UMI 风格数据、第一视角人类视频可提供视觉动力学，但没有可执行动作标签；动作 mask 写错会把视频数据当动作示范。</li>
+    <li><b>RCS 不是奖励或成功率：</b>它只衡量动作与条件动作流形的自洽程度；RCS 最高的候选仍可能失败。RCS 只是便宜筛子，不是任务完成概率。</li>
+    <li><b>ACVS 的文档实现与论文有控制流差异：</b>论文 Algorithm 1 用 S_RCS≥γ 提前返回，官方 <code>TauPolicyTTC.play</code> 用 <code>sim_refine</code> 布尔开关；后者在开关打开时对所有候选调用模拟器，没有比较 γ。<code>sim_refine_ths</code> 声明但未使用。</li>
+    <li><b>LAR 触发条件和执行候选都不同：</b>论文 Algorithm 1 用 J 最高者选未来并在评估段之后做 LAR；发布代码只在 J 最佳者小于 0 时重新查询 VAM，否则直接截短执行 RCS 最佳候选，而非 J 最佳候选。不要把「总是 LAR」或「正回报一定执行 J 最佳」当作官方默认行为。</li>
+    <li><b>N=4 不是硬编码默认：</b>论文 TTC 消融和官方示例客户端用 4 个候选，<code>TauPolicyTTC.play</code> 的形参默认是 1；<code>N_proposals=1</code> 走直接执行路径。评估结果要与候选数一起报告。</li>
+    <li><b>回报分支默认 detach 视频特征：</b>官方模拟器 reward 分支默认 <code>reward_detach_feat=True</code>；因此回报 loss 教的是回报头，不会通过它改善视频骨干。视频骨干由视频 loss 更新。若改这个开关，梯度边界就变了。</li>
+    <li><b>动作进入模拟器前要换统计量：</b>官方 TTC 先把 VAM 动作反归一化到 VAM 动作统计，再按 simulator 的均值/方差重新归一化；两套动作统计不同，直接喂会把动作条件缩放错。</li>
+    <li><b>网络动作长度 ≠ 执行长度：</b>论文真机执行 30 步 chunk；示例配置 <code>action_chunk=33</code>。部署只在回报峰值或执行预算处截短，不要求一次执行完整的 33 个动作 token。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>10. 证据级别、官方代码入口与差异</h2>
+  <table>
+    <tr><th>证据</th><th>核查结果</th></tr>
+    <tr><td>论文</td><td><a href="https://arxiv.org/abs/2606.01027">arXiv:2606.01027</a>；本页读取 HTML 全文，方法 §IV–VI、Eq.(1)–(11)、Table I–II、附录 A–B。</td></tr>
+    <tr><td>官方仓库</td><td><a href="https://github.com/sii-research/tau-0-wm">sii-research/tau-0-wm</a>，核查 commit <code>e03902a4a8e0cf89b681e89920784ae8ca7b4b3c</code>（2026-10-13）；README 标明 VAM、simulator 的权重/后训练/推理接口。</td></tr>
+    <tr><td>关键文件</td><td><a href="https://github.com/sii-research/tau-0-wm/blob/e03902a4a8e0cf89b681e89920784ae8ca7b4b3c/models/wan_2_2_models/transformers/model.py">model.py</a>（视频/动作分支与动作头）、<a href="https://github.com/sii-research/tau-0-wm/blob/e03902a4a8e0cf89b681e89920784ae8ca7b4b3c/models/wan_2_2_models/transformers/model_sim.py">model_sim.py</a>（ACVS 条件与回报分支）、<a href="https://github.com/sii-research/tau-0-wm/blob/e03902a4a8e0cf89b681e89920784ae8ca7b4b3c/models/wan_2_2_models/pipeline/textimage2video_ttc.py">textimage2video_ttc.py</a>（候选采样与 RCS）、<a href="https://github.com/sii-research/tau-0-wm/blob/e03902a4a8e0cf89b681e89920784ae8ca7b4b3c/web_infer_utils/posttrain_taco_play_withTTC/TauPolicyTTC.py">TauPolicyTTC.py</a>（TTC/LAR/截短）、<a href="https://github.com/sii-research/tau-0-wm/blob/e03902a4a8e0cf89b681e89920784ae8ca7b4b3c/utils/reward_utils.py">reward_utils.py</a>（稠密回报构造）。</td></tr>
+    <tr><td>权重/项目页</td><td>官方 README 指向 <a href="https://huggingface.co/sii-research/tau-0-wm">Hugging Face 权重</a> 与 <a href="https://tau0-wm.github.io/">项目页</a>；权重可取不等于 27.3K 小时预训练与三 embodiment 真机评测的全部条件可复现。</td></tr>
+    <tr><td>页面代码</td><td>重建级：按论文和官方接口重写，不保证逐行运行；RCS 的实际条件缓存与采样调度封装在官方 pipeline 中，页面以 <code>cache</code> 接口抽象。</td></tr>
+  </table>
+  <h3>论文与官方实现的差异/未知项</h3>
+  <table>
+    <tr><th>项目</th><th>论文</th><th>官方代码（commit e03902a）</th></tr>
+    <tr><td>RCS 阈值门控</td><td>Algorithm 1/§VI-B：若 S_RCS≥γ 直接返回，低于 γ 才调用 ACVS。</td><td><code>TauPolicyTTC.play</code> 以 <code>sim_refine</code> 为布尔开关；打开后对候选调用 sim pipeline，没有 γ 比较；<code>sim_refine_ths</code> 未被使用。</td></tr>
+    <tr><td>LAR 触发</td><td>Algorithm 1 在 ACVS 评估后返回 LAR(ẑ)，文本也描述低质量候选重生成。</td><td><code>TauPolicyTTC.py</code>：最佳模拟回报峰值 <0 时重查询 VAM，否则执行 RCS 最佳候选的截短前缀。</td></tr>
+    <tr><td>正回报时执行哪条</td><td>按 J 最高选出 j*，返回 LAR(ẑ^(j*))。</td><td>J 最佳者为正时仍执行 RCS 最佳候选；J 最佳者仅用于门控 LAR 和计算截短长度。论文与代码对“谁被选择”不一致。</td></tr>
+    <tr><td>候选数默认</td><td>TTC 消融“Unless otherwise specified”使用 4 个候选。</td><td><code>TauPolicyTTC.play</code> 默认 N_proposals=1；官方示例客户端用 N_proposals=4。</td></tr>
+    <tr><td>执行长度</td><td>真机实验用固定长度 30 步动作 chunk。</td><td>示例 TTC 配置 <code>chunk=9</code>、<code>action_chunk=33</code>，客户端传 <code>execution_step=30</code>；模型视界与执行长度分开。</td></tr>
+    <tr><td>回报/特征梯度</td><td>论文写联合训练视频与稠密回报。</td><td><code>model_sim.py</code> 的 reward 分支默认 <code>reward_detach_feat=True</code>，对视频特征 detach；因此回报 loss 不通过视频特征反传。</td></tr>
+    <tr><td>稠密回报尺度</td><td>论文只说明任务子阶段进展与 Monte Carlo 稠密监督，未给统一数值域。</td><td><code>example_dataset_sim.py</code> 示例用 <code>reward_gamma=0.9、rescale=False</code>，失败位置才填 −1；<code>reward_utils.py</code> 的重缩放只是可选项。不同数据实现需要对齐尺度。</td></tr>
+    <tr><td>未给数值</td><td>γ 的具体值、完整真机逐任务成功率表在正文中未以数值表列出。</td><td>γ 在当前发布推理中未实现；实际 TTC 结果由 <code>sim_refine</code> 与 N=4 等参数决定。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>11. 缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+    <tr><td>VAM</td><td>Video Action Model</td><td>视频动作模型</td></tr>
+    <tr><td>ACVS</td><td>Action-Conditioned Video Simulator</td><td>动作条件视频模拟器</td></tr>
+    <tr><td>TTC</td><td>Test-Time Computation</td><td>测试时计算</td></tr>
+    <tr><td>RCS</td><td>Re-denoising Consistency Score</td><td>重去噪一致性分数</td></tr>
+    <tr><td>LAR</td><td>Low-quality Action Rectification</td><td>低质量动作重生成</td></tr>
+    <tr><td>DiT</td><td>Diffusion Transformer</td><td>扩散 Transformer</td></tr>
+    <tr><td>VAE</td><td>Variational Autoencoder</td><td>变分自编码器</td></tr>
+    <tr><td>T5</td><td>Text-to-Text Transfer Transformer</td><td>文本到文本迁移 Transformer</td></tr>
+    <tr><td>UMI</td><td>Universal Manipulation Interface</td><td>通用操作接口</td></tr>
+    <tr><td>CFG</td><td>Classifier-Free Guidance</td><td>无分类器引导</td></tr>
+    <tr><td>ACG</td><td>Action Coherence Guidance</td><td>动作一致性引导</td></tr>
+    <tr><td>MSE</td><td>Mean Squared Error</td><td>均方误差</td></tr>
+    <tr><td>SFT</td><td>Supervised Fine-Tuning</td><td>监督微调</td></tr>
+    <tr><td>MLP</td><td>Multi-Layer Perceptron</td><td>多层感知机</td></tr>
+    <tr><td>AdaLN</td><td>Adaptive Layer Normalization</td><td>自适应层归一化</td></tr>
+  </table>
+  <p class="foot">返回 <a href="index.html">方法精读 Wiki 索引</a> ｜ 博客：<a href="../wam-rl-posttraining.html">具身模型的 RL 后训练实现版</a></p>
 </section>
 </div>
 </body>
