@@ -261,6 +261,21 @@
 </section>
 
 <section>
+  <h2>模型架构与角色（可学习模块与边界）</h2>
+  <p><b>Fast-WAM</b> 是世界-动作模型（World-Action Model，WAM）：它把“世界知识”学进训练期共训的视频专家，同时让动作专家在推理时只读首帧世界表征。下面把可学习网络、数据变换和掩码的职责分开；训练超参与配置见 §6.2，变量形状见 §9.1。</p>
+  <table>
+    <tr><th>组件</th><th>输入 → 输出（形状）</th><th>训练 / 冻结</th><th>角色与边界</th></tr>
+    <tr><td>Wan2.2-5B 视频 DiT（视频专家）</td><td>首帧干净 latent [B,48,1,28,56] + 8 帧未来带噪 latent [B,48,8,28,56]（token 共 [B,3528,3072]）+ T5/proprio cross-attention 上下文 → 视频速度（patch 序列，对应 latent [B,48,9,28,56]）</td><td>参与 Fast-WAM 联合训练并接收视频损失；本页与配置中没有“冻结视频骨干”的证据</td><td>世界建模分支。训练时预测未来帧；推理时不实例化未来视频 token，只编码首帧 [B,48,1,28,56] 给动作专家提供世界表征。不是冻结的环境模型。</td></tr>
+    <tr><td>1B action expert（动作 DiT）</td><td>带噪动作 [B,32,7]（32 个 action token）+ 动作流时间 + 首帧视频 K/V → 动作速度 [B,32,7]</td><td>参与联合训练并接收动作损失；隐藏宽 1024、30 层</td><td>动作分支。训练时也不能 attend 未来视频 token；推理时独立运行 10 步 Euler 去噪，不生成未来视频。它不是从视频生成器读取显式未来帧。</td></tr>
+    <tr><td>共享注意力 MoT（Mixture-of-Transformers）与掩码</td><td>3528 视频 token + 32 动作 token = 3560，mask [3560,3560] bool</td><td>随两条分支共同训练；mask 是固定数据/结构，不是参数</td><td>首帧是三组 token 的共享视觉锚点；未来视频只用于视频损失，动作 token 对未来的可见性始终为 False。这保证删除推理期未来分支不改变动作条件分布。</td></tr>
+    <tr><td>T5 文本编码 + proprio 投影</td><td>T5 文本 token ≤128 → [B,128,4096]；proprio [B,8] 经 Linear 追加 1 个 token → context [B,129,4096]</td><td>作为 cross-attention 条件；页面/配置未单独说明 T5 是否参与微调</td><td>语言/本体条件，不是动作网络。proprio token 是官方代码事实、论文正文未提；T5 token 与动作 token 分属不同序列/注意力路径。</td></tr>
+    <tr><td>Wan2.2 VAE 与 flow scheduler</td><td>video [B,3,33,224,448] → latent [B,48,9,28,56]；scheduler 负责 add_noise / training_target / 推理 step 的时间约定</td><td>数据编解码与流时间工具；本页未给 VAE 的冻结/训练状态，scheduler 无独立损失</td><td>不是策略或世界专家；它们决定“加噪到哪一步”和“速度目标是什么”，不能把加噪当成可学习层。</td></tr>
+    <tr><td>Fast-WAM-Joint / IDM / w.o. co-train</td><td>三种控制/推理对照：联合去噪 / 先未来后动作 / 去掉视频损失</td><td>对照实验结构，不是主 Fast-WAM 推理图的一部分</td><td>用来分离“视频共训收益”与“推理时未来生成收益”；主模型仍是训练共训、推理删未来分支。</td></tr>
+  </table>
+  <p class="foot">形状取自 §6.2 的官方配置与 §9.1 变量表；video latent 与 token 数对应 9 帧 ×（28×56 / 2×2 patch）= 3528 个视频 token。论文/页面没有把视频专家列成冻结模块，因此这里把“共训”作为事实而不是把视频骨干当成环境。</p>
+</section>
+
+<section>
   <h2>7. 关键公式：一条插值 + 一条速度场 + 两个损失</h2>
   <div class="eq">y<sub>t</sub> = (1 − t)·y + t·ε,&nbsp;&nbsp; ε ~ N(0, I),&nbsp; t ∈ (0, 1)</div>
   <div class="eq">L<sub>FM</sub>(y) = E[ ‖ f<sub>θ</sub>(y<sub>t</sub>, t, o, l) − (ε − y) ‖<sub>2</sub><sup>2</sup> ]</div>
@@ -345,43 +360,88 @@
     <tr><td><code>latents_action</code>（推理）</td><td>[1, 32, 7]</td><td>从纯噪声出发，10 步去噪后就是动作块</td><td>L1027-1032</td></tr>
   </table>
 
-  <h3>9.2 训练一步（带物理意义注释）</h3>
-  <pre><code><span class="c"># 出处：src/fastwam/models/wan22/fastwam.py，training_loss()；行号为官方 main 分支</span>
-noise_video = randn_like(input_latents)              <span class="c"># 未来的“另一种可能”，作为回归目标的方向</span>
-t_v = video_scheduler.sample_training_t(...)         <span class="c"># logit-normal 采样：偏向中间噪声段（最难学的部分）</span>
-latents = video_scheduler.add_noise(input_latents, noise_video, t_v)   <span class="c"># y_t = (1-t)y + t*eps</span>
-target_video = video_scheduler.training_target(...)  <span class="c"># eps - y：预测“往噪声方向走的速度”</span>
-<span class="k">if</span> first_frame_latents <span class="k">is not</span> empty:
-    latents[:, :, 0:1] = first_frame_latents         <span class="c"># 首帧写回干净值：它是条件，不是要预测的东西</span>
+  <h3>9.2 完整调用链（训练→推理→main，单块）</h3>
+  <pre><code>import torch
+import torch.nn.functional as F
 
-noise_action = randn_like(action)                    <span class="c"># 动作同样走 flow matching（不是 DDPM 的离散步）</span>
-t_a = action_scheduler.sample_training_t(...)
-noisy_action = action_scheduler.add_noise(action, noise_action, t_a)
-target_action = action_scheduler.training_target(action, noise_action, t_a)
+# 输入：model（VAE、T5、视频/动作 DiT、MoT）、batch（video [B,3,33,224,448]、action [B,32,7]、
+#         proprio [B,8]、prompt token）、cfg（权重、设备、步数）；输出：联合训练标量 loss
+# 为什么：视频未来帧共训让共享注意力学到“动作会带来什么变化”，而动作分支在未来不可见的条件下学会动作
+# 用途：Stage 1 训练一步；函数封装按官方 training_loss 的调用顺序重排，不是逐行源码
+def training_loss(model, batch, cfg):
+    video_latents = model.vae.encode(batch.video)          # [B,48,9,28,56]
+    first_frame = video_latents[:, :, :1]                  # [B,48,1,28,56]；当前世界的干净锚点
+    action = batch.action                                  # [B,32,7]
+    noise_v = torch.randn_like(video_latents)              # [B,48,9,28,56]
+    t_v = model.video_scheduler.sample_training_t(video_latents)
+    latent_noisy = model.video_scheduler.add_noise(video_latents, noise_v, t_v)
+    latent_noisy[:, :, :1] = first_frame                   # 首帧写回干净：条件不是重建目标
+    target_v = model.video_scheduler.training_target(video_latents, noise_v, t_v)
+    noise_a = torch.randn_like(action)                     # [B,32,7]
+    t_a = model.action_scheduler.sample_training_t(action)
+    action_noisy = model.action_scheduler.add_noise(action, noise_a, t_a)
+    target_a = model.action_scheduler.training_target(action, noise_a, t_a)
+    context = model.encode_text(batch.prompt)              # [B,128,4096]
+    context = model.append_proprio(context, batch.proprio) # [B,129,4096]
+    mask = model.build_mot_attention_mask(cfg)             # [3560,3560] bool；接口按官方主函数封装
+    pred_v, pred_a = model.joint_denoise(latent_noisy, action_noisy, t_v, t_a, context, mask)
+    pred_v = pred_v[:, :, 1:]                              # 只监督未来 8 帧，[B,48,8,28,56]
+    target_v = target_v[:, :, 1:]
+    loss_v = F.mse_loss(pred_v, target_v)                  # flow-matching MSE；pad mask 省略
+    loss_a = F.mse_loss(pred_a, target_a)                  # [B,32,7] 的 flow-matching MSE
+    return cfg.lambda_video * loss_v + cfg.lambda_action * loss_a  # 官方默认 λ=1.0/1.0
 
-attention_mask = build_mot_attention_mask(...)       <span class="c"># 关键：动作 → 未来视频 的位一直保持 False</span>
-pred_video, pred_action = joint_denoise_core(latents, noisy_action, ..., attention_mask)
+# 输入：model、observation（首帧 image [1,3,H,W]、proprio [1,8]、instruction）、cfg
+# 输出：action_latents [1,32,7]；为什么：推理只保留首帧世界表征，未来视频 token 故意不实例化
+# 用途：部署时动作专家 10 步 Euler 去噪；视频专家只做一次首帧前向并给动作专家 K/V cache
+def infer_action(model, observation, cfg):
+    action = torch.randn(1, cfg.action_horizon, cfg.action_dim, device=cfg.device)  # [1,32,7]
+    first_latent = model.vae.encode(observation.image)     # [1,48,1,28,56]
+    context = model.encode_text(observation.instruction)   # [1,128,4096]
+    context = model.append_proprio(context, observation.proprio)  # [1,129,4096]
+    video_tokens = model.video_expert.prepare(first_latent, timestep=0)  # [1,392,3072]；t=0=clean
+    cache_k, cache_v = model.mot.prefill_video_cache(video_tokens, context=context)
+    schedule = model.action_scheduler.build_inference_schedule(steps=cfg.num_inference_steps)
+    for step_t, step_delta in schedule:                   # 官方部署 10 步，CFG=1.0
+        pred = model.action_expert_with_video_cache(action, step_t, cache_k, cache_v)
+        action = model.action_scheduler.step(pred, step_delta, action)  # Euler 反方向积分
+    return action                                         # [1,32,7]；部署每 8 步重规划一次
 
-<span class="k">if</span> first_frame_latents <span class="k">is not</span> empty:
-    pred_video   = pred_video[:, :, 1:]              <span class="c"># 视频损失只算未来 8 帧（不重建“现在”）</span>
-    target_video = target_video[:, :, 1:]
-loss_video  = weighted_mse(pred_video, target_video) <span class="c"># 未来画面对不对：世界模型的监督</span>
-loss_action = weighted_mse(pred_action, target_action)  <span class="c"># 动作对不对：策略的监督</span>
-loss_total  = 1.0 * loss_video + 1.0 * loss_action   <span class="c"># 论文的 lambda：配置里两个都是 1.0</span></code></pre>
-  <p class="foot">读法：这段代码解释了“为什么删推理分支不掉点”——动作 token 在<b>训练时</b>就已经看不到未来 token，所以推理时把未来 token 整组拿掉，改变的只是计算量，不是动作的条件分布。</p>
+# 输入：cfg 与外部工厂；输出：训练后在一次真实观测上的动作块
+# 为什么：把训练目标（视频+动作）与部署图（只动作）放进同一入口，明确梯度只存在于训练循环
+# 用途：示例调用；完整 train_loader、VAE/T5 预处理与 pad 掩码由仓库外围提供
+def main():
+    cfg = load_config()                                   # lr/wd/cosine/λ/步数、10 步推理
+    model = build_fastwam(cfg)                            # Wan2.2-5B 视频 DiT + 1B 动作专家
+    opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.wd)
+    for batch in train_loader(cfg):                       # LIBERO 20k / RoboTwin 30k / 真机 30k 步
+        loss = training_loss(model, batch, cfg)
+        opt.zero_grad()
+        loss.backward()                                   # 视频与动作损失同一次 backward
+        torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+        opt.step()
+    model.eval()
+    with torch.no_grad():
+        action = infer_action(model, load_deployment_observation(cfg), cfg)
+    return action
 
-  <h3>9.3 推理一次（190ms 的构成）</h3>
-  <pre><code><span class="c"># 出处：同文件 infer_action()，L979-1159；部署超参见 experiments/robotwin/fastwam_policy/deploy_policy.yml</span>
-latents_action = randn(1, action_horizon, 7)        <span class="c"># 32 步动作，从纯噪声起步</span>
-first_frame_latents = vae.encode(input_image)       <span class="c"># 只有 1 帧：这一步决定了“没有视频去噪”</span>
-video_tokens = video_expert.prepare(first_frame_latents, timestep=0)   <span class="c"># t=0：把首帧当 clean 条件</span>
-cache_k, cache_v = mot.prefill_video_cache(video_tokens, ...)         <span class="c"># 视频分支只跑这一次前向</span>
-<span class="k">for</span> step_t, step_delta <span class="k">in</span> action_scheduler.build_inference_schedule(steps=10):
-    pred = action_expert_with_video_cache(latents_action, step_t, cache_k, cache_v)
-    <span class="c"># ^ 每步只跑 1B 动作专家 + 对视频 KV cache 的 cross-attention</span>
-    latents_action = action_scheduler.step(pred, step_delta, latents_action)
-<span class="k">return</span> latents_action                                <span class="c"># [1,32,7] 动作块 → 部署时每 8 步重规划一次</span></code></pre>
-  <p class="foot">物理意义：190ms ≈ “1 帧视频编码 + 10 次 1B 专家去噪”；对照组 IDM 的 810ms ≈ “9 帧视频逐步去噪 + 同样的动作去噪”。这 4 倍差距不是工程优化，而是<b>把未来视频生成的整段计算删掉</b>的结构性收益。</p>
+main()
+</code></pre>
+  <p class="foot">读法：训练块把视频/动作两路损失一起 backward；推理块只编码首帧，动作专家用其 K/V cache 跑 10 步去噪（190ms ≈ 1 帧视频编码 + 10 次 1B 专家去噪；IDM 的 810ms 则包含 9 帧未来生成）。这里的函数是围绕官方 <code>training_loss</code>/<code>infer_action</code> 的封装，省略了仓库里的 pad mask、异常检查与外围预处理；pad 掩码不等同于“未来不可见”的注意力掩码。</p>
+  <p class="foot">代码标注：<code>build_mot_attention_mask</code> 的具体签名、<code>train_loader</code>、<code>build_fastwam</code> 与 <code>load_config</code> 是外部接口；本页只重排官方片段展示调用关系，不声称逐行复现官方训练器。</p>
+</section>
+
+<section>
+  <h2>更新与梯度边界（训练共训 vs 推理删分支）</h2>
+  <table>
+    <tr><th>阶段 / 对象</th><th>损失或信号</th><th>更新 / 冻结与优化器归属</th><th>梯度边界 / 未知项</th></tr>
+    <tr><td>Stage 1：视频专家</td><td>未来 8 帧的 flow-matching MSE：目标为 ε−y，首帧裁出损失（§7、Eq.5–6/9）</td><td>与动作专家一起做 Fast-WAM 联合训练；AdamW lr 1e-4、wd .01、cosine、混合精度、梯度裁剪 1.0（§6.2，任务步数 LIBERO 20k / RoboTwin 30k / 真机 30k）</td><td>首帧作为干净条件不重建；未来 token 只由视频损失监督。页面与配置没有显示视频分支被冻结。视频损失与动作损失相加并在同一次 backward 中回传；共享注意力相关的参数是否产生跨分支梯度耦合，论文未逐参数列出。</td></tr>
+    <tr><td>Stage 1：动作专家</td><td>32 步动作的 flow-matching MSE：目标 ε−y（独立采样 t_a）</td><td>同一联合训练图、同一 optimizer；1B action DiT 从零/适配初始化</td><td>动作 token 看首帧和动作内部，不能看未来视频（mask[action,future]=False）。因此视频损失不通过“未来视频→动作”路径改变动作分布；但两路共享的参数仍可能同时收到两个损失，不能把两路当成两个独立 optimizer。</td></tr>
+    <tr><td>Stage 1：loss 权重</td><td>λ_video·L_video + λ_action·L_action；论文只写 λ 未给数值，官方 config 默认二者 1.0</td><td>在同一 backward 里相加；页面未给论文数值，所以不能把 1.0 冒充论文设定</td><td>两个任务数据的 pad mask/异常检查在官方代码中有，本页为聚焦主干省略；评估只报一个目标 run，未做跨 seed 方差。</td></tr>
+    <tr><td>Stage 2：推理（无梯度）</td><td>无训练损失；首帧编码 1 次 + 动作 10 步去噪</td><td>仅前向；不实例化未来视频 token；视频专家只提供首帧 K/V cache，动作专家（约 1B）运行 10 步</td><td>未来分支删除后动作专家的输入分布不变，因为训练时它本来也看不到未来；这是结构保证而非“蒸馏”或推理时近似。190ms 是单卡 5090D V2、bf16、10 步、CFG=1.0 的测量。</td></tr>
+    <tr><td>数据变换：VAE / T5 / scheduler</td><td>VAE 编解码、T5 文本编码、proprio 投影、流加噪/积分</td><td>没有独立目标；优化器更新的是 Fast-WAM 的两条网络分支</td><td>本页未给 VAE/T5 的冻结状态；它们是条件/表示变换，不是可把梯度从动作损失回传到视频未来的路径。IDM 对照的 p=0.5 未来视频加噪是训练对照设置，不是主 Fast-WAM。</td></tr>
+  </table>
+  <p class="foot">论文未给：λ 的数值（代码默认 1.0）、VAE/T5 的冻结状态、训练总 GPU 小时与真机数据规模（60h 为页面/论文收集量）、真机精度与完成时间的数值表；“训练共训、推理删未来”有官方代码与三个对照变体支持，但页面没有把它当成跨任务通用的定理。</p>
 </section>
 
 <section>
@@ -441,6 +501,23 @@ cache_k, cache_v = mot.prefill_video_cache(video_tokens, ...)         <span clas
     <figcaption style="font-size:13px;color:#5b6a79;margin-top:6px"><b>原文 caption：</b>Figure 3: Real-world towel-folding task on the Galaxea R1 Lite platform. Folding a deformable object requires long-horizon planning and precise closed-loop manipulation, making it a challenging benchmark for evaluating both task success and execution efficiency.<br><b>中文一句话：</b>真机毛巾折叠：长程可变形物体操作</figcaption>
   </figure>
 </section>
+<section>
+  <h2>缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+    <tr><td>WAM</td><td>World-Action Model</td><td>世界-动作模型</td></tr>
+    <tr><td>DiT</td><td>Diffusion Transformer</td><td>扩散 Transformer</td></tr>
+    <tr><td>MoT</td><td>Mixture-of-Transformers</td><td>混合 Transformer</td></tr>
+    <tr><td>VAE</td><td>Variational Autoencoder</td><td>变分自编码器</td></tr>
+    <tr><td>T5</td><td>Text-to-Text Transfer Transformer</td><td>文本到文本迁移 Transformer</td></tr>
+    <tr><td>CFG</td><td>Classifier-Free Guidance</td><td>无分类器引导</td></tr>
+    <tr><td>MSE</td><td>Mean Squared Error</td><td>均方误差</td></tr>
+    <tr><td>EEF</td><td>End-Effector</td><td>末端执行器</td></tr>
+    <tr><td>DDPM</td><td>Denoising Diffusion Probabilistic Model</td><td>去噪扩散概率模型</td></tr>
+    <tr><td>IDM</td><td>（论文对照变体名；页面未给展开）</td><td>先想象未来再生成动作的对照</td></tr>
+  </table>
+</section>
+
 <p class="foot">参考：<a href="https://arxiv.org/abs/2603.16666">arXiv:2603.16666</a> ｜ <a href="https://yuantianyuan01.github.io/FastWAM/">项目页</a> ｜ <a href="https://github.com/yuantianyuan01/FastWAM">代码</a> ｜ 返回 <a href="index.html">wiki 索引</a> ｜ <a href="../s2-s1-s0-stack/">S2→S1→S0 指南</a></p>
 </section>
 

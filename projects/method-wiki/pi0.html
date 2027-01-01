@@ -224,6 +224,21 @@
 </section>
 
 <section>
+  <h2>模型架构与角色（模块与更新边界汇总）</h2>
+  <p>π0 与 π0.5 共用“PaliGemma 视觉语言骨干 + 动作专家”的双专家骨架；π0.5 在状态表示、时间注入和动作表示上做了三处改动。这里只列可学习模块与推理缓存，训练阶段和损失见后面的“更新与梯度边界”。</p>
+  <table>
+    <tr><th>组件</th><th>输入 → 输出（形状）</th><th>训练 / 冻结</th><th>角色与边界</th></tr>
+    <tr><td>PaliGemma VLM 骨干（3B）</td><td>多路相机图像 patch + 语言 token（+ π0.5 离散状态文本 token）→ prefix hidden states [b,S_prefix,2048] 及 K/V cache</td><td>π0 的 flow 训练与 π0.5 的两阶段训练都由论文/页面描述为更新模型；页面未给出“冻结 VLM”的标志；优化器/学习率/冻结细节未公开</td><td>视觉-语言理解与世界上下文；每步观测只需前向一次。它不直接输出 50 步动作，而是把世界条件交给 action expert。</td></tr>
+    <tr><td>动作专家（约 300M，width 1024）</td><td>状态/动作 suffix token（π0：1 个连续状态 token + 50 个带噪动作 token）→ 动作速度 v_t [b,50,32]；π0 宽 1024、mlp 4096</td><td>与 VLM 一同由 flow loss 训练（π0）；π0.5 后训练阶段加入/更新，80k 步、α=10；没有页面证据表明它被冻结</td><td>只在 self-attention 中与 VLM 交互；从零初始化（π0 论文），比 VLM 小以便在 10 步去噪中反复运行。它生成连续动作块，不是单独的高层任务规划器。</td></tr>
+    <tr><td>π0.5 FAST 离散动作分支 / 状态与时间注入</td><td>π0.5 预训练把动作映射为离散文本 token（α=0，280k 步）；状态离散为文本；时间 τ 用独立 MLP + adaRMSNorm 注入动作专家各层</td><td>FAST/离散分支用于第一阶段；flow action expert 在 80k 步后训练加入（α=10）；两种动作表示相互 mask，避免泄漏</td><td>不是另一个独立机器人策略：离散与连续分支是同一模型的训练/推理形态；推理时最终用 flow action expert 的连续动作块。</td></tr>
+    <tr><td>Prefix / suffix 注意力与 KV cache</td><td>prefix：图像+语言（+状态）token；suffix：状态 token + 带噪动作 token；prefix 块不看向后块，动作块内部双向</td><td>结构/掩码，无独立参数；缓存随观测更新</td><td>图像与语言保持与预训练分布一致；π0.5 用注意力矩阵隔离离散与连续动作表示。推理时 3B prefix 前向只做一次，10 步循环只跑 300M action expert。</td></tr>
+    <tr><td>Conditional flow matching 与 Euler 推理器</td><td>训练：采样噪声 ε、τ∈(0.001,0.999]，构造 x_τ=τε+(1−τ)a，网络回归 v_t；推理：从噪声沿 −1/50 等步长积分 10 步</td><td>训练/推理算法，不是可学习模块；论文未给优化器/学习率/batch；τ 的 Beta(1.5,1) 强调高噪声端</td><td>π0 的连续动作生成器；τ 必须区分论文（0=噪声、1=动作）与 openpi 代码（t=1=噪声、t=0=动作）的相反约定。动作块 H=50（论文还出现 H=49 的表述矛盾）。</td></tr>
+    <tr><td>π0.5 分层推理</td><td>高层 VLM 生成子任务文本；低层 action expert 结合腕/前向相机输出动作块</td><td>同一权重的不同推理用法；不是额外可训练网络</td><td>高层可看四相机、低频；低层看腕/前向相机、50Hz 控制。与“低层动作专家只做 flow”不冲突。</td></tr>
+  </table>
+  <p class="foot">VLM（视觉语言模型）、VLA（视觉-语言-动作）和 KV（键值）首次在本节展开；PaliGemma/Gemma/FAST 为模型或方法名。论文/页面没有把 π0 的 VLM 或 action expert 标为冻结，因此不能把两者当成一个冻结特征提取器加一个在线头。</p>
+</section>
+
+<section>
   <h2>8. 流程图（输入/输出、频率、张量形状）</h2>
   <div class="svgbox">
   <svg viewBox="0 0 1000 620" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei, Segoe UI, sans-serif">
@@ -422,47 +437,82 @@
     <tr><td><code>kv_cache</code></td><td>prefix 的 K/V</td><td>10 步去噪复用的缓存：省掉 9 次 prefix 前向</td><td>pi0.py:237</td></tr>
   </table>
 
-  <h3>11.2 训练一步（openpi <code>compute_loss</code>，pi0.py:189–214）</h3>
-  <pre><code><span class="c"># 出处：src/openpi/models/pi0.py L192–L214（openpi main）；注释为本页所加</span>
-observation = _model.preprocess_observation(preprocess_rng, observation, train=train)
-noise = jax.random.normal(noise_rng, actions.shape)     <span class="c"># 同形状高斯噪声：flow 的起点端</span>
-time = jax.random.beta(time_rng, 1.5, 1, batch_shape) * 0.999 + 0.001
-                                                        <span class="c"># p(τ)=Beta(·;1.5,1) 截断到 (0.001,1)：偏大噪声端采样</span>
-x_t = time * noise + (1 - time) * actions               <span class="c"># 线性插值：t=1 纯噪声、t=0 示教动作（与论文 τ 互补）</span>
-u_t = noise - actions                                   <span class="c"># 目标速度场：从动作指向噪声的反方向</span>
+  <h3>11.2 完整调用链（flow 训练→10 步推理→main，单块）</h3>
+  <pre><code>import jax
+import jax.numpy as jnp
 
-prefix_tokens, prefix_mask, prefix_ar_mask = self.embed_prefix(observation)
-                                                        <span class="c"># 图像 patch + 语言：走 3B VLM，每步观测只算一次</span>
-suffix_tokens, suffix_mask, ar_mask, adarms_cond = self.embed_suffix(observation, x_t, time)
-                                                        <span class="c"># 状态 1 token + 动作 50 token，宽度 1024；τ 经 MLP 注入</span>
-(prefix_out, suffix_out), _ = self.PaliGemma.llm([prefix_tokens, suffix_tokens], mask=attn_mask, ...)
-                                                        <span class="c"># 一次大前向：两个专家只通过 self-attention 交互</span>
-v_t = self.action_out_proj(suffix_out[:, -self.action_horizon:])
-                                                        <span class="c"># 只取最后 50 个槽 → 投影回动作维度 32</span>
-return jnp.mean(jnp.square(v_t - u_t), axis=-1)         <span class="c"># 逐样本 MSE：这就是论文式 (1) 的第二项</span></code></pre>
+# 输入：model（PaliGemma/π0 或 π0.5 配置）、observation、actions [b,50,32]、preprocess/noise/time rng、train 标志
+# 输出：每个 batch 样本的 flow-matching MSE [b]；为什么：在动作上去噪，梯度让动作专家学会从多模态条件预测速度
+# 用途：π0 flow 训练与 π0.5 α=10 后训练的一步；π0.5 的 α=0 离散阶段另走自回归损失（见更新表）
+def compute_loss(model, observation, actions, preprocessing_rng, noise_rng, time_rng, train=True):
+    observation = model.preprocess_observation(preprocessing_rng, observation, train=train)
+    b = actions.shape[0]
+    noise = jax.random.normal(noise_rng, actions.shape)          # [b,50,32]
+    time = jax.random.beta(time_rng, 1.5, 1.0, (b,)) * 0.999 + 0.001  # [b]，偏大噪声端
+    time_e = time[:, None, None]                                 # [b,1,1]
+    x_t = time_e * noise + (1.0 - time_e) * actions             # [b,50,32]；代码 t=1 为噪声
+    u_t = noise - actions                                        # [b,50,32]；从动作指向噪声
+    prefix_tokens, prefix_mask, prefix_ar_mask = model.embed_prefix(observation)
+    suffix_tokens, suffix_mask, ar_mask, adarms_cond = model.embed_suffix(observation, x_t, time)
+    attn_mask = make_attn_mask(prefix_mask, suffix_mask, ar_mask, prefix_ar_mask)
+    (_, suffix_out), _ = model.PaliGemma.llm([prefix_tokens, suffix_tokens], mask=attn_mask,
+                                             adarms_cond=adarms_cond)
+    v_t = model.action_out_proj(suffix_out[:, -model.action_horizon:])  # [b,50,32]
+    return jnp.mean(jnp.square(v_t - u_t), axis=-1)              # 对动作维与 horizon 求均值；[b]
 
-  <h3>11.3 推理（openpi <code>sample_actions</code>，pi0.py:217–279）</h3>
-  <pre><code><span class="c"># 出处：src/openpi/models/pi0.py L217–L279（openpi main）；注释为本页所加</span>
-dt = -1.0 / num_steps                                   <span class="c"># num_steps=10 → dt=-0.1：从 t=1（噪声）走向 t=0（动作）</span>
-noise = jax.random.normal(rng, (batch_size, self.action_horizon, self.action_dim))
-                                                        <span class="c"># (b, 50, 32)：每个控制周期重新从噪声起步</span>
+# 输入：model、observation、x_t [b,50,32]、time [b]、prefix KV cache、Euler 步长 dt
+# 输出：下一 x_t [b,50,32]、下一 time [b]；为什么：每一步只重算动作专家的 suffix，VLM prefix 的 K/V 复用
+# 用途：π0/π0.5 flow 采样的 Euler 更新；action_velocity 是 openpi 缓存前向的接口封装
+def denoise_step(model, observation, x_t, time, kv_cache, dt):
+    v_t = model.action_velocity(observation, x_t, time, kv_cache)  # [b,50,32]；action expert 输出
+    return x_t + dt * v_t, time + dt                              # 论文代码约定 t 从 1 走向 0
 
-_, kv_cache = self.PaliGemma.llm([prefix_tokens, None], mask=prefix_attn_mask, positions=positions)
-                                                        <span class="c"># 只前向一次 prefix 并缓存 K/V：3B 部分不进 10 步循环</span>
+# 输入：model、observation、JAX rng、推理步数 num_steps（默认 10）；输出：动作块 x_0 [1,50,32]
+# 为什么：只在噪声空间积分 10 步，动作专家每步很小；prefix 只前向一次并缓存 K/V
+# 用途：部署/评测；openpi 用 while_loop 直到 t≈0，代码 t=1→0 与论文 τ=0→1 互补
+def sample_actions(model, observation, rng, num_steps):
+    dt = -1.0 / num_steps                                         # 10 步 → -0.1
+    x_t = jax.random.normal(rng, (1, model.action_horizon, model.action_dim))  # [1,50,32]
+    time = jnp.ones((1,))                                         # [1]；从噪声端 t=1 开始
+    kv_cache = model.prefill_prefix(observation)                  # prefix 3B 只前向一次
+    def body(carry):
+        x_now, t_now = carry
+        return denoise_step(model, observation, x_now, t_now, kv_cache, dt)
+    x_0, _ = jax.lax.while_loop(lambda carry: jnp.all(carry[1] &gt;= -dt / 2.0), body, (x_t, time))
+    return x_0                                                    # [1,50,32]
 
-<span class="k">def</span> step(carry):
-    x_t, time = carry
-    suffix_tokens, ... = self.embed_suffix(observation, x_t, time)
-                                                        <span class="c"># 每步重算 80M 专家的输入嵌入（含 τ 调制）</span>
-    (prefix_out, suffix_out), _ = self.PaliGemma.llm([None, suffix_tokens], mask=full_attn_mask,
-                                                    kv_cache=kv_cache, ...)
-                                                        <span class="c"># 只跑 suffix：开销 = 27ms / 10 步（论文 Table I）</span>
-    v_t = self.action_out_proj(suffix_out[:, -self.action_horizon:])
-    <span class="k">return</span> x_t + dt * v_t, time + dt                  <span class="c"># Euler：A ← A + δ·v（论文式 2）</span>
+# 输入：cfg 与数据/模型工厂；输出：一次推理动作块（训练后的 model 状态）
+# 为什么：把 flow loss 的训练入口与 10 步缓存采样入口放在同一调用链，便于核对形状与梯度边界
+# 用途：示例；优化器/lr/batch 论文未给，π0.5 的 α=0 离散预训练与分层高层推理不在本 flow 函数内
+def main():
+    cfg = load_config()
+    model = build_pi0(cfg)                                       # π0 或 π0.5；含 VLM + action expert
+    train_state = init_train_state(model, cfg)                   # 优化器状态未公开，作为外部接口
+    for batch in train_loader(cfg):
+        loss = compute_loss(model, batch.observation, batch.actions,
+                            batch.rng_preprocess, batch.rng_noise, batch.rng_time, train=True)
+        train_state = update_train_state(train_state, loss.mean())
+    action = sample_actions(model, load_deployment_observation(cfg),
+                            jax.random.PRNGKey(0), cfg.num_inference_steps)
+    return action
 
-x_0, _ = jax.lax.while_loop(<span class="k">lambda</span> c: c[1] &gt;= -dt / 2, step, (noise, 1.0))
-                                                        <span class="c"># 循环到 t≈0：10 步后得到动作块</span></code></pre>
-  <p class="foot">为什么 <code>kv_cache</code> 是性能关键：prefix 3B 前向 32 ms 只做一次，10 步循环里只跑 300M 专家（合计 27 ms）。若不做缓存，10 步 × 32 ms = 320 ms，50Hz 部署直接不可行——这就是论文说「inference can be implemented efficiently by caching the attention keys and values for the prefix」的实际含义。</p>
+main()
+</code></pre>
+  <p class="foot">函数封装对应 openpi 的 <code>compute_loss</code>（pi0.py:189–214）与 <code>sample_actions</code>（pi0.py:217–279）：<code>compute_loss</code> 保留同一 VLM/action-expert 前向中的两个速度场目标；<code>denoise_step</code>/<code>sample_actions</code> 把 prefix 缓存后的 action-expert 步骤抽成可检查的 Euler 更新。<code>model.action_velocity</code> 与 <code>model.prefill_prefix</code> 是围绕 openpi 的 PaliGemma.llm 前缀/后缀调用和 KV cache 的接口封装；官方实现内部的空 suffix 占位/具体参数名未在页面逐行抄出。</p>
+  <p class="foot">边界：π0 的 700k flow 训练与 π0.5 的 α=0 离散 280k 步、α=10 flow 80k 步不是同一个损失/同一个阶段；本题代码只展开 flow 路径，π0.5 的 FAST 离散阶段、adaRMSNorm 时间注入和先高层后低层的推理在 π0.5 训练/部署节说明。论文未给优化器、学习率、batch、VLM 是否冻结；代码中的 <code>init_train_state</code>、<code>update_train_state</code> 与数据加载为外部接口，不冒充官方训练器。</p>
+</section>
+
+<section>
+  <h2>更新与梯度边界（π0 与 π0.5 的两/三阶段）</h2>
+  <table>
+    <tr><th>阶段 / 对象</th><th>损失或信号</th><th>更新 / 冻结与优化器归属</th><th>梯度边界 / 未知项</th></tr>
+    <tr><td>Stage 1：π0 flow 训练</td><td>条件 flow matching MSE（Eq.1 第二项）：v_t 回归噪声−动作；τ 按 Beta((s−τ)/s;1.5,1) 采样，s=.999</td><td>VLM 与 action expert 在同一前向中通过 self-attention 交互；页面未显示任一专家被冻结。论文主模型 700k 步，后训练数据 5–100h/任务；优化器/lr/batch/GPU 小时未给</td><td>动作 loss 回传到 action expert，并通过共享 self-attention 到 VLM 的相应参数；前缀的 K/V 在推理时缓存，训练时不能把缓存当作无梯度常量。首帧/图像/语言是条件，不是动作标签；动作块 H=50、动作维论文 18 / 代码 32。</td></tr>
+    <tr><td>Stage 2：π0.5 离散预训练</td><td>α=0：把动作映射为 FAST 离散文本 token，按标准 VLM 自回归目标训练，280k 梯度步</td><td>此时没有连续 action expert 的 flow 损失贡献（论文说先作为标准 VLM 预训练，后训练再加 action expert）</td><td>这是离散动作 token 的 next-token 监督，不是 flow MSE；状态被离散为文本 token，进入语言通道。FAST 词表/离散损失的完整实现与优化器超参未公开。</td></tr>
+    <tr><td>Stage 3：π0.5 flow 后训练</td><td>α=10：加入动作专家的连续 flow matching，80k 步；状态保持在语言通道，时间用独立 MLP + adaRMSNorm 注入，FAST 与连续动作表示互相 mask</td><td>action expert 在第二阶段新增/训练（从零或按配置初始化，页面未给全部冻结表）；VLM 是否冻结未由页面给出；后训练数据含 MM/ME/CE/HL/WD/VI 异构混合</td><td>flow 梯度只回连续动作专家与其允许交互的 prefix 参数；离散 FAST 分支与连续分支不能互相 attend，避免把一种动作表示的信息泄漏给另一种。论文未给 α 之外的损失权重、batch、lr、优化器与训练总时长。</td></tr>
+    <tr><td>Stage 4：推理（无梯度）</td><td>无训练目标；prefix 只前向一次，action expert 10 步 Euler</td><td>仅前向；KV cache 只保存 prefix 的 K/V，动作专家每步重算 suffix</td><td>推理 10 步循环不做参数更新；prefix 缓存省掉 9 次 3B 前向。π0 的开环执行每 0.5s / 16或25步重规划，不做 temporal ensembling；这是部署策略，不是额外损失。π0.5 的先高层子任务再低层动作是同一权重的分阶段推理。</td></tr>
+    <tr><td>数据与归一化</td><td>π0：9.1% 开源 + 903M 自有时间步、n^0.43 重加权、零填充到 18 维；π0.5：MM/ME/CE/HL/WD/VI，动作按各数据集 1%/99% 分位数归一</td><td>数据/归一化不是网络参数；π0.5 的异构训练数据共同进入预训练/后训练</td><td>论文/页面没有 optimizer、lr、batch、weight decay、warmup、GPU 数量/时长的完整训练配方；不能把 PyTorch/JAX 代码默认值当论文值。</td></tr>
+  </table>
+  <p class="foot">π0 的 <code>compute_loss</code> 与采样循环来自 openpi 官方源码；π0.5 的 α=0 / α=10、280k / 80k 步与三处 Arch 改动来自论文正文。页面没有明确 VLM 是否在所有阶段完整微调，故本表只写“未显示冻结”，不把 VLM 断定为冻结特征提取器。</p>
 </section>
 
 <section>
@@ -537,6 +587,21 @@ x_0, _ = jax.lax.while_loop(<span class="k">lambda</span> c: c[1] &gt;= -dt / 2,
     <figcaption style="font-size:13px;color:#5b6a79;margin-top:6px"><b>原文 caption：</b>Fig. 3 : Model overview. π 0.5 \pi_{0.5} is trained in two stages. First, a pre-training stage combines all of the different data sources to produce an initial VLA with discrete tokens. This stage uses data from diverse robotic platforms, high-level semantic action prediction, and data from the web. Robotic data uses the FAST action tokenizer to represent actions as discrete tokens [ 64 ] . Second, a post-training stage specializes the model for low-level and high-level inferences for mobile manipulation, leveraging the most task-relevant data, including verbal instructions from human supervisors. This stage uses flow matching to represent the action distribution, enabling efficient real-time inference and the ability to represent fine-grained continuous action sequences. At inference time, the model first infers a high-level subtask, and then predicts the actions based on this subtask.<br><b>中文一句话：</b>两阶段：预训练（离散 token）→ 后训练（动作专家）</figcaption>
   </figure>
 </section>
+<section>
+  <h2>缩写表</h2>
+  <table>
+    <tr><th>缩写</th><th>英文</th><th>中文</th></tr>
+    <tr><td>VLM</td><td>Vision-Language Model</td><td>视觉语言模型</td></tr>
+    <tr><td>VLA</td><td>Vision-Language-Action</td><td>视觉-语言-动作模型</td></tr>
+    <tr><td>KV</td><td>Key-Value</td><td>键值</td></tr>
+    <tr><td>MQA</td><td>Multi-Query Attention</td><td>多查询注意力</td></tr>
+    <tr><td>MLP</td><td>Multi-Layer Perceptron</td><td>多层感知机</td></tr>
+    <tr><td>MSE</td><td>Mean Squared Error</td><td>均方误差</td></tr>
+    <tr><td>PD</td><td>Proportional-Derivative</td><td>比例-微分控制器</td></tr>
+    <tr><td>ODE</td><td>Ordinary Differential Equation</td><td>常微分方程</td></tr>
+  </table>
+</section>
+
 <p class="foot">对照读：<a href="helix.html">Helix</a> 走「双系统 + 单 latent + 双频」路线，与 π0 的单模型 + 动作块形成直接对照——Helix 换实时性，π0 换动作精度与多模态；<a href="sonic.html">SONIC</a> 则是更下一层的全身控制器。参考：<a href="https://arxiv.org/abs/2410.24164">π0 (arXiv:2410.24164)</a> ｜ <a href="https://arxiv.org/abs/2504.16054">π0.5 (arXiv:2504.16054)</a> ｜ <a href="https://github.com/Physical-Intelligence/openpi">openpi 源码</a> ｜ 返回 <a href="index.html">wiki 索引</a></p>
 </section>
 
